@@ -1,0 +1,124 @@
+import { SavePayload, SimState } from './types';
+import { createDefaultEconomyState, initFixtureStockFields } from './upgrades';
+import { getDefaultPatientMaladies } from '../render/cosmetics';
+
+export const SAVE_VERSION = 1;
+export const AUTOSAVE_STORAGE_KEY = 'bumbung_biru_autosave_v1';
+
+export function serializeSimState(state: SimState): string {
+  const payload: SavePayload = {
+    saveVersion: SAVE_VERSION,
+    savedAtIso: new Date().toISOString(),
+    state,
+  };
+  return JSON.stringify(payload);
+}
+
+function hydrateLegacySaveState(s: SimState): SimState {
+  if (!s.scenarioId || (s.scenarioId !== 'isnin_pagi' && s.scenarioId !== 'isnin_pagi_gabungan')) {
+    s.scenarioId = 'isnin_pagi';
+  }
+  if (!s.economy || !s.economy.contract) {
+    s.economy = createDefaultEconomyState(s.scenarioId);
+    // If loading an already-ended legacy shift, mark grantPaid so reload never injects duplicate money
+    if (s.shiftEnded) {
+      s.economy.grantPaid = true;
+    }
+  }
+  for (const room of s.rooms) {
+    if (room.activeUsedCombined === undefined) room.activeUsedCombined = false;
+    if (room.secondaryPatientId === undefined) room.secondaryPatientId = null;
+    if (room.secondaryProgressTicks === undefined) room.secondaryProgressTicks = 0;
+    if (room.secondaryDurationTicks === undefined) room.secondaryDurationTicks = 0;
+    if (room.secondaryFixtureId === undefined) room.secondaryFixtureId = null;
+  }
+  for (const p of s.patients) {
+    if (!Array.isArray(p.maladies) || p.maladies.length === 0) {
+      p.maladies = getDefaultPatientMaladies(s.seed, p.id);
+    }
+    if (!Array.isArray(p.treatmentReqs)) {
+      const done = p.outcome === 'completed';
+      p.treatmentReqs = p.maladies.map((m) => ({ malady: m, completed: done }));
+    }
+    if (!Array.isArray(p.activeTreatmentMaladies)) {
+      p.activeTreatmentMaladies = [];
+    }
+    if (!p.treatmentRouteMode) {
+      p.treatmentRouteMode = p.maladies.length >= 2 ? 'sequential' : 'single';
+    }
+    if (p.treatmentNotice === undefined) {
+      p.treatmentNotice = p.maladies.length >= 2 ? 'Rawatan berperingkat' : null;
+    }
+  }
+  for (const fix of s.fixtures) {
+    if (fix.stock === undefined) {
+      const defaults = initFixtureStockFields(fix.kind);
+      if (defaults.stock !== undefined) {
+        fix.stock = defaults.stock;
+        fix.maxStock = defaults.maxStock;
+        fix.totalUses = defaults.totalUses ?? 0;
+        fix.totalRevenue = defaults.totalRevenue ?? 0;
+      }
+    }
+  }
+  return s;
+}
+
+export function deserializeSimState(json: string): SavePayload | null {
+  try {
+    const parsed = JSON.parse(json) as Partial<SavePayload>;
+    if (!parsed || parsed.saveVersion !== SAVE_VERSION || !parsed.state) {
+      return null;
+    }
+    const s = parsed.state;
+    if (
+      typeof s.seed !== 'number' ||
+      typeof s.tick !== 'number' ||
+      !Array.isArray(s.tiles) ||
+      !Array.isArray(s.rooms) ||
+      !Array.isArray(s.staff) ||
+      !Array.isArray(s.patients) ||
+      !Array.isArray(s.ledger)
+    ) {
+      return null;
+    }
+    hydrateLegacySaveState(s);
+    return parsed as SavePayload;
+  } catch {
+    return null;
+  }
+}
+
+export function saveAutosaveToStorage(state: SimState): boolean {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return false;
+    window.localStorage.setItem(AUTOSAVE_STORAGE_KEY, serializeSimState(state));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function loadAutosaveFromStorage(): SavePayload | null {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return null;
+    const raw = window.localStorage.getItem(AUTOSAVE_STORAGE_KEY);
+    if (!raw) return null;
+    return deserializeSimState(raw);
+  } catch {
+    return null;
+  }
+}
+
+export function hasAutosaveInStorage(): boolean {
+  return loadAutosaveFromStorage() !== null;
+}
+
+export function clearAutosaveInStorage(): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    window.localStorage.removeItem(AUTOSAVE_STORAGE_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
