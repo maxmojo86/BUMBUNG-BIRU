@@ -1,6 +1,6 @@
 {
   "name": "BUMBUNG BIRU",
-  "description": "Simulasi pengurusan Klinik Kesihatan Kangar secara isometrik — urus giliran, bina bilik rawatan, dan kendalikan syif Isnin Pagi.",
+  "description": "Simulasi pengurusan Klinik Kesihatan Bandar Kangar secara isometrik bersama Unit Tindak Balas BIUS — urus giliran, bina bilik rawatan, dan pertahankan Bandar Kangar.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

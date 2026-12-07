@@ -1,5 +1,6 @@
 import { SavePayload, SimState } from './types';
 import { createDefaultEconomyState, initFixtureStockFields } from './upgrades';
+import { createDefaultBiusState } from '../bius/economy';
 import { getDefaultPatientMaladies } from '../render/cosmetics';
 
 export const SAVE_VERSION = 1;
@@ -24,6 +25,19 @@ function hydrateLegacySaveState(s: SimState): SimState {
     if (s.shiftEnded) {
       s.economy.grantPaid = true;
     }
+  }
+  if (!s.bius) {
+    s.bius = createDefaultBiusState();
+  } else {
+    const defBius = createDefaultBiusState();
+    s.bius = {
+      ...defBius,
+      ...s.bius,
+      minuteSamples: Array.isArray(s.bius.minuteSamples) ? s.bius.minuteSamples : [],
+      completedOperationIds: Array.isArray(s.bius.completedOperationIds) ? s.bius.completedOperationIds : [],
+      appliedOperationIds: Array.isArray(s.bius.appliedOperationIds) ? s.bius.appliedOperationIds : [],
+      districtBenefits: Array.isArray(s.bius.districtBenefits) ? s.bius.districtBenefits : [],
+    };
   }
   for (const room of s.rooms) {
     if (room.activeUsedCombined === undefined) room.activeUsedCombined = false;

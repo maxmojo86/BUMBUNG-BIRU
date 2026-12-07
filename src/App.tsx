@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Shield, X } from 'lucide-react';
 import { ClinicSoundEngine } from './audio/soundEngine';
+import { BiusTacticalView } from './components/BiusTacticalView';
 import { BuildToolbar, DrawerMode } from './components/BuildToolbar';
 import { DevSpritePreview } from './components/DevSpritePreview';
 import { InspectorPanel } from './components/InspectorPanel';
@@ -107,7 +109,16 @@ export default function App() {
       if (!silentToast && res.message) {
         showFeedback(res.message, res.ok);
       }
-      // Autosave on structural/staffing/upgrade/contract changes
+      // Process newly emitted sound cues immediately (important while clinic loop is frozen in BIUS mode)
+      const cues = simRef.current.soundCues;
+      if (cues.length > 0) {
+        const latestCue = cues[cues.length - 1];
+        if (latestCue.id !== lastProcessedCueIdRef.current) {
+          lastProcessedCueIdRef.current = latestCue.id;
+          soundRef.current?.playCue(latestCue.kind);
+        }
+      }
+      // Autosave on structural/staffing/upgrade/contract/BIUS changes
       if (
         res.ok &&
         (cmd.type === 'BUILD_ROOM' ||
@@ -116,7 +127,14 @@ export default function App() {
           cmd.type === 'RESTOCK_FIXTURE' ||
           cmd.type === 'ACCEPT_SCREENING_CONTRACT' ||
           cmd.type === 'HIRE_RELIEF' ||
-          cmd.type === 'ASSIGN_STAFF')
+          cmd.type === 'ASSIGN_STAFF' ||
+          cmd.type === 'PURCHASE_BIUS_FACILITY' ||
+          cmd.type === 'DEPLOY_BIUS_OPERATION' ||
+          cmd.type === 'BIUS_TACTICAL_MOVE' ||
+          cmd.type === 'BIUS_TACTICAL_UNDO_MOVE' ||
+          cmd.type === 'BIUS_TACTICAL_ACTION' ||
+          cmd.type === 'BIUS_END_ROUND' ||
+          cmd.type === 'APPLY_BIUS_RESULT')
       ) {
         persistAutosave(true);
       }
@@ -251,8 +269,9 @@ export default function App() {
       if (keys.has('d') || keys.has('arrowright')) cameraRef.current.panX -= panSpeed;
 
       // Advance fixed-step simulation strictly according to sim speed (0, 1, 2, 4)
+      // Freeze clinic clock completely while a BIUS tactical operation board is open!
       const state = simRef.current;
-      if (state.speed > 0 && !state.shiftEnded) {
+      if (state.speed > 0 && !state.shiftEnded && !state.bius.activeOperation) {
         accumulator += dtMs * state.speed;
         let stepped = false;
         let maxSteps = 12;
@@ -530,17 +549,88 @@ export default function App() {
           } else if (actionType === 'focus_room' && targetId) {
             setDrawer('none');
             setSelection({ kind: 'room', id: targetId });
+          } else if (actionType === 'open_bius') {
+            setSelection({ kind: 'none' });
+            setDrawer('bius');
           }
         }}
         onToggleAlertsDrawer={() => setDrawer((d) => (d === 'alerts' ? 'none' : 'alerts'))}
+        onOpenBiusDrawer={() => setDrawer((d) => (d === 'bius' ? 'none' : 'bius'))}
       />
 
       {/* Gentle Morning Onboarding Checklist */}
-      {showOnboarding && !state.shiftEnded && (
+      {showOnboarding && !state.shiftEnded && !state.bius.activeOperation && (
         <OnboardingBrief state={state} onDismiss={() => setShowOnboarding(false)} />
       )}
 
-      {/* Right Contextual Inspector / Upgrades / Programs / Staff / Ledger / Alerts Panel */}
+      {/* Post-Operation BIUS Clinic Return Debrief Card */}
+      {state.bius.lastReturnDebrief &&
+        !state.bius.lastReturnDebrief.dismissed &&
+        !state.bius.activeOperation && (
+          <aside className="pointer-events-auto fixed left-4 bottom-24 z-30 w-96 max-w-[calc(100vw-2rem)] bg-[#F7F5EF]/98 backdrop-blur-sm border border-[#1D4E9E] rounded-xl shadow-lg p-4 space-y-2.5 text-xs">
+            <div className="flex items-start justify-between gap-2 pb-2 border-b border-[#DED9CC]">
+              <div>
+                <div className="font-display font-bold text-sm text-[#143672] flex items-center gap-1.5">
+                  <Shield className="w-4 h-4 text-[#1D4E9E]" />
+                  Taklimat Kepulangan BIUS · {state.bius.lastReturnDebrief.operationTitle}
+                </div>
+                <div className="text-[11px] text-[#5E6E78] mt-0.5">
+                  Ketidakhadiran {state.bius.lastReturnDebrief.elapsedMinutes} minit selesai · Skuad kembali ke klinik
+                </div>
+              </div>
+              <button
+                onClick={() => executeCommand({ type: 'DISMISS_BIUS_DEBRIEF' }, true)}
+                aria-label="Tutup taklimat kepulangan BIUS"
+                className="p-1 text-[#5E6E78] hover:text-[#1A242B] rounded cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 text-[11px] bg-white border border-[#DED9CC] rounded-lg p-2.5">
+              <div>
+                <div className="text-[#5E6E78]">Giliran Menunggu</div>
+                <div className="font-mono font-semibold tabular-nums text-[#1A242B]">
+                  {state.bius.lastReturnDebrief.waitingBefore} → {state.bius.lastReturnDebrief.waitingAfter}
+                </div>
+              </div>
+              <div>
+                <div className="text-[#5E6E78]">Semasa Skuad Keluar</div>
+                <div className="font-mono font-semibold tabular-nums text-[#1F6E61]">
+                  {state.bius.lastReturnDebrief.completedDuringAbsence} selesai ·{' '}
+                  <span className="text-[#B86512]">{state.bius.lastReturnDebrief.leftDuringAbsence} pulang</span>
+                </div>
+              </div>
+              <div>
+                <div className="text-[#5E6E78]">Ganjaran &amp; Bekalan PKD</div>
+                <div className="font-mono font-semibold tabular-nums text-[#1F6E61]">
+                  +RM {state.bius.lastReturnDebrief.pkdPayoutRm + state.bius.lastReturnDebrief.reimbursementRm}
+                </div>
+              </div>
+              <div>
+                <div className="text-[#5E6E78]">Pembaikan &amp; Lesu</div>
+                <div className="font-mono font-semibold tabular-nums text-[#8E251B]">
+                  -RM {state.bius.lastReturnDebrief.repairExpenseRm} · +{state.bius.lastReturnDebrief.fatigueAdded}%
+                </div>
+              </div>
+            </div>
+
+            {state.bius.lastReturnDebrief.coverageLostRooms.length > 0 && (
+              <div className="text-[11px] text-[#6E4409]">
+                <span className="font-semibold">Jurang liputan semasa operasi: </span>
+                {state.bius.lastReturnDebrief.coverageLostRooms.map((g) => g.roomName).join(', ')}.
+              </div>
+            )}
+
+            {state.bius.lastReturnDebrief.districtBenefitLabel && (
+              <div className="text-[11px] text-[#154A41] font-semibold">
+                Faedah Daerah Aktif: {state.bius.lastReturnDebrief.districtBenefitLabel}
+              </div>
+            )}
+          </aside>
+        )}
+
+      {/* Right Contextual Inspector / Upgrades / Programs / Staff / Ledger / Alerts / BIUS Panel */}
       <InspectorPanel
         state={state}
         drawer={drawer}
@@ -559,6 +649,7 @@ export default function App() {
           setSelection({ kind: 'none' });
           setTool({ type: 'place_fixture', kind, rotation: 0 });
         }}
+        onOpenStaffDrawer={() => setDrawer('staff')}
         onCommand={(cmd) => executeCommand(cmd)}
       />
 
@@ -568,6 +659,8 @@ export default function App() {
         drawer={drawer}
         cash={state.cash}
         zoom={cameraZoomDisplay}
+        biusReady={state.bius.qualified && !state.bius.facilityUnlocked}
+        biusUnlocked={state.bius.facilityUnlocked}
         feedbackToast={feedbackToast}
         onSelectTool={(nextTool) => {
           hoverRef.current.dragStart = null;
@@ -580,8 +673,16 @@ export default function App() {
         onResetCamera={resetCamera}
       />
 
+      {/* Elevated Pixel-Art BIUS Tactical Operation Layer */}
+      {state.bius.activeOperation && (
+        <BiusTacticalView
+          operation={state.bius.activeOperation}
+          onCommand={(cmd) => executeCommand(cmd, true)}
+        />
+      )}
+
       {/* Shift Completion Report Modal */}
-      {state.shiftEnded && (
+      {state.shiftEnded && !state.bius.activeOperation && (
         <ShiftReportModal
           report={computeShiftReport(state)}
           seed={state.seed}

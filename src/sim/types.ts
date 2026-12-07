@@ -1,3 +1,5 @@
+import type { BiusCampaignState, BiusOperationId } from '../bius/types';
+
 export type Direction = 'N' | 'E' | 'S' | 'W';
 export type Rotation = 0 | 90 | 180 | 270;
 
@@ -161,7 +163,8 @@ export type StaffState =
   | 'serving'
   | 'resting'
   | 'mopping'
-  | 'break_walking';
+  | 'break_walking'
+  | 'deployed';
 
 export interface StaffMember {
   id: string;
@@ -256,7 +259,8 @@ export type LedgerCategory =
   | 'supplies'
   | 'stock'
   | 'overhead'
-  | 'income';
+  | 'income'
+  | 'bius';
 
 export interface LedgerEntry {
   id: string;
@@ -328,7 +332,18 @@ export interface ReliefCandidate {
 export interface SimSoundCue {
   id: string;
   tick: number;
-  kind: 'pa_chime' | 'rain_start' | 'build' | 'error' | 'patient_arrive' | 'shift_end' | 'mop_done';
+  kind:
+    | 'pa_chime'
+    | 'rain_start'
+    | 'build'
+    | 'error'
+    | 'patient_arrive'
+    | 'shift_end'
+    | 'mop_done'
+    | 'bius_deploy'
+    | 'bius_action'
+    | 'bius_hit'
+    | 'bius_victory';
   visualLabel: string;
 }
 
@@ -388,6 +403,7 @@ export interface SimState {
   ledger: LedgerEntry[];
   lastOverheadHour: number;
   economy: EconomyState;
+  bius: BiusCampaignState;
   // Events & logs
   weather: WeatherState;
   alerts: ClinicAlert[];
@@ -428,7 +444,15 @@ export type SimCommand =
   | { type: 'END_STAFF_BREAK'; staffId: string }
   | { type: 'DISPATCH_MOP'; staffId?: string; tile?: GridPos }
   | { type: 'DISMISS_ALERT'; alertId: string }
-  | { type: 'CONTINUE_SANDBOX' };
+  | { type: 'CONTINUE_SANDBOX' }
+  | { type: 'PURCHASE_BIUS_FACILITY' }
+  | { type: 'DEPLOY_BIUS_OPERATION'; operationId: BiusOperationId; staffIds: string[] }
+  | { type: 'BIUS_TACTICAL_MOVE'; unitId: string; x: number; y: number }
+  | { type: 'BIUS_TACTICAL_UNDO_MOVE'; unitId: string }
+  | { type: 'BIUS_TACTICAL_ACTION'; unitId: string; targetX: number; targetY: number }
+  | { type: 'BIUS_END_ROUND' }
+  | { type: 'APPLY_BIUS_RESULT' }
+  | { type: 'DISMISS_BIUS_DEBRIEF' };
 
 export interface CommandResult {
   ok: boolean;

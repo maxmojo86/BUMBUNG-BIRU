@@ -1,4 +1,22 @@
 import {
+  allocateRealisedContractIncome,
+  BIUS_INITIAL_PKD_BUDGET_RM,
+  createDistrictBenefit,
+  getActiveDistrictBenefitModifiers,
+  getNextScreeningBatch,
+  previewDeploymentCoverageGaps,
+  recordOperatingExpense,
+  recordOperatingIncome,
+  stepBiusOperatingTracker,
+} from '../bius/economy';
+import {
+  createTacticalOperation,
+  endTacticalRound,
+  moveTacticalUnit,
+  performTacticalAction,
+  undoTacticalUnitMove,
+} from '../bius/tacticsEngine';
+import {
   AMBIENT_PA_LINES,
   DOOR_COST_RM,
   ENTRANCE_EXIT_TILE,
@@ -709,8 +727,8 @@ function findNextFloodedTile(state: SimState, from: GridPos): GridPos | null {
 
 function updateStaff(state: SimState): void {
   for (const staff of state.staff) {
-    if (staff.state === 'serving') {
-      // Controlled by active room service loop
+    if (staff.state === 'serving' || staff.state === 'deployed') {
+      // Controlled by active room service loop or away on BIUS operation
       continue;
     }
 
@@ -979,6 +997,10 @@ function computeServicePlan(
       activeFixtureId = trolley.id;
       usedUpgradeFixture = trolley;
     }
+    const distMod = getActiveDistrictBenefitModifiers(state);
+    if (distMod.screeningSpeedMultiplier < 1) {
+      effectiveMinutes *= distMod.screeningSpeedMultiplier;
+    }
   } else if (room.kind === 'pharmacy') {
     const rack = findReachableRoomFixture(state, room, (f) => f.kind === 'prepack_med_rack');
     if (rack) {
@@ -1148,6 +1170,12 @@ function recordContractScreeningCompletion(state: SimState, patient: Patient): v
       `Bayaran ${contract.label} (${contract.completedCount}/${contract.targetCount})`,
       contract.payoutRm
     );
+    allocateRealisedContractIncome(
+      state,
+      contract.payoutRm,
+      contract.acceptedTick ?? 0,
+      state.tick
+    );
     emitSoundCue(state, 'build', 'Bayaran Program Saringan diterima');
     addAlert(
       state,
@@ -1157,7 +1185,7 @@ function recordContractScreeningCompletion(state: SimState, patient: Patient): v
     );
     addPA(
       state,
-      'Program Saringan Komuniti telah mencapai sasaran. Terima kasih kepada pasukan daftar dan saringan.',
+      'Program Saringan Komuniti Bandar Kangar telah mencapai sasaran. Terima kasih kepada pasukan daftar dan saringan.',
       'routine'
     );
   }
@@ -1177,6 +1205,32 @@ function completePatientStationService(
       `Bekalan ${def.shortLabel} (#${patient.queueNumber})`,
       -def.supplyCostPerVisit
     );
+    recordOperatingExpense(state, def.supplyCostPerVisit);
+  }
+
+  // Advance any active BIUS district-benefit clinic follow-up objective
+  if (state.bius?.districtBenefits.length) {
+    for (const benefit of state.bius.districtBenefits) {
+      if (!benefit.active || benefit.followupCompleted) continue;
+      const matchesTekanan =
+        benefit.id === 'tekanan_kangar' &&
+        (room.kind === 'screening' || (room.kind === 'consultation' && patient.stream === 'susulan'));
+      const matchesDenggi =
+        benefit.id === 'bebas_denggi' &&
+        (room.kind === 'screening' || patient.stream === 'walkin');
+      if (matchesTekanan || matchesDenggi) {
+        benefit.followupProgress = Math.min(benefit.followupTarget, benefit.followupProgress + 1);
+        if (benefit.followupProgress >= benefit.followupTarget) {
+          benefit.followupCompleted = true;
+          addAlert(
+            state,
+            'info',
+            `Faedah Daerah Dikekalkan: ${benefit.label}`,
+            'Objektif susulan klinik selesai. Faedah daerah kekal aktif sepanjang syif.'
+          );
+        }
+      }
+    }
   }
 
   room.totalServed++;
@@ -1274,7 +1328,11 @@ function updateStations(state: SimState): void {
           room.secondaryProgressTicks = 0;
           room.secondaryDurationTicks = 0;
           const monitoringStaff = state.staff.find(
-            (s) => s.assignedRoomId === room.id && !s.onBreak && def.eligibleRoles.includes(s.role)
+            (s) =>
+              s.assignedRoomId === room.id &&
+              !s.onBreak &&
+              s.state !== 'deployed' &&
+              def.eligibleRoles.includes(s.role)
           );
           if (monitoringStaff) monitoringStaff.servedCount++;
           completePatientStationService(state, room, secPatient, false);
@@ -1382,7 +1440,7 @@ function updateStations(state: SimState): void {
       const readyStaff = state.staff.find((s) => {
         if (s.assignedRoomId !== room.id) return false;
         if (!def.eligibleRoles.includes(s.role)) return false;
-        if (s.onBreak || s.state === 'serving') return false;
+        if (s.onBreak || s.state === 'serving' || s.state === 'deployed') return false;
         if (s.pendingAssignedRoomId !== null || s.pendingBreak) return false;
         return (
           s.tileX >= room.x &&
@@ -1472,7 +1530,8 @@ function updateStations(state: SimState): void {
         ? state.staff.find((s) => {
             if (s.assignedRoomId !== room.id) return false;
             if (!def.eligibleRoles.includes(s.role)) return false;
-            if (s.onBreak || s.pendingBreak || s.pendingAssignedRoomId !== null) return false;
+            if (s.onBreak || s.state === 'deployed' || s.pendingBreak || s.pendingAssignedRoomId !== null)
+              return false;
             return (
               s.tileX >= room.x &&
               s.tileX < room.x + room.w &&
@@ -1644,8 +1703,9 @@ function updatePatients(state: SimState, prevTopo: number, prevStation: number):
           patient.delayReason = `Menunggu staf tiba di ${room.name}`;
         }
 
-        // Patience decay while queued
-        const decay = (patient.priority > 0 ? 0.05 : 0.036) * comfortMult;
+        // Patience decay while queued (adjusted by active BIUS district benefits)
+        const distMod = getActiveDistrictBenefitModifiers(state);
+        const decay = (patient.priority > 0 ? 0.05 : 0.036) * comfortMult * distMod.patienceDecayMultiplier;
         patient.patience = Math.max(0, patient.patience - decay);
 
         if (patient.patience <= 0) {
@@ -1668,7 +1728,8 @@ function updatePatients(state: SimState, prevTopo: number, prevStation: number):
           }
         }
 
-        const decay = 0.045 * comfortMult;
+        const distMod = getActiveDistrictBenefitModifiers(state);
+        const decay = 0.045 * comfortMult * distMod.patienceDecayMultiplier;
         patient.patience = Math.max(0, patient.patience - decay);
 
         if (patient.unavailableWaitTicks >= UNAVAILABLE_FALLBACK_TICKS || patient.patience <= 0) {
@@ -1784,6 +1845,7 @@ function updateEconomy(state: SimState): void {
       `Jualan Mesin Layan Diri (#${buyer.queueNumber})`,
       VENDING_SELL_PRICE_RM
     );
+    recordOperatingIncome(state, VENDING_SELL_PRICE_RM);
 
     if (vm.stock === 0) {
       addAlert(
@@ -1879,6 +1941,8 @@ function updateWeatherAndEvents(state: SimState): void {
 
 export function stepSimulation(state: SimState): void {
   if (state.shiftEnded) return;
+  // Freeze live clinic clock whenever the tactical BIUS board is open!
+  if (state.bius?.activeOperation) return;
 
   const prevTopo = state.topologyVersion;
   const prevStation = state.stationVersion;
@@ -1932,8 +1996,23 @@ export function stepSimulation(state: SimState): void {
   // 6. Update patients
   updatePatients(state, prevTopo, prevStation);
 
-  // 7. Update economy (vending sales, contract deadlines)
+  // 7. Update economy (vending sales, contract deadlines) & BIUS sustainable surplus tracker
   updateEconomy(state);
+  const newlyQualified = stepBiusOperatingTracker(state);
+  if (newlyQualified) {
+    emitSoundCue(state, 'bius_victory', 'Kelayakan Unit Tindak Balas BIUS dicapai!');
+    addAlert(
+      state,
+      'info',
+      'Layak Membuka Unit Tindak Balas BIUS!',
+      `Klinik Kesihatan Bandar Kangar mengekalkan lebihan operasi >= RM ${state.bius.thresholdRmPerMin.toFixed(2)}/min selama ${state.bius.sustainMinutesRequired} minit. Buka panel Unit BIUS untuk pembelian kemudahan (RM ${state.bius.facilityCostRm}).`
+    );
+    addPA(
+      state,
+      'Tahniah! Prestasi kewangan Klinik Kesihatan Bandar Kangar layak menubuhkan Unit Tindak Balas BIUS.',
+      'routine'
+    );
+  }
 
   // 8. Check shift end condition (12:00..12:20 wind-down)
   if (!state.sandboxMode && state.intakeClosed) {
@@ -2129,6 +2208,7 @@ export function applyCommand(state: SimState, cmd: SimCommand): CommandResult {
       fix.stock = curStock + added;
       fix.maxStock = maxStock;
       addLedger(state, 'stock', `Tambah Stok ${upg.shortLabel} (+${added})`, -upg.restockCostRm);
+      recordOperatingExpense(state, upg.restockCostRm);
       state.stationVersion++;
       emitSoundCue(state, 'build', `Stok ${upg.shortLabel} ditambah`);
       return {
@@ -2138,12 +2218,21 @@ export function applyCommand(state: SimState, cmd: SimCommand): CommandResult {
     }
 
     case 'ACCEPT_SCREENING_CONTRACT': {
-      const contract = state.economy.contract;
-      if (contract.status !== 'available') {
-        return { ok: false, message: 'Program Saringan Komuniti sudah diterima atau tamat.' };
-      }
       if (state.intakeClosed || state.shiftEnded) {
         return { ok: false, message: 'Pendaftaran syif telah ditutup.' };
+      }
+      // If current screening contract is already completed, cycle cleanly to the next follow-up batch!
+      if (state.economy.contract.status === 'completed' || state.economy.contract.status === 'expired') {
+        const nextBatch = getNextScreeningBatch(state.bius.screeningBatchIndex);
+        if (!nextBatch) {
+          return { ok: false, message: 'Semua program saringan komuniti syif ini telah digunakan.' };
+        }
+        state.bius.screeningBatchIndex++;
+        state.economy.contract = nextBatch;
+      }
+      const contract = state.economy.contract;
+      if (contract.status !== 'available') {
+        return { ok: false, message: 'Program Saringan Komuniti sedang berjalan.' };
       }
       const deadlineTick = Math.min(
         WINDDOWN_END_TICKS - 4 * TICKS_PER_GAME_MINUTE,
@@ -2180,18 +2269,18 @@ export function applyCommand(state: SimState, cmd: SimCommand): CommandResult {
       emitSoundCue(state, 'build', 'Program Saringan Komuniti diterima');
       addPA(
         state,
-        `Klinik Kesihatan Kangar menerima ${contract.targetCount} peserta Program Saringan Komuniti. Sila pastikan kaunter Daftar dan Bilik Saringan bersedia.`,
+        `Klinik Kesihatan Bandar Kangar menerima ${contract.targetCount} peserta ${contract.label}. Sila pastikan kaunter Daftar dan Bilik Saringan bersedia.`,
         'routine'
       );
       addAlert(
         state,
         'info',
-        `Program Saringan Komuniti Aktif (Bayaran RM ${contract.payoutRm})`,
+        `${contract.label} Aktif (Bayaran RM ${contract.payoutRm})`,
         `${contract.targetCount} peserta akan tiba berperingkat. Lengkapkan saringan sebelum tarikh akhir untuk menerima bayaran penuh.`
       );
       return {
         ok: true,
-        message: `Program Saringan Komuniti diterima (${contract.targetCount} peserta, bayaran RM ${contract.payoutRm}).`,
+        message: `${contract.label} diterima (${contract.targetCount} peserta, bayaran RM ${contract.payoutRm}).`,
       };
     }
 
@@ -2421,10 +2510,330 @@ export function applyCommand(state: SimState, cmd: SimCommand): CommandResult {
       state.speed = 1;
       addPA(
         state,
-        'Mod bebas diaktifkan. Klinik Kesihatan Kangar terus beroperasi tanpa had masa.',
+        'Mod bebas diaktifkan. Klinik Kesihatan Bandar Kangar terus beroperasi tanpa had masa.',
         'routine'
       );
       return { ok: true, message: 'Mod bebas dimulakan.' };
+    }
+
+    case 'PURCHASE_BIUS_FACILITY': {
+      const bius = state.bius;
+      if (!bius.qualified) {
+        return {
+          ok: false,
+          message: `Belum layak. Kekalkan lebihan operasi >= RM ${bius.thresholdRmPerMin.toFixed(2)}/min selama ${bius.sustainMinutesRequired} minit.`,
+        };
+      }
+      if (bius.facilityUnlocked) {
+        return { ok: false, message: 'Kemudahan Unit Tindak Balas BIUS sudah dibuka.' };
+      }
+      if (state.cash < bius.facilityCostRm) {
+        emitSoundCue(state, 'error', 'Baki tidak mencukupi untuk kemudahan BIUS');
+        return {
+          ok: false,
+          message: `Baki tunai tidak mencukupi (perlu RM ${bius.facilityCostRm}).`,
+        };
+      }
+      addLedger(
+        state,
+        'bius',
+        'Pembukaan Kemudahan Unit Tindak Balas BIUS Bandar Kangar',
+        -bius.facilityCostRm
+      );
+      bius.facilityUnlocked = true;
+      bius.facilityPurchasedTick = state.tick;
+      bius.pkdResponseBudgetRm = BIUS_INITIAL_PKD_BUDGET_RM;
+      emitSoundCue(state, 'bius_deploy', 'Unit Tindak Balas BIUS dibuka!');
+      addPA(
+        state,
+        'Unit Tindak Balas BIUS Klinik Kesihatan Bandar Kangar kini beroperasi. Dana Tindak Balas PKD berasingan telah diperuntukkan.',
+        'routine'
+      );
+      addAlert(
+        state,
+        'info',
+        'Unit Tindak Balas BIUS Dibuka!',
+        `Dana Tindak Balas PKD RM ${BIUS_INITIAL_PKD_BUDGET_RM} sedia menyokong operasi NCD & CD di Bandar Kangar. Pilih 3 staf apabila bersedia.`
+      );
+      return {
+        ok: true,
+        message: `Unit Tindak Balas BIUS dibuka (RM ${bius.facilityCostRm}). Operasi kini tersedia!`,
+      };
+    }
+
+    case 'DEPLOY_BIUS_OPERATION': {
+      const bius = state.bius;
+      if (!bius.facilityUnlocked) {
+        return { ok: false, message: 'Buka kemudahan Unit Tindak Balas BIUS terlebih dahulu.' };
+      }
+      if (bius.activeOperation) {
+        return { ok: false, message: 'Satu operasi BIUS sedang berjalan.' };
+      }
+      const uniqueIds = Array.from(new Set(cmd.staffIds));
+      if (uniqueIds.length !== 3) {
+        return { ok: false, message: 'Pilih tepat 3 orang staf klinik untuk skuad BIUS.' };
+      }
+      const deployedStaff: StaffMember[] = [];
+      for (const sid of uniqueIds) {
+        const st = state.staff.find((s) => s.id === sid && s.state !== 'deployed');
+        if (!st) {
+          return { ok: false, message: 'Staf dipilih tidak ditemui atau sedang dikerah.' };
+        }
+        deployedStaff.push(st);
+      }
+
+      const coverageLostRooms = previewDeploymentCoverageGaps(state, uniqueIds);
+      const deployedSet = new Set(uniqueIds);
+      for (const st of deployedStaff) {
+        for (const room of state.rooms) {
+          if (room.activeStaffId === st.id && room.activePatientId) {
+            const p = state.patients.find((pt) => pt.id === room.activePatientId);
+            room.activePatientId = null;
+            room.activeStaffId = null;
+            room.activeFixtureId = null;
+            room.activeUsedCombined = false;
+            room.serviceProgressTicks = 0;
+            room.serviceDurationTicks = 0;
+            if (p && p.state !== 'finished' && p.state !== 'exiting') {
+              p.state = 'waiting';
+              p.slotType = 'queue';
+              p.targetRoomId = room.id;
+              if (!room.queue.includes(p.id)) room.queue.unshift(p.id);
+              const waitTile = getRoomWaitingTile(state, room);
+              if (waitTile) {
+                p.x = waitTile.x;
+                p.y = waitTile.y;
+                p.tileX = waitTile.x;
+                p.tileY = waitTile.y;
+              }
+            }
+          }
+        }
+        st.state = 'deployed';
+        st.onBreak = false;
+        st.path = [];
+      }
+      void deployedSet;
+      state.stationVersion++;
+
+      bius.operationCounter++;
+      const instanceId = `bius_op_${bius.operationCounter}_${cmd.operationId}`;
+      bius.activeOperation = createTacticalOperation(
+        instanceId,
+        cmd.operationId,
+        deployedStaff,
+        coverageLostRooms
+      );
+      emitSoundCue(state, 'bius_deploy', 'Skuad BIUS dikerah ke Bandar Kangar!');
+      return {
+        ok: true,
+        message: `Skuad BIUS dikerah ke ${bius.activeOperation.title}. Masa klinik dibekukan semasa operasi.`,
+        createdId: instanceId,
+      };
+    }
+
+    case 'BIUS_TACTICAL_MOVE': {
+      const op = state.bius.activeOperation;
+      if (!op) return { ok: false, message: 'Tiada operasi BIUS aktif.' };
+      const res = moveTacticalUnit(op, cmd.unitId, cmd.x, cmd.y);
+      if (res.ok) emitSoundCue(state, 'bius_action', res.message);
+      return res;
+    }
+
+    case 'BIUS_TACTICAL_UNDO_MOVE': {
+      const op = state.bius.activeOperation;
+      if (!op) return { ok: false, message: 'Tiada operasi BIUS aktif.' };
+      return undoTacticalUnitMove(op, cmd.unitId);
+    }
+
+    case 'BIUS_TACTICAL_ACTION': {
+      const op = state.bius.activeOperation;
+      if (!op) return { ok: false, message: 'Tiada operasi BIUS aktif.' };
+      const res = performTacticalAction(op, cmd.unitId, cmd.targetX, cmd.targetY);
+      if (res.ok) {
+        emitSoundCue(state, op.status === 'victory' ? 'bius_victory' : 'bius_action', res.message);
+      }
+      return res;
+    }
+
+    case 'BIUS_END_ROUND': {
+      const op = state.bius.activeOperation;
+      if (!op) return { ok: false, message: 'Tiada operasi BIUS aktif.' };
+      const res = endTacticalRound(op);
+      if (res.ok) {
+        const hadHits = res.steps.some(
+          (st) =>
+            st.buildingHits.some((b) => !b.blocked) ||
+            st.unitHits.some((u) => !u.blocked) ||
+            st.civilianHits.some((c) => !c.blocked)
+        );
+        emitSoundCue(
+          state,
+          op.status === 'victory' ? 'bius_victory' : hadHits ? 'bius_hit' : 'bius_action',
+          res.message
+        );
+      }
+      return { ok: res.ok, message: res.message };
+    }
+
+    case 'APPLY_BIUS_RESULT': {
+      const bius = state.bius;
+      const op = bius.activeOperation;
+      if (!op || op.status === 'active' || !op.resultSummary) {
+        return { ok: false, message: 'Operasi BIUS belum selesai.' };
+      }
+      // Strict single-application guard across saves/reloads
+      if (op.resultApplied || bius.appliedOperationIds.includes(op.instanceId)) {
+        bius.activeOperation = null;
+        return { ok: true, message: 'Keputusan operasi telah direkodkan sebelum ini.' };
+      }
+
+      const result = op.resultSummary;
+      op.resultApplied = true;
+      bius.appliedOperationIds.push(op.instanceId);
+      bius.activeOperation = null; // Unfreeze clinic simulation cleanly
+
+      const waitingBefore = getWaitingCount(state);
+      const completedBefore = getCompletedCount(state);
+      const leftBefore = state.patients.filter((p) => p.outcome === 'left').length;
+
+      // Put deployed staff into 'deployed' state and release any active room service slot cleanly
+      const deployedSet = new Set(op.deployedStaffIds);
+      const savedStaffStates = new Map<string, { onBreak: boolean }>();
+      for (const st of state.staff) {
+        if (!deployedSet.has(st.id)) continue;
+        savedStaffStates.set(st.id, { onBreak: st.onBreak });
+        // If staff was mid-service, return their patient safely to the front of the room's queue
+        for (const room of state.rooms) {
+          if (room.activeStaffId === st.id && room.activePatientId) {
+            const p = state.patients.find((pt) => pt.id === room.activePatientId);
+            room.activePatientId = null;
+            room.activeStaffId = null;
+            room.activeFixtureId = null;
+            room.activeUsedCombined = false;
+            room.serviceProgressTicks = 0;
+            room.serviceDurationTicks = 0;
+            if (p && p.state !== 'finished' && p.state !== 'exiting') {
+              p.state = 'waiting';
+              p.slotType = 'queue';
+              p.targetRoomId = room.id;
+              if (!room.queue.includes(p.id)) room.queue.unshift(p.id);
+              const waitTile = getRoomWaitingTile(state, room);
+              if (waitTile) {
+                p.x = waitTile.x;
+                p.y = waitTile.y;
+                p.tileX = waitTile.x;
+                p.tileY = waitTile.y;
+              }
+            }
+          }
+        }
+        st.state = 'deployed';
+        st.onBreak = false;
+        st.path = [];
+      }
+      state.stationVersion++;
+
+      // Advance the clinic through the exact declared campaign-time absence interval!
+      const absenceTicks = op.campaignTimeMinutes * TICKS_PER_GAME_MINUTE;
+      for (let i = 0; i < absenceTicks; i++) {
+        if (state.shiftEnded) break;
+        stepSimulation(state);
+      }
+
+      // Return deployed staff to clinic with operation fatigue
+      for (const st of state.staff) {
+        if (!deployedSet.has(st.id)) continue;
+        st.state = 'idle';
+        st.onBreak = savedStaffStates.get(st.id)?.onBreak ?? false;
+        st.fatigue = Math.min(100, st.fatigue + result.fatigueAddedPerStaff);
+        st.path = [];
+      }
+      state.stationVersion++;
+
+      // Apply confirmed PKD BIUS payouts, reimbursements & bounded repair expenses (outside operating surplus!)
+      if (result.pkdPayoutRm > 0) {
+        bius.totalBiusPayoutsRm += result.pkdPayoutRm;
+        bius.pkdResponseBudgetRm += result.pkdPayoutRm;
+        addLedger(
+          state,
+          'bius',
+          `Bayaran Tindak Balas PKD: ${op.title}`,
+          result.pkdPayoutRm
+        );
+      }
+      if (result.reimbursementRm > 0) {
+        bius.totalBiusReimbursementsRm += result.reimbursementRm;
+        addLedger(
+          state,
+          'bius',
+          `Bayaran Balik Bekalan BIUS: ${op.title}`,
+          result.reimbursementRm
+        );
+      }
+      if (result.repairExpenseRm > 0) {
+        bius.totalBiusExpensesRm += result.repairExpenseRm;
+        bius.pkdResponseBudgetRm = Math.max(0, bius.pkdResponseBudgetRm - result.repairExpenseRm);
+        addLedger(
+          state,
+          'bius',
+          `Kos Pembaikan & Bekalan Operasi: ${op.title}`,
+          -result.repairExpenseRm
+        );
+      }
+
+      if (result.outcome === 'victory' && !bius.completedOperationIds.includes(op.operationId)) {
+        bius.completedOperationIds.push(op.operationId);
+      }
+      if (result.districtBenefitId) {
+        const existing = bius.districtBenefits.find((b) => b.id === result.districtBenefitId);
+        if (!existing) {
+          bius.districtBenefits.push(createDistrictBenefit(result.districtBenefitId));
+        } else {
+          existing.active = true;
+        }
+      }
+
+      const waitingAfter = getWaitingCount(state);
+      const completedAfter = getCompletedCount(state);
+      const leftAfter = state.patients.filter((p) => p.outcome === 'left').length;
+
+      bius.lastReturnDebrief = {
+        instanceId: op.instanceId,
+        operationId: op.operationId,
+        operationTitle: op.title,
+        outcome: result.outcome,
+        elapsedMinutes: op.campaignTimeMinutes,
+        waitingBefore,
+        waitingAfter,
+        completedDuringAbsence: Math.max(0, completedAfter - completedBefore),
+        leftDuringAbsence: Math.max(0, leftAfter - leftBefore),
+        coverageLostRooms: op.coverageLostRooms,
+        pkdPayoutRm: result.pkdPayoutRm,
+        reimbursementRm: result.reimbursementRm,
+        repairExpenseRm: result.repairExpenseRm,
+        fatigueAdded: result.fatigueAddedPerStaff,
+        districtBenefitLabel: result.districtBenefitLabel,
+        dismissed: false,
+      };
+
+      addPA(
+        state,
+        `Skuad BIUS telah kembali ke Klinik Kesihatan Bandar Kangar selepas ${op.title} (${op.campaignTimeMinutes} minit).`,
+        'routine'
+      );
+
+      return {
+        ok: true,
+        message: `Skuad kembali ke klinik selepas ${op.campaignTimeMinutes} minit (bersih BIUS ${result.netBiusRm >= 0 ? '+' : '-'}RM ${Math.abs(result.netBiusRm)}).`,
+      };
+    }
+
+    case 'DISMISS_BIUS_DEBRIEF': {
+      if (state.bius.lastReturnDebrief) {
+        state.bius.lastReturnDebrief.dismissed = true;
+      }
+      return { ok: true, message: '' };
     }
   }
 }
@@ -2583,6 +2992,9 @@ export function getRoomBottleneckSummary(state: SimState, room: Room): string {
 }
 
 export function getStaffAvailabilityText(state: SimState, staff: StaffMember): string {
+  if (staff.state === 'deployed') {
+    return 'Dikerah — Unit BIUS';
+  }
   if (staff.state === 'serving' && staff.assignedRoomId) {
     const room = state.rooms.find((r) => r.id === staff.assignedRoomId);
     if (room && room.serviceDurationTicks > 0) {
@@ -2657,6 +3069,7 @@ export function computeShiftReport(state: SimState): ShiftReport {
     overhead: 0,
     stock: 0,
     income: 0,
+    bius: 0,
   };
   let totalSpent = 0;
   let totalIncome = 0;
@@ -2665,8 +3078,8 @@ export function computeShiftReport(state: SimState): ShiftReport {
       const abs = -entry.amount;
       spendingByCategory[entry.category] += abs;
       totalSpent += abs;
-    } else if (entry.category === 'income') {
-      spendingByCategory.income += entry.amount;
+    } else if (entry.category === 'income' || entry.category === 'bius') {
+      spendingByCategory[entry.category] += entry.amount;
       totalIncome += entry.amount;
     }
   }

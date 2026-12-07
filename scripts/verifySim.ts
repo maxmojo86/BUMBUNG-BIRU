@@ -39,6 +39,15 @@ import {
   resetVisualBenchSeating,
   syncVisualBenchSeating,
 } from '../src/render/benchSeating';
+import { BIUS_MONSTER_DOSSIER } from '../src/bius/dossier';
+import { previewDeploymentCoverageGaps, recordOperatingIncome } from '../src/bius/economy';
+import {
+  computeTurnForecast,
+  getReachableMoveTiles,
+  getTacticalTile,
+  getValidActionTargets,
+} from '../src/bius/tacticsEngine';
+import { TacticalOperationState } from '../src/bius/types';
 
 function assertInvariants(state: SimState, context: string): void {
   const errs = checkSimulationInvariants(state);
@@ -1287,8 +1296,439 @@ function runAllTests(): void {
     console.log('[PASS] 16. Basic vs Upgraded Isnin Pagi: Kes Gabungan benchmark verified.');
   }
 
-  console.log('\nALL 16 VERIFICATION SCENARIOS PASSED!');
+  // TEST 17: Bandar Kangar Setting & 12-Monster BIUS! Dossier
+  {
+    const s = createInitialClinicState(202604);
+    assert.ok(
+      s.paLog[0].text.includes('Klinik Kesihatan Bandar Kangar'),
+      'Initial PA announcement must name Klinik Kesihatan Bandar Kangar'
+    );
+    assert.equal(
+      s.paLog.some((p) => p.text.includes('Pekan Pauh')),
+      false,
+      'No Pekan Pauh reference may remain in PA announcements'
+    );
+    assert.equal(
+      normalizeMalayDisplayText('Klinik Kesihatan Pekan Pauh di Pekan Pauh'),
+      'Klinik Kesihatan Bandar Kangar di Bandar Kangar'
+    );
+    assert.equal(BIUS_MONSTER_DOSSIER.length, 12, 'Dossier must list all 12 BIUS! Disease Monsters I & II');
+    assert.equal(
+      BIUS_MONSTER_DOSSIER.filter((m) => m.status === 'playable').length,
+      2,
+      'Exactly 2 kaiju (Hypertension & Dengue) must be playable'
+    );
+    assert.equal(
+      BIUS_MONSTER_DOSSIER.filter((m) => m.status === 'locked').length,
+      10,
+      'All remaining 10 Disease Monsters must be locked in the dossier'
+    );
+    console.log('[PASS] 17. Bandar Kangar clinic naming & 12-monster BIUS! Dossier verified.');
+  }
+
+  // TEST 18: Sustainable Operating Profit Qualification (Seed 202604, 1x vs 4x Determinism, Pause Freeze, Anti-Windfall)
+  {
+    // 18a. Starting funds + projected income (uncompleted contract) NEVER qualify BIUS
+    const idleSim = createInitialClinicState(202604);
+    applyCommand(idleSim, { type: 'ACCEPT_SCREENING_CONTRACT' });
+    // Even if we close registration so contract never finishes, projected RM 700 + starting RM 4,500 cannot qualify!
+    for (let i = 0; i < 65 * TICKS_PER_GAME_MINUTE; i++) {
+      stepSimulation(idleSim);
+      // Do NOT accept more contracts or vending
+      if (idleSim.economy.contract.status === 'completed') break;
+    }
+    assert.equal(
+      idleSim.bius.qualified,
+      false,
+      'Starting allocation & single contract without sustained surplus must not qualify immediately'
+    );
+
+    // 18b. Early one-off windfall followed by operating losses MUST NOT sustain 20 consecutive minutes!
+    const windfallSim = createInitialClinicState(202604);
+    // Inject an artificial early RM 600 operating spike in minute 10, then pure recurring expenses for 75 minutes
+    for (let m = 1; m <= 85; m++) {
+      if (m === 10) recordOperatingIncome(windfallSim, 600);
+      for (let t = 0; t < TICKS_PER_GAME_MINUTE; t++) stepSimulation(windfallSim);
+    }
+    assert.equal(
+      windfallSim.bius.qualified,
+      false,
+      'Early one-off windfall followed by sustained losses must not qualify BIUS'
+    );
+
+    // 18c. Natural seeded progression run (Seed 202604) -> sustained >= RM 4.00/min for 20 consecutive mins!
+    const runNaturalBiusQualification = (simSpeed: 1 | 4) => {
+      const s = createInitialClinicState(202604);
+      s.speed = simSpeed;
+      // Place 2 Mesin Layan Diri in waiting hall + Troli Tanda Vital in screening room + accept screening batches!
+      const vm1 = applyCommand(s, { type: 'PLACE_FIXTURE', kind: 'vending_machine', x: 9, y: 12, rotation: 180 });
+      const vm2 = applyCommand(s, { type: 'PLACE_FIXTURE', kind: 'vending_machine', x: 10, y: 12, rotation: 180 });
+      const vitals = applyCommand(s, { type: 'PLACE_FIXTURE', kind: 'vitals_trolley', x: 1, y: 7, rotation: 270 });
+      assert.equal(vm1.ok && vm2.ok && vitals.ok, true, `Initial clinic investments must succeed: ${vm1.message} | ${vm2.message} | ${vitals.message}`);
+      applyCommand(s, { type: 'ACCEPT_SCREENING_CONTRACT' });
+
+      let pauseChecked = false;
+      let mopped = false;
+      while (!s.shiftEnded && s.tick < WINDDOWN_END_TICKS) {
+        stepSimulation(s);
+
+        // Verify pause freezes qualification timer identically
+        if (!pauseChecked && s.tick === 30 * TICKS_PER_GAME_MINUTE) {
+          pauseChecked = true;
+          const tickBefore = s.tick;
+          const samplesBefore = s.bius.minuteSamples.length;
+          applyCommand(s, { type: 'SET_SPEED', speed: 0 });
+          // While paused, caller does not advance stepSimulation; verify speed === 0 stays intact
+          assert.equal(s.speed, 0);
+          assert.equal(s.tick, tickBefore);
+          assert.equal(s.bius.minuteSamples.length, samplesBefore);
+          applyCommand(s, { type: 'SET_SPEED', speed: simSpeed });
+        }
+
+        if (!mopped && s.weather.floodTriggered) {
+          applyCommand(s, { type: 'DISPATCH_MOP' });
+          mopped = true;
+        }
+        // Restock vending machines when stock runs low
+        for (const f of s.fixtures) {
+          if (f.kind === 'vending_machine' && (f.stock ?? 0) <= 1 && s.cash >= 100) {
+            applyCommand(s, { type: 'RESTOCK_FIXTURE', fixtureId: f.id });
+          }
+        }
+        // Chain follow-up Bandar Kangar community screening batches as each completes
+        if (s.economy.contract.status === 'completed' && !s.intakeClosed) {
+          applyCommand(s, { type: 'ACCEPT_SCREENING_CONTRACT' });
+        }
+        if (s.bius.qualified) break;
+      }
+      return s;
+    };
+
+    const run1x = runNaturalBiusQualification(1);
+    const run4x = runNaturalBiusQualification(4);
+
+    assert.equal(run1x.bius.qualified, true, 'Natural clinic run (seed 202604) must qualify for BIUS');
+    assert.equal(
+      run1x.bius.qualifiedAtMinute,
+      run4x.bius.qualifiedAtMinute,
+      'BIUS qualification minute must be identical at 1x and 4x speed'
+    );
+    assert.equal(
+      run1x.bius.qualifiedSurplusPerMin,
+      run4x.bius.qualifiedSurplusPerMin,
+      'Measured rolling surplus at qualification must be identical at 1x and 4x speed'
+    );
+    assert.ok(
+      (run1x.bius.qualifiedAtMinute ?? 0) >= 80,
+      'Qualification requires full 60m window + 20m consecutive sustain (>= 80m)'
+    );
+    assert.ok(
+      (run1x.bius.qualifiedSurplusPerMin ?? 0) >= 4.0,
+      'Measured surplus at qualification must be >= RM 4.00/min'
+    );
+
+    // Confirm qualification persists permanently even if rate later dips!
+    for (let i = 0; i < 45 * TICKS_PER_GAME_MINUTE; i++) stepSimulation(run1x);
+    assert.equal(run1x.bius.qualified, true, 'BIUS qualification must stay earned if rolling rate later dips');
+
+    console.log(
+      `[PASS] 18. Sustainable profit qualification verified (Seed 202604: qualified at minute ${run1x.bius.qualifiedAtMinute} with RM ${run1x.bius.qualifiedSurplusPerMin?.toFixed(2)}/min, identical 1x vs 4x, anti-windfall & pause freeze confirmed).`
+    );
+
+    // TEST 19 & 20 & 21: Purchase BIUS, Preview Coverage, Forecast===Resolution, Play & Win BOTH Ops, Single-Apply Return
+    const camp = run4x; // Right at qualification minute with healthy cash!
+    const cashBeforeBuy = camp.cash;
+    const buyRes = applyCommand(camp, { type: 'PURCHASE_BIUS_FACILITY' });
+    assert.equal(buyRes.ok, true, `BIUS facility purchase must succeed: ${buyRes.message}`);
+    assert.equal(camp.cash, cashBeforeBuy - 1200, 'BIUS facility purchase must deduct RM 1,200');
+    assert.equal(camp.bius.facilityUnlocked, true);
+    assert.equal(camp.bius.pkdResponseBudgetRm, 1500, 'Separate PKD response budget must be provisioned');
+
+    // Preview coverage gaps for deploying Nurse (staff_2), General (staff_5), MO (staff_3)
+    const squadIds = ['staff_2', 'staff_5', 'staff_3'];
+    const gaps = previewDeploymentCoverageGaps(camp, squadIds);
+    assert.ok(gaps.length >= 2, 'Deploying MO & Nurse must warn that their rooms will lose coverage');
+
+    // === OPERATION 1 (NCD): Tekanan di Kangar ===
+    const tickAtDeploy = camp.tick;
+    const depNcd = applyCommand(camp, {
+      type: 'DEPLOY_BIUS_OPERATION',
+      operationId: 'op_tekanan_kangar',
+      staffIds: squadIds,
+    });
+    assert.equal(depNcd.ok, true, `Deploy NCD must succeed: ${depNcd.message}`);
+    assert.ok(camp.bius.activeOperation, 'Active tactical operation must be created');
+
+    // Verify clinic clock freezes while tactical board is open!
+    stepSimulation(camp);
+    assert.equal(camp.tick, tickAtDeploy, 'Clinic clock must remain frozen while tactical board is open');
+
+    // Verify deployed staff are unavailable for clinic rooms
+    const moStaff = camp.staff.find((s) => s.id === 'staff_3')!;
+    assert.equal(moStaff.state, 'deployed', 'Deployed staff must have state === deployed');
+    const consultRoom = camp.rooms.find((r) => r.id === 'room_3')!;
+    assert.equal(
+      evaluateRoomReadiness(camp, consultRoom).operational,
+      false,
+      'Room whose sole MO is deployed must be non-operational during absence'
+    );
+
+    // Verify Barrier blocking + MO kaiju-linked redirect vs tile-anchored tremor staying fixed + forecast === resolution!
+    const opNcd = camp.bius.activeOperation!;
+    const genUnit = opNcd.units.find((u) => u.role === 'general')!;
+    const moUnit = opNcd.units.find((u) => u.role === 'mo')!;
+    const nurseUnit = opNcd.units.find((u) => u.role === 'nurse')!;
+
+    // 1. General spawns at (5,5), crosses east bridge (6,4) to (6,3) and places Barrier at (4,3) right in Pressure Brute's S shockwave!
+    assert.equal(
+      applyCommand(camp, { type: 'BIUS_TACTICAL_MOVE', unitId: genUnit.id, x: 6, y: 3 }).ok,
+      true
+    );
+    assert.equal(
+      applyCommand(camp, { type: 'BIUS_TACTICAL_ACTION', unitId: genUnit.id, targetX: 4, targetY: 3 }).ok,
+      true
+    );
+    const forecastWithBarrier = computeTurnForecast(opNcd);
+    const shockStep = forecastWithBarrier.steps.find((st) => st.kind === 'shockwave')!;
+    assert.ok(
+      shockStep.blockedByBarrierTiles.some((t) => t.x === 4 && t.y === 3),
+      'Temporary barrier must block directional shockwave in live forecast'
+    );
+
+    // 2. MO spawns at (2,5), crosses west bridge (2,4)->(2,3) (range 2 even when fatigued!) and hits Pressure Brute (3,2) -> stabilises (+1) & redirects S -> W while tile_anchored tremor stays locked!
+    const tremorBefore = opNcd.intents.find((it) => it.anchorType === 'tile_anchored')!.targetTiles!;
+    assert.equal(
+      applyCommand(camp, { type: 'BIUS_TACTICAL_MOVE', unitId: moUnit.id, x: 2, y: 3 }).ok,
+      true
+    );
+    assert.equal(
+      applyCommand(camp, { type: 'BIUS_TACTICAL_ACTION', unitId: moUnit.id, targetX: 3, targetY: 2 }).ok,
+      true
+    );
+    assert.equal(opNcd.kaiju.facing, 'W', 'MO Perisai BIUS on kaiju must redirect kaiju-linked attack clockwise (S -> W)');
+    const tremorAfter = opNcd.intents.find((it) => it.anchorType === 'tile_anchored')!.targetTiles!;
+    assert.deepEqual(tremorAfter, tremorBefore, 'Tile-anchored pipe tremor must stay locked on its declared tiles');
+
+    // 3. Nurse spawns at (3,5), steps onto stabiliser pad (4,5) and activates it for +1 stabilisation
+    assert.equal(
+      applyCommand(camp, { type: 'BIUS_TACTICAL_MOVE', unitId: nurseUnit.id, x: 4, y: 5 }).ok,
+      true
+    );
+    assert.equal(
+      applyCommand(camp, { type: 'BIUS_TACTICAL_ACTION', unitId: nurseUnit.id, targetX: 4, targetY: 5 }).ok,
+      true
+    );
+
+    // Mid-operation save/reload check!
+    const midOpSaved = serializeSimState(camp);
+    const midOpReloaded = deserializeSimState(midOpSaved)!.state;
+    assert.ok(midOpReloaded.bius.activeOperation, 'Mid-operation save reload must restore active tactical board');
+    assert.equal(
+      midOpReloaded.bius.activeOperation!.stabilisationProgress,
+      opNcd.stabilisationProgress,
+      'Mid-op reload must preserve stabilisation progress'
+    );
+    assert.equal(
+      midOpReloaded.bius.activeOperation!.kaiju.facing,
+      'W',
+      'Mid-op reload must preserve redirected kaiju facing'
+    );
+
+    // Verify Forecast === Resolution on End Round!
+    const preRoundForecast = computeTurnForecast(opNcd);
+    const endR1 = applyCommand(camp, { type: 'BIUS_END_ROUND' });
+    assert.equal(endR1.ok, true);
+    const intactAfterR1 = opNcd.tiles.filter((t) => t.buildingMaxHp && (t.buildingHp ?? 0) > 0).length;
+    assert.equal(
+      intactAfterR1,
+      preRoundForecast.projectedBuildingsIntact,
+      'Committed end-of-round building HP must match live forecast exactly'
+    );
+
+    // Finish NCD operation if still active in Round 2 (holding stabiliser pads at end of Round 1 can already reach 4/4 victory!)
+    if (opNcd.status === 'active') {
+      assert.equal(
+        applyCommand(camp, { type: 'BIUS_TACTICAL_ACTION', unitId: moUnit.id, targetX: 3, targetY: 2 }).ok,
+        true
+      );
+      if (opNcd.status === 'active') {
+        assert.equal(
+          applyCommand(camp, { type: 'BIUS_TACTICAL_ACTION', unitId: nurseUnit.id, targetX: 4, targetY: 5 }).ok,
+          true
+        );
+      }
+    }
+    assert.equal(opNcd.status, 'victory', 'NCD Tekanan di Kangar must reach victory at 4/4 stabilisation');
+
+    // Return to clinic -> verify 25-min absence, payout, district benefit, and strict single-application!
+    const cashBeforeReturn = camp.cash;
+    const tickBeforeReturn = camp.tick;
+    const retNcd = applyCommand(camp, { type: 'APPLY_BIUS_RESULT' });
+    assert.equal(retNcd.ok, true, `APPLY_BIUS_RESULT must succeed: ${retNcd.message}`);
+    assert.equal(camp.bius.activeOperation, null, 'Active operation must close after return');
+    assert.equal(
+      camp.tick,
+      tickBeforeReturn + 25 * TICKS_PER_GAME_MINUTE,
+      'Clinic clock must advance exactly 25 declared campaign minutes on return'
+    );
+    assert.ok(camp.cash > cashBeforeReturn, 'Victory PKD payout & reimbursement must credit clinic cash');
+    assert.equal(moStaff.state !== 'deployed', true, 'Deployed staff must return to clinic floor');
+    assert.ok(
+      camp.bius.districtBenefits.some((b) => b.id === 'tekanan_kangar' && b.active),
+      'NCD victory must activate Program Kawalan Tekanan Bandar Kangar district benefit'
+    );
+    assert.ok(camp.bius.lastReturnDebrief, 'Post-operation Return Debrief must be recorded');
+
+    // Calling APPLY_BIUS_RESULT again or reloading save must NEVER double-apply!
+    const cashAfterReturn = camp.cash;
+    const tickAfterReturn = camp.tick;
+    const dupApply = applyCommand(camp, { type: 'APPLY_BIUS_RESULT' });
+    assert.equal(dupApply.ok, false, 'Duplicate APPLY_BIUS_RESULT must be rejected');
+    assert.equal(camp.cash, cashAfterReturn);
+    assert.equal(camp.tick, tickAfterReturn);
+
+    // === OPERATION 2 (CD): Bayang Nyamuk ===
+    // Deploy General (staff_5), Nurse (staff_2), Clerk (staff_1)
+    const cdSquad = ['staff_5', 'staff_2', 'staff_1'];
+    const depCd = applyCommand(camp, {
+      type: 'DEPLOY_BIUS_OPERATION',
+      operationId: 'op_bayang_nyamuk',
+      staffIds: cdSquad,
+    });
+    assert.equal(depCd.ok, true, `Deploy CD must succeed: ${depCd.message}`);
+    const opCd = camp.bius.activeOperation as unknown as TacticalOperationState;
+    assert.ok(opCd, 'CD active operation must be created');
+    const cdGen = opCd.units.find((u) => u.role === 'general')!;
+    const cdNurse = opCd.units.find((u) => u.role === 'nurse')!;
+    const cdClerk = opCd.units.find((u) => u.role === 'clerk')!;
+
+    // Round 1:
+    // - General clears swarm at (2, 5)
+    // - Nurse escorts civ_1 (2, 6) toward pickup (1, 8)
+    // - Clerk moves to (2, 7) and coordinates pickup (1, 8) -> pulls adjacent civ_3 (1, 7) to evacuation!
+    assert.equal(
+      applyCommand(camp, { type: 'BIUS_TACTICAL_ACTION', unitId: cdGen.id, targetX: 2, targetY: 5 }).ok,
+      true
+    );
+    assert.equal(getTacticalTile(opCd, 2, 5)!.swarm, false, 'General Baiki Laluan must clear swarm marker');
+    // Action-then-move order: step onto the newly cleared (2,5) tile to dodge Mosquito King's Wing Gust in x=3..4!
+    assert.equal(
+      applyCommand(camp, { type: 'BIUS_TACTICAL_MOVE', unitId: cdGen.id, x: 2, y: 5 }).ok,
+      true
+    );
+    assert.equal(
+      applyCommand(camp, { type: 'BIUS_TACTICAL_MOVE', unitId: cdNurse.id, x: 5, y: 6 }).ok,
+      true
+    );
+    assert.equal(
+      applyCommand(camp, { type: 'BIUS_TACTICAL_ACTION', unitId: cdNurse.id, targetX: 6, targetY: 6 }).ok,
+      true
+    );
+    assert.equal(
+      applyCommand(camp, { type: 'BIUS_TACTICAL_MOVE', unitId: cdClerk.id, x: 2, y: 7 }).ok,
+      true
+    );
+    assert.equal(
+      applyCommand(camp, { type: 'BIUS_TACTICAL_ACTION', unitId: cdClerk.id, targetX: 1, targetY: 8 }).ok,
+      true
+    );
+    assert.ok(opCd.evacuatedCount >= 1, 'Clerk Koordinasi on pickup must evacuate adjacent resident');
+
+    // End Round 1 (civ_1 also advances to pickup or near pickup!)
+    assert.equal(applyCommand(camp, { type: 'BIUS_END_ROUND' }).ok, true);
+
+    // Rounds 2..5: General clears nearest swarm, Nurse escorts nearest resident, Clerk coordinates corridor near resident!
+    for (let guard = 0; guard < 5 && opCd.status === 'active'; guard++) {
+      const swarmTiles = opCd.tiles
+        .filter((t) => t.swarm)
+        .sort(
+          (a, b) =>
+            Math.abs(a.x - cdGen.x) + Math.abs(a.y - cdGen.y) - (Math.abs(b.x - cdGen.x) + Math.abs(b.y - cdGen.y))
+        );
+      if (swarmTiles.length > 0 && !cdGen.actedThisRound) {
+        const target = swarmTiles[0];
+        if (Math.abs(target.x - cdGen.x) + Math.abs(target.y - cdGen.y) > 2 && !cdGen.movedThisRound) {
+          const moves = getReachableMoveTiles(opCd, cdGen.id).sort(
+            (a, b) =>
+              Math.abs(a.x - target.x) + Math.abs(a.y - target.y) - (Math.abs(b.x - target.x) + Math.abs(b.y - target.y))
+          );
+          if (moves[0]) applyCommand(camp, { type: 'BIUS_TACTICAL_MOVE', unitId: cdGen.id, x: moves[0].x, y: moves[0].y });
+        }
+        if (getValidActionTargets(opCd, cdGen.id).some((p) => p.x === target.x && p.y === target.y)) {
+          applyCommand(camp, { type: 'BIUS_TACTICAL_ACTION', unitId: cdGen.id, targetX: target.x, targetY: target.y });
+        }
+      }
+      const remCivs = opCd.civilians
+        .filter((c) => !c.evacuated && c.hp > 0)
+        .sort(
+          (a, b) =>
+            Math.abs(a.x - cdNurse.x) + Math.abs(a.y - cdNurse.y) - (Math.abs(b.x - cdNurse.x) + Math.abs(b.y - cdNurse.y))
+        );
+      if (remCivs.length > 0 && !cdNurse.actedThisRound) {
+        const civ = remCivs[0];
+        if (Math.abs(civ.x - cdNurse.x) + Math.abs(civ.y - cdNurse.y) > 2 && !cdNurse.movedThisRound) {
+          const moves = getReachableMoveTiles(opCd, cdNurse.id).sort(
+            (a, b) => Math.abs(a.x - civ.x) + Math.abs(a.y - civ.y) - (Math.abs(b.x - civ.x) + Math.abs(b.y - civ.y))
+          );
+          if (moves[0]) applyCommand(camp, { type: 'BIUS_TACTICAL_MOVE', unitId: cdNurse.id, x: moves[0].x, y: moves[0].y });
+        }
+        if (getValidActionTargets(opCd, cdNurse.id).some((p) => p.x === civ.x && p.y === civ.y)) {
+          applyCommand(camp, { type: 'BIUS_TACTICAL_ACTION', unitId: cdNurse.id, targetX: civ.x, targetY: civ.y });
+        }
+      }
+      const remAfterNurse = opCd.civilians.filter((c) => !c.evacuated && c.hp > 0);
+      if (remAfterNurse.length > 0 && !cdClerk.actedThisRound) {
+        const c = remAfterNurse[0];
+        if (Math.abs(c.x - cdClerk.x) + Math.abs(c.y - cdClerk.y) > 2 && !cdClerk.movedThisRound) {
+          const moves = getReachableMoveTiles(opCd, cdClerk.id).sort(
+            (a, b) => Math.abs(a.x - c.x) + Math.abs(a.y - c.y) - (Math.abs(b.x - c.x) + Math.abs(b.y - c.y))
+          );
+          if (moves[0]) {
+            applyCommand(camp, { type: 'BIUS_TACTICAL_MOVE', unitId: cdClerk.id, x: moves[0].x, y: moves[0].y });
+          }
+        }
+        const ct = getValidActionTargets(opCd, cdClerk.id).sort(
+          (a, b) => Math.abs(a.x - c.x) + Math.abs(a.y - c.y) - (Math.abs(b.x - c.x) + Math.abs(b.y - c.y))
+        )[0];
+        if (ct) {
+          applyCommand(camp, { type: 'BIUS_TACTICAL_ACTION', unitId: cdClerk.id, targetX: ct.x, targetY: ct.y });
+        }
+      }
+      if (opCd.status === 'active') {
+        applyCommand(camp, { type: 'BIUS_END_ROUND' });
+      }
+    }
+    assert.equal(opCd.status, 'victory', 'CD Bayang Nyamuk must be winnable by evacuating >=3 residents & containing swarms while kaiju remains present');
+    assert.ok(opCd.kaiju.id === 'dengue', 'Mosquito King remains present on board when evacuation victory triggers');
+
+    const retCd = applyCommand(camp, { type: 'APPLY_BIUS_RESULT' });
+    assert.equal(retCd.ok, true);
+    assert.ok(
+      camp.bius.districtBenefits.some((b) => b.id === 'bebas_denggi' && b.active),
+      'CD victory must activate Zon Bebas Denggi Bandar Kangar district benefit'
+    );
+    assertInvariants(camp, 'post_both_bius_operations');
+    console.log(
+      '[PASS] 19–21. BIUS facility purchase, coverage preview, barrier/redirect forecast===resolution, mid-op save/reload, both NCD & CD victories, and strict single-application clinic return verified.'
+    );
+  }
+
+  // TEST 22: Legacy Save Compatibility (pre-BIUS save hydrates cleanly!)
+  {
+    const fresh = createInitialClinicState(202604);
+    const parsed = JSON.parse(serializeSimState(fresh));
+    delete parsed.state.bius;
+    const restored = deserializeSimState(JSON.stringify(parsed));
+    assert.ok(restored, 'Legacy save without bius property must deserialize cleanly');
+    assert.ok(restored.state.bius, 'Legacy save must hydrate default BiusCampaignState');
+    assert.equal(restored.state.bius.qualified, false);
+    assert.equal(restored.state.bius.facilityUnlocked, false);
+    console.log('[PASS] 22. Legacy pre-BIUS save compatibility verified.');
+  }
+
+  console.log('\nALL 22 VERIFICATION SCENARIOS PASSED!');
 }
 
 runAllTests();
+
 

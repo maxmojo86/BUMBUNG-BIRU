@@ -119,8 +119,10 @@ export function hitTestEntity(
     }
   }
 
-  // 2. Check staff
-  const sortedStaff = [...state.staff].sort((a, b) => b.x + b.y - (a.x + a.y));
+  // 2. Check staff (exclude staff currently deployed on BIUS tactical operations)
+  const sortedStaff = [...state.staff]
+    .filter((s) => s.state !== 'deployed')
+    .sort((a, b) => b.x + b.y - (a.x + a.y));
   for (const s of sortedStaff) {
     const pos = gridToScreen(s.x + 0.5, s.y + 0.5, cam);
     const dx = sx - pos.x;
@@ -1085,6 +1087,7 @@ export function renderClinicCanvas(
   }
 
   for (const s of state.staff) {
+    if (s.state === 'deployed') continue;
     drawables.push({
       depth: s.x + s.y + 0.35,
       draw: () =>

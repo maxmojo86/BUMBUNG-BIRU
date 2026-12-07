@@ -1,3 +1,4 @@
+import { createDefaultBiusState } from '../bius/economy';
 import {
   DOOR_COST_RM,
   ENTRANCE_EXIT_TILE,
@@ -221,7 +222,11 @@ export function getRoomFixtureStatus(
     if (room.kind !== 'staff_rest') {
       const def = ROOM_DEFS[room.kind];
       staffed = state.staff.some(
-        (s) => s.assignedRoomId === room.id && def.eligibleRoles.includes(s.role) && !s.onBreak
+        (s) =>
+          s.assignedRoomId === room.id &&
+          def.eligibleRoles.includes(s.role) &&
+          !s.onBreak &&
+          s.state !== 'deployed'
       );
     }
     inUse =
@@ -355,7 +360,11 @@ export function evaluateRoomReadiness(state: SimState, room: Room): RoomReadines
 
   const def = ROOM_DEFS[room.kind];
   const assignedStaff = state.staff.filter(
-    (s) => s.assignedRoomId === room.id && def.eligibleRoles.includes(s.role) && !s.onBreak
+    (s) =>
+      s.assignedRoomId === room.id &&
+      def.eligibleRoles.includes(s.role) &&
+      !s.onBreak &&
+      s.state !== 'deployed'
   );
   const staffed = room.kind === 'staff_rest' ? true : assignedStaff.length > 0;
 
@@ -1144,6 +1153,7 @@ export function createInitialClinicState(seed = 202604, scenarioId: ScenarioId =
     ],
     lastOverheadHour: 8,
     economy: createDefaultEconomyState(scenarioId),
+    bius: createDefaultBiusState(),
     weather: {
       phase: 'clear',
       rainIntensity: 0,
@@ -1156,8 +1166,8 @@ export function createInitialClinicState(seed = 202604, scenarioId: ScenarioId =
         id: 'pa_1',
         tick: 0,
         text: isGabungan
-          ? 'Selamat pagi. Klinik Kesihatan Kangar dibuka untuk syif Isnin Pagi: Kes Gabungan. Semak ramalan ketibaan dan pilih peralatan dengan bijak.'
-          : 'Selamat pagi. Klinik Kesihatan Kangar dibuka untuk syif Isnin Pagi. Sila ambil nombor giliran di Kaunter Daftar.',
+          ? 'Selamat pagi. Klinik Kesihatan Bandar Kangar dibuka untuk syif Isnin Pagi: Kes Gabungan. Semak ramalan ketibaan dan pilih peralatan dengan bijak.'
+          : 'Selamat pagi. Klinik Kesihatan Bandar Kangar dibuka untuk syif Isnin Pagi. Sila ambil nombor giliran di Kaunter Daftar.',
         tone: 'routine',
       },
     ],

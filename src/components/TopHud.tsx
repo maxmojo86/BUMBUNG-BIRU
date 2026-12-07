@@ -11,6 +11,7 @@ import {
   Megaphone,
   Droplets,
   X,
+  Shield,
 } from 'lucide-react';
 import { formatGameClock, TARGET_COMPLETED_VISITS } from '../sim/data';
 import { getCompletedCount, getWaitingCount } from '../sim/engine';
@@ -29,6 +30,7 @@ interface TopHudProps {
   onDismissAlert: (id: string) => void;
   onFocusAlertTarget: (actionType?: string, targetId?: string) => void;
   onToggleAlertsDrawer: () => void;
+  onOpenBiusDrawer: () => void;
 }
 
 export const TopHud: React.FC<TopHudProps> = ({
@@ -43,6 +45,7 @@ export const TopHud: React.FC<TopHudProps> = ({
   onDismissAlert,
   onFocusAlertTarget,
   onToggleAlertsDrawer,
+  onOpenBiusDrawer,
 }) => {
   const waitingCount = getWaitingCount(state);
   const completedCount = getCompletedCount(state);
@@ -69,7 +72,7 @@ export const TopHud: React.FC<TopHudProps> = ({
               BUMBUNG BIRU
             </span>
             <span className="text-xs text-[#6B7A84] hidden xl:inline whitespace-nowrap">
-              <span className="hidden 2xl:inline">Klinik Kesihatan Kangar · </span>
+              <span className="hidden 2xl:inline">Klinik Kesihatan Bandar Kangar · </span>
               {state.sandboxMode
                 ? 'Mod Bebas'
                 : state.scenarioId === 'isnin_pagi_gabungan'
@@ -157,6 +160,39 @@ export const TopHud: React.FC<TopHudProps> = ({
               {completedCount}/{TARGET_COMPLETED_VISITS}
             </span>
           </div>
+
+          <span className="text-[#CFCAC0] hidden xl:inline" aria-hidden="true">·</span>
+
+          <button
+            onClick={onOpenBiusDrawer}
+            title="Lebihan Operasi / Minit (Syarat Unit BIUS)"
+            className="hidden xl:flex items-baseline gap-1.5 whitespace-nowrap cursor-pointer hover:opacity-80"
+          >
+            <span className="text-[#5E6E78]">Lebihan</span>
+            <span
+              className={`font-mono text-sm font-semibold tabular-nums ${
+                state.bius.rollingSurplusPerMin >= state.bius.thresholdRmPerMin
+                  ? 'text-[#1F6E61]'
+                  : state.bius.rollingSurplusPerMin < 0
+                    ? 'text-[#C0392B]'
+                    : 'text-[#1A242B]'
+              }`}
+            >
+              RM {state.bius.rollingSurplusPerMin.toFixed(2)}/m
+            </span>
+            {state.bius.qualified && !state.bius.facilityUnlocked && (
+              <span className="inline-flex items-center gap-0.5 text-[11px] font-bold text-[#1D4E9E]">
+                <Shield className="w-3 h-3" />
+                Layak BIUS
+              </span>
+            )}
+            {state.bius.facilityUnlocked && (
+              <span className="inline-flex items-center gap-0.5 text-[11px] font-bold text-[#1F6E61]">
+                <Shield className="w-3 h-3" />
+                BIUS Aktif
+              </span>
+            )}
+          </button>
         </div>
 
         {/* Right: Alerts, Save, Mute, Title */}

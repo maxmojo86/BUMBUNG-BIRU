@@ -11,6 +11,7 @@ import {
   UpgradeCategory,
   VENDING_SELL_PRICE_RM,
 } from '../sim/upgrades';
+import { FOLLOWUP_SCREENING_BATCHES } from '../bius/economy';
 
 interface UpgradesAndProgramsDrawerProps {
   mode: 'upgrades' | 'programs';
@@ -431,9 +432,22 @@ export const UpgradesAndProgramsDrawer: React.FC<UpgradesAndProgramsDrawerProps>
           )}
 
           {contract.status === 'completed' && (
-            <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#1F6E61]">
-              <CheckCircle2 className="w-4 h-4 shrink-0" />
-              Selesai ({contract.completedCount}/{contract.targetCount}) · +RM {contract.payoutRm} dibayar.
+            <div className="space-y-2">
+              <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#1F6E61]">
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+                Selesai ({contract.completedCount}/{contract.targetCount}) · +RM {contract.payoutRm} dibayar.
+              </div>
+              {state.bius.screeningBatchIndex < FOLLOWUP_SCREENING_BATCHES.length &&
+                !state.intakeClosed &&
+                !state.shiftEnded && (
+                  <button
+                    onClick={() => onCommand({ type: 'ACCEPT_SCREENING_CONTRACT' })}
+                    className="w-full py-1.5 px-3 text-xs font-semibold rounded-md bg-[#1D4E9E] hover:bg-[#163D7D] text-white transition-colors cursor-pointer"
+                  >
+                    Terima Kumpulan Seterusnya: {FOLLOWUP_SCREENING_BATCHES[state.bius.screeningBatchIndex].label} (+RM{' '}
+                    {FOLLOWUP_SCREENING_BATCHES[state.bius.screeningBatchIndex].payoutRm})
+                  </button>
+                )}
             </div>
           )}
 

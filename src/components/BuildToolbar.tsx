@@ -12,18 +12,21 @@ import {
   LocateFixed,
   Wrench,
   TrendingUp,
+  Shield,
 } from 'lucide-react';
 import { DOOR_COST_RM, FIXTURE_DEFS, ROOM_DEFS } from '../sim/data';
 import { FixtureKind, RoomKind, Rotation } from '../sim/types';
 import { ToolMode } from '../render/isoRenderer';
 
-export type DrawerMode = 'none' | 'staff' | 'ledger' | 'alerts' | 'upgrades' | 'programs';
+export type DrawerMode = 'none' | 'staff' | 'ledger' | 'alerts' | 'upgrades' | 'programs' | 'bius';
 
 interface BuildToolbarProps {
   tool: ToolMode;
   drawer: DrawerMode;
   cash: number;
   zoom: number;
+  biusReady?: boolean;
+  biusUnlocked?: boolean;
   feedbackToast: { text: string; ok: boolean } | null;
   onSelectTool: (tool: ToolMode) => void;
   onRotateFixture: () => void;
@@ -61,6 +64,8 @@ export const BuildToolbar: React.FC<BuildToolbarProps> = ({
   drawer,
   cash,
   zoom,
+  biusReady,
+  biusUnlocked,
   feedbackToast,
   onSelectTool,
   onRotateFixture,
@@ -280,6 +285,24 @@ export const BuildToolbar: React.FC<BuildToolbarProps> = ({
           >
             <ReceiptText className="w-4 h-4" />
             Lejar RM
+          </button>
+
+          <div className="h-5 w-px bg-[#D5D0C3] mx-0.5" />
+
+          <button
+            onClick={() => onToggleDrawer(drawer === 'bius' ? 'none' : 'bius')}
+            className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              drawer === 'bius'
+                ? 'bg-[#143672] text-white'
+                : biusUnlocked
+                  ? 'bg-[#E6F2EF] text-[#154A41] hover:bg-[#D5EAE4]'
+                  : biusReady
+                    ? 'bg-[#E5EFFB] text-[#143672] hover:bg-[#D4E4F8]'
+                    : 'text-[#2F3E47] hover:bg-[#E8E4D8]'
+            }`}
+          >
+            <Shield className="w-4 h-4" />
+            Unit BIUS
           </button>
         </div>
 

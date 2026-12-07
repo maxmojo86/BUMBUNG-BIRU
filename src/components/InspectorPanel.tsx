@@ -28,6 +28,7 @@ import { SelectionState } from '../render/isoRenderer';
 import { FixtureKind, LedgerCategory, SimCommand, SimState } from '../sim/types';
 import { EFFECT_TYPE_LABELS, getUpgradeEntry, MALADY_SHORT_NAMES } from '../sim/upgrades';
 import { DrawerMode } from './BuildToolbar';
+import { BiusCommandDrawer } from './BiusCommandDrawer';
 import { UpgradesAndProgramsDrawer } from './UpgradesAndProgramsDrawer';
 
 interface InspectorPanelProps {
@@ -37,6 +38,7 @@ interface InspectorPanelProps {
   onClose: () => void;
   onSelect: (sel: SelectionState) => void;
   onSelectFixtureToPlace: (kind: FixtureKind) => void;
+  onOpenStaffDrawer: () => void;
   onCommand: (cmd: SimCommand) => void;
 }
 
@@ -48,6 +50,7 @@ const CATEGORY_LABELS: Record<LedgerCategory, string> = {
   stock: 'Stok Peralatan & Mesin',
   overhead: 'Utiliti & Peruntukan',
   income: 'Hasil & Geran Klinik',
+  bius: 'Unit BIUS & PKD',
 };
 
 const PATIENT_STATE_LABELS: Record<string, string> = {
@@ -66,6 +69,7 @@ const STAFF_STATE_LABELS: Record<string, string> = {
   resting: 'Berehat',
   mopping: 'Mengemop Air',
   break_walking: 'Ke Bilik Rehat',
+  deployed: 'Dikerah — Unit BIUS',
 };
 
 export const InspectorPanel: React.FC<InspectorPanelProps> = ({
@@ -75,6 +79,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   onClose,
   onSelect,
   onSelectFixtureToPlace,
+  onOpenStaffDrawer,
   onCommand,
 }) => {
   const showDrawer = drawer !== 'none';
@@ -101,6 +106,16 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
           state={state}
           onClose={onClose}
           onSelectFixtureToPlace={onSelectFixtureToPlace}
+          onCommand={onCommand}
+        />
+      )}
+
+      {/* Unit Tindak Balas BIUS Command Drawer */}
+      {drawer === 'bius' && (
+        <BiusCommandDrawer
+          state={state}
+          onClose={onClose}
+          onOpenStaffDrawer={onOpenStaffDrawer}
           onCommand={onCommand}
         />
       )}
@@ -324,7 +339,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                   {/* Category Totals */}
                   <div className="space-y-1.5 text-xs">
                     {(
-                      ['construction', 'furniture', 'staffing', 'supplies', 'stock', 'overhead'] as LedgerCategory[]
+                      ['construction', 'furniture', 'staffing', 'supplies', 'stock', 'overhead', 'bius'] as LedgerCategory[]
                     ).map((cat) => {
                       const spent = state.ledger
                         .filter((l) => l.category === cat && l.amount < 0)

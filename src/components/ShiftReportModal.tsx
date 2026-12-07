@@ -30,7 +30,7 @@ export const ShiftReportModal: React.FC<ShiftReportModalProps> = ({
           <div className="flex items-start justify-between gap-4 border-b border-[#DED9CC] pb-4">
             <div>
               <div className="text-xs text-[#5E6E78]">
-                Laporan Tamat Syif · Klinik Kesihatan Kangar · Isnin Pagi (08:00–12:00) · Kod Simulasi {seed}
+                Laporan Tamat Syif · Klinik Kesihatan Bandar Kangar · Isnin Pagi (08:00–12:00) · Kod Simulasi {seed}
               </div>
               <h2 className="font-display text-2xl font-extrabold text-[#143672] mt-1">
                 {targets.allMet

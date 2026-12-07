@@ -375,7 +375,7 @@ export function createDefaultEconomyState(scenarioId: ScenarioId | string): Econ
     grantEarnedRm: 0,
     contract: {
       id: isGabungan ? 'contract_komuniti_gabungan' : 'contract_komuniti_asas',
-      label: 'Program Saringan Komuniti Kangar',
+      label: 'Program Saringan Komuniti Bandar Kangar',
       status: 'available',
       payoutRm: isGabungan ? 700 : 650,
       targetCount: 5,

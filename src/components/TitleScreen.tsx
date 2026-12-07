@@ -42,7 +42,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           <div className="lg:col-span-5 flex flex-col justify-between space-y-6">
             <div className="space-y-4">
               <div className="text-xs font-medium text-[#52626D] flex items-center gap-2">
-                <span>Klinik Kesihatan Kangar, Perlis</span>
+                <span>Klinik Kesihatan Bandar Kangar, Perlis</span>
                 <span aria-hidden="true">·</span>
                 <span>{isGabungan ? 'Senario 02: Kes Gabungan' : 'Senario 01: Isnin Pagi'}</span>
               </div>
@@ -56,8 +56,8 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
 
               <p className="text-[15px] leading-relaxed text-[#34434D]">
                 {isGabungan
-                  ? 'Syif pagi yang sarat dengan Kes Gabungan dua gejala serentak dan peruntukan permulaan sederhana. Semak ramalan ketibaan, rancang naik taraf peralatan pakar atau gabungan, dan manfaatkan geran PKD serta program saringan.'
-                  : 'Urus Klinik Kesihatan Kangar di Perlis dari jam 08:00 hingga 12:00 tengah hari. Tangani giliran pesakit, bina bilik baharu di sayap kosong, naik taraf peralatan, lantik staf gantian dan pastikan peruntukan RM terurus.'}
+                  ? 'Syif pagi di Bandar Kangar yang sarat dengan Kes Gabungan dua gejala serentak dan peruntukan permulaan sederhana. Rancang naik taraf peralatan pakar atau gabungan, serta bina lebihan operasi mampan untuk membuka Unit Tindak Balas BIUS.'
+                  : 'Urus Klinik Kesihatan Bandar Kangar di Perlis dari jam 08:00 hingga 12:00 tengah hari. Tangani giliran pesakit, bina bilik baharu, capai lebihan operasi mampan dan kerahkan staf anda dalam operasi taktikal Unit Tindak Balas BIUS.'}
               </p>
             </div>
 
@@ -165,7 +165,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               {!imgError ? (
                 <img
                   src={HERO_IMAGE_PATH}
-                  alt="Ilustrasi Klinik Kesihatan Kangar berbumbung logam biru kobalt di Perlis"
+                  alt="Ilustrasi Klinik Kesihatan Bandar Kangar berbumbung logam biru kobalt di Perlis"
                   referrerPolicy="no-referrer"
                   onError={() => setImgError(true)}
                   className="w-full h-full object-cover"
