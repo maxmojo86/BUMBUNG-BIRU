@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { Play, RotateCcw, FolderOpen } from 'lucide-react';
-import { formatGameClock } from '../sim/data';
+import { Play, RotateCcw, FolderOpen, Copy, Check } from 'lucide-react';
+import { formatDayClockFromMinuteOfDay, getDayNameBm, WAVE_RULES_VERSION } from '../bius/campaign';
+import { formatGameClock, TICKS_PER_GAME_MINUTE } from '../sim/data';
 import { SavePayload, ScenarioId } from '../sim/types';
 
 interface TitleScreenProps {
@@ -22,14 +23,37 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
 }) => {
   const [imgError, setImgError] = useState(false);
   const [seedInput, setSeedInput] = useState(String(defaultSeed));
-  const [scenarioId, setScenarioId] = useState<ScenarioId>('isnin_pagi');
+  const [scenarioId, setScenarioId] = useState<ScenarioId>('kempen_5_hari');
+  const [copiedCode, setCopiedCode] = useState(false);
 
+  const isCampaign = scenarioId === 'kempen_5_hari';
   const isGabungan = scenarioId === 'isnin_pagi_gabungan';
 
   const parsedSeed = () => {
     const n = parseInt(seedInput, 10);
     return Number.isFinite(n) && n > 0 ? n : defaultSeed;
   };
+
+  const handleCopyCode = () => {
+    const codeText = String(parsedSeed());
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(codeText).then(() => {
+        setCopiedCode(true);
+        window.setTimeout(() => setCopiedCode(false), 1800);
+      }).catch(() => {});
+    }
+  };
+
+  const savedLabel = (() => {
+    if (!savedGame) return '';
+    const st = savedGame.state;
+    if (st.campaign?.active) {
+      const minOfDay = Math.floor(st.tick / TICKS_PER_GAME_MINUTE);
+      const clock = formatDayClockFromMinuteOfDay(minOfDay, st.campaign.hours);
+      return `Hari ${st.campaign.currentDay}/${st.campaign.totalDays} · ${getDayNameBm(st.campaign.currentDay)} ${clock} · RM ${st.cash}`;
+    }
+    return `${formatGameClock(st.tick)} · RM ${st.cash}`;
+  })();
 
   return (
     <div className="min-h-screen w-full bg-[#F5F2EA] text-[#1A242B] flex flex-col justify-between overflow-y-auto">
@@ -44,7 +68,13 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               <div className="text-xs font-medium text-[#52626D] flex items-center gap-2">
                 <span>Klinik Kesihatan Bandar Kangar, Perlis</span>
                 <span aria-hidden="true">·</span>
-                <span>{isGabungan ? 'Senario 02: Kes Gabungan' : 'Senario 01: Isnin Pagi'}</span>
+                <span>
+                  {isCampaign
+                    ? `Kempen Lima Hari (${WAVE_RULES_VERSION})`
+                    : isGabungan
+                      ? 'Senario 02: Kes Gabungan'
+                      : 'Senario 01: Isnin Pagi'}
+                </span>
               </div>
 
               <h1
@@ -55,54 +85,81 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               </h1>
 
               <p className="text-[15px] leading-relaxed text-[#34434D]">
-                {isGabungan
-                  ? 'Syif pagi di Bandar Kangar yang sarat dengan Kes Gabungan dua gejala serentak dan peruntukan permulaan sederhana. Rancang naik taraf peralatan pakar atau gabungan, serta bina lebihan operasi mampan untuk membuka Unit Tindak Balas BIUS.'
-                  : 'Urus Klinik Kesihatan Bandar Kangar di Perlis dari jam 08:00 hingga 12:00 tengah hari. Tangani giliran pesakit, bina bilik baharu, capai lebihan operasi mampan dan kerahkan staf anda dalam operasi taktikal Unit Tindak Balas BIUS.'}
+                {isCampaign
+                  ? 'Kendalikan Klinik Kesihatan Bandar Kangar dari Isnin hingga Jumaat. Bina lebihan operasi mampan untuk membuka Unit Tindak Balas BIUS, kerahkan staf klinik menghadapi lima gelombang daripada 12 raksasa penyakit BIUS!, dan tamatkan Jumaat untuk Sijil Tamat Kempen.'
+                  : isGabungan
+                    ? 'Syif pagi di Bandar Kangar yang sarat dengan Kes Gabungan dua gejala serentak dan peruntukan permulaan sederhana. Rancang naik taraf peralatan pakar atau gabungan, serta bina lebihan operasi mampan untuk membuka Unit Tindak Balas BIUS.'
+                    : 'Urus Klinik Kesihatan Bandar Kangar di Perlis dari jam 08:00 hingga 12:00 tengah hari. Tangani giliran pesakit, bina bilik baharu, capai lebihan operasi mampan dan kerahkan staf anda dalam operasi taktikal Unit Tindak Balas BIUS.'}
               </p>
             </div>
 
-            {/* Scenario Switcher */}
-            <div className="grid grid-cols-2 gap-2">
+            {/* Scenario Switcher (Kempen Lima Hari + 2 classic Isnin Pagi scenarios) */}
+            <div className="space-y-2">
               <button
-                onClick={() => setScenarioId('isnin_pagi')}
-                className={`p-2.5 text-left rounded-lg border transition-colors cursor-pointer ${
-                  !isGabungan
+                onClick={() => setScenarioId('kempen_5_hari')}
+                className={`w-full p-3 text-left rounded-lg border transition-colors cursor-pointer ${
+                  isCampaign
                     ? 'bg-[#1D4E9E] border-[#143672] text-white'
                     : 'bg-white border-[#CFCAC0] text-[#1A242B] hover:bg-[#ECE8DD]'
                 }`}
               >
-                <div className="text-xs font-bold">Isnin Pagi</div>
-                <div className={`text-[11px] mt-0.5 ${!isGabungan ? 'text-[#D6E5FA]' : 'text-[#5E6E78]'}`}>
-                  Klasik · RM 4,500
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold">Kempen Lima Hari (Isnin–Jumaat)</span>
+                  <span className={`font-mono text-[11px] ${isCampaign ? 'text-[#D6E5FA]' : 'text-[#1F6E61] font-semibold'}`}>
+                    12 Raksasa BIUS!
+                  </span>
+                </div>
+                <div className={`text-[11px] mt-0.5 ${isCampaign ? 'text-[#D6E5FA]' : 'text-[#5E6E78]'}`}>
+                  5 syif berturut-turut · 5 gelombang berbenih · Skor &amp; Sijil Tamat Kempen · RM 4,500
                 </div>
               </button>
-              <button
-                onClick={() => setScenarioId('isnin_pagi_gabungan')}
-                className={`p-2.5 text-left rounded-lg border transition-colors cursor-pointer ${
-                  isGabungan
-                    ? 'bg-[#1D4E9E] border-[#143672] text-white'
-                    : 'bg-white border-[#CFCAC0] text-[#1A242B] hover:bg-[#ECE8DD]'
-                }`}
-              >
-                <div className="text-xs font-bold">Isnin Pagi: Kes Gabungan</div>
-                <div className={`text-[11px] mt-0.5 ${isGabungan ? 'text-[#D6E5FA]' : 'text-[#5E6E78]'}`}>
-                  Cabaran Naik Taraf · RM 3,600
-                </div>
-              </button>
+
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  onClick={() => setScenarioId('isnin_pagi')}
+                  className={`p-2.5 text-left rounded-lg border transition-colors cursor-pointer ${
+                    scenarioId === 'isnin_pagi'
+                      ? 'bg-[#1D4E9E] border-[#143672] text-white'
+                      : 'bg-white border-[#CFCAC0] text-[#1A242B] hover:bg-[#ECE8DD]'
+                  }`}
+                >
+                  <div className="text-xs font-bold">Isnin Pagi</div>
+                  <div className={`text-[11px] mt-0.5 ${scenarioId === 'isnin_pagi' ? 'text-[#D6E5FA]' : 'text-[#5E6E78]'}`}>
+                    Syif Klasik · RM 4,500
+                  </div>
+                </button>
+                <button
+                  onClick={() => setScenarioId('isnin_pagi_gabungan')}
+                  className={`p-2.5 text-left rounded-lg border transition-colors cursor-pointer ${
+                    isGabungan
+                      ? 'bg-[#1D4E9E] border-[#143672] text-white'
+                      : 'bg-white border-[#CFCAC0] text-[#1A242B] hover:bg-[#ECE8DD]'
+                  }`}
+                >
+                  <div className="text-xs font-bold">Isnin Pagi: Kes Gabungan</div>
+                  <div className={`text-[11px] mt-0.5 ${isGabungan ? 'text-[#D6E5FA]' : 'text-[#5E6E78]'}`}>
+                    Cabaran Naik Taraf · RM 3,600
+                  </div>
+                </button>
+              </div>
             </div>
 
             {/* Scenario Targets — clean unboxed typographic strip */}
             <div className="border-t border-b border-[#D8D3C5] py-4 grid grid-cols-3 gap-4">
               <div>
-                <div className="text-xs text-[#5E6E78]">Sasaran Lawatan</div>
+                <div className="text-xs text-[#5E6E78]">
+                  {isCampaign ? 'Tempoh Kempen' : 'Sasaran Lawatan'}
+                </div>
                 <div className="font-mono text-lg font-semibold text-[#1A242B] tabular-nums mt-0.5">
-                  20+ selesai
+                  {isCampaign ? 'Isnin–Jumaat' : '20+ selesai'}
                 </div>
               </div>
               <div>
-                <div className="text-xs text-[#5E6E78]">Median Menunggu</div>
+                <div className="text-xs text-[#5E6E78]">
+                  {isCampaign ? 'Gelombang BIUS!' : 'Median Menunggu'}
+                </div>
                 <div className="font-mono text-lg font-semibold text-[#1A242B] tabular-nums mt-0.5">
-                  &lt; 25 minit
+                  {isCampaign ? '5 berbenih' : '< 25 minit'}
                 </div>
               </div>
               <div>
@@ -121,24 +178,24 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                   className="inline-flex items-center justify-center gap-2 px-5 py-3 bg-[#1D4E9E] hover:bg-[#163D7D] text-white text-sm font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4E9E]"
                 >
                   <Play className="w-4 h-4" />
-                  Syif Baharu
+                  {isCampaign ? 'Kempen Baharu' : 'Syif Baharu'}
                 </button>
 
                 {savedGame && (
                   <button
                     onClick={onContinue}
-                    className="inline-flex items-center justify-center gap-2 px-5 py-3 bg-white hover:bg-[#ECE8DD] text-[#1A242B] border border-[#C8C2B4] text-sm font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    className="inline-flex items-center justify-center gap-2 px-4 py-3 bg-white hover:bg-[#ECE8DD] text-[#1A242B] border border-[#C8C2B4] text-sm font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     <FolderOpen className="w-4 h-4 text-[#1D4E9E]" />
-                    Sambung ({formatGameClock(savedGame.state.tick)} · RM {savedGame.state.cash})
+                    Sambung ({savedLabel})
                   </button>
                 )}
               </div>
 
               {/* Deterministic Seed Replay Row */}
-              <div className="flex items-center gap-2 pt-1">
+              <div className="flex flex-wrap items-center gap-2 pt-1">
                 <label htmlFor="seed-input" className="text-xs text-[#5E6E78] whitespace-nowrap">
-                  Kod Simulasi:
+                  Kod Permainan:
                 </label>
                 <input
                   id="seed-input"
@@ -146,8 +203,26 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                   inputMode="numeric"
                   value={seedInput}
                   onChange={(e) => setSeedInput(e.target.value.replace(/[^0-9]/g, '').slice(0, 8))}
-                  className="w-28 px-2.5 py-1.5 text-xs font-mono tabular-nums bg-white border border-[#CFCAC0] rounded-md text-[#1A242B] focus:outline-none focus:border-[#1D4E9E]"
+                  className="w-24 px-2.5 py-1.5 text-xs font-mono tabular-nums bg-white border border-[#CFCAC0] rounded-md text-[#1A242B] focus:outline-none focus:border-[#1D4E9E]"
                 />
+                <button
+                  type="button"
+                  onClick={handleCopyCode}
+                  title="Salin Kod Permainan"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium bg-white hover:bg-[#ECE8DD] border border-[#CFCAC0] text-[#34434D] rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  {copiedCode ? (
+                    <>
+                      <Check className="w-3.5 h-3.5 text-[#1F6E61]" />
+                      Disalin
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3.5 h-3.5" />
+                      Salin
+                    </>
+                  )}
+                </button>
                 <button
                   onClick={() => onReplaySeed(parsedSeed(), scenarioId)}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#1D4E9E] hover:bg-[#1D4E9E]/10 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
@@ -188,9 +263,15 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               {/* Measured bottom caption scrim */}
               <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#111B24]/85 via-[#111B24]/45 to-transparent px-5 py-4 flex items-end justify-between gap-4">
                 <div className="text-xs text-[#F2EFE8]">
-                  <span className="font-semibold">Isnin, 08:00 pagi</span>
+                  <span className="font-semibold">
+                    {isCampaign ? 'Kempen Lima Hari · Isnin–Jumaat (08:00–12:20)' : 'Isnin, 08:00 pagi'}
+                  </span>
                   <span className="mx-2 opacity-60">·</span>
-                  <span className="opacity-90">5 staf permulaan, 1 MO bertugas, ramalan hujan lebat pertengahan syif</span>
+                  <span className="opacity-90">
+                    {isCampaign
+                      ? 'Klinik Kesihatan Bandar Kangar, 5 staf permulaan, 5 gelombang berbenih daripada 12 raksasa BIUS!'
+                      : '5 staf permulaan, 1 MO bertugas, ramalan hujan lebat pertengahan syif'}
+                  </span>
                 </div>
               </div>
             </div>

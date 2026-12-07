@@ -1,5 +1,6 @@
-import { HOURLY_OVERHEAD_RM, INITIAL_RELIEF_ROSTER, TICKS_PER_GAME_MINUTE } from '../sim/data';
-import { ScreeningContractState, SimState, StaffMember } from '../sim/types';
+import { formatGameClock, HOURLY_OVERHEAD_RM, INITIAL_RELIEF_ROSTER, TICKS_PER_GAME_MINUTE } from '../sim/data';
+import { ScenarioId, ScreeningContractState, SimState, StaffMember } from '../sim/types';
+import { getCurrentCampaignAbsMinute } from './campaign';
 import { BiusCampaignState, CoverageGapPreview, DistrictBenefitState } from './types';
 
 // Configurable sustainable operating profit qualification targets
@@ -9,6 +10,11 @@ export const BIUS_SUSTAIN_MINUTES = 20;
 export const BIUS_FACILITY_COST_RM = 1200;
 export const BIUS_INITIAL_PKD_BUDGET_RM = 1500;
 export const BIUS_SHIFT_DURATION_MINUTES = 240;
+
+// Kempen Lima Hari tuned qualification & facility unlock parameters so a well-run clinic opens BIUS before Wave 1 escalates
+export const CAMPAIGN_BIUS_SURPLUS_THRESHOLD_RM_PER_MIN = 3.0;
+export const CAMPAIGN_BIUS_SUSTAIN_MINUTES = 15;
+export const CAMPAIGN_BIUS_FACILITY_COST_RM = 950;
 
 export interface ScreeningBatchTemplate {
   id: string;
@@ -46,12 +52,15 @@ export const FOLLOWUP_SCREENING_BATCHES: readonly ScreeningBatchTemplate[] = [
   },
 ];
 
-export function createDefaultBiusState(): BiusCampaignState {
+export function createDefaultBiusState(scenarioId: ScenarioId = 'isnin_pagi'): BiusCampaignState {
+  const isFiveDay = scenarioId === 'kempen_5_hari';
   return {
     windowMinutes: BIUS_WINDOW_MINUTES,
-    thresholdRmPerMin: BIUS_SURPLUS_THRESHOLD_RM_PER_MIN,
-    sustainMinutesRequired: BIUS_SUSTAIN_MINUTES,
-    facilityCostRm: BIUS_FACILITY_COST_RM,
+    thresholdRmPerMin: isFiveDay
+      ? CAMPAIGN_BIUS_SURPLUS_THRESHOLD_RM_PER_MIN
+      : BIUS_SURPLUS_THRESHOLD_RM_PER_MIN,
+    sustainMinutesRequired: isFiveDay ? CAMPAIGN_BIUS_SUSTAIN_MINUTES : BIUS_SUSTAIN_MINUTES,
+    facilityCostRm: isFiveDay ? CAMPAIGN_BIUS_FACILITY_COST_RM : BIUS_FACILITY_COST_RM,
     minuteSamples: [],
     lastSampledMinute: 0,
     currentMinuteIncomeAcc: 0,
@@ -63,9 +72,13 @@ export function createDefaultBiusState(): BiusCampaignState {
     qualified: false,
     qualifiedAtTick: null,
     qualifiedAtMinute: null,
+    qualifiedDay: null,
+    qualifiedClockText: null,
     qualifiedSurplusPerMin: null,
     facilityUnlocked: false,
     facilityPurchasedTick: null,
+    facilityOpenedDay: null,
+    facilityOpenedClockText: null,
     pkdResponseBudgetRm: 0,
     totalBiusPayoutsRm: 0,
     totalBiusReimbursementsRm: 0,
@@ -80,11 +93,16 @@ export function createDefaultBiusState(): BiusCampaignState {
   };
 }
 
-export function getNextScreeningBatch(batchIndex: number): ScreeningContractState | null {
-  const tpl = FOLLOWUP_SCREENING_BATCHES[batchIndex];
+export function getNextScreeningBatch(
+  batchIndex: number,
+  allowWrap = false
+): ScreeningContractState | null {
+  const tpl = allowWrap
+    ? FOLLOWUP_SCREENING_BATCHES[batchIndex % FOLLOWUP_SCREENING_BATCHES.length]
+    : FOLLOWUP_SCREENING_BATCHES[batchIndex];
   if (!tpl) return null;
   return {
-    id: tpl.id,
+    id: allowWrap ? `${tpl.id}_b${batchIndex + 1}` : tpl.id,
     label: tpl.label,
     status: 'available',
     payoutRm: tpl.payoutRm,
@@ -131,8 +149,9 @@ export function allocateRealisedContractIncome(
   const bius = state.bius;
   if (!bius || payoutRm <= 0) return;
 
-  const startMin = Math.max(1, Math.floor(acceptedTick / TICKS_PER_GAME_MINUTE) + 1);
-  const endMin = Math.max(startMin, Math.ceil(completedTick / TICKS_PER_GAME_MINUTE));
+  const baseOffset = state.campaign?.active ? state.campaign.cumulativeMinutesBeforeToday : 0;
+  const startMin = baseOffset + Math.max(1, Math.floor(acceptedTick / TICKS_PER_GAME_MINUTE) + 1);
+  const endMin = Math.max(startMin, baseOffset + Math.ceil(completedTick / TICKS_PER_GAME_MINUTE));
   const spanMins = Math.max(1, endMin - startMin + 1);
   const perMin = payoutRm / spanMins;
 
@@ -180,6 +199,13 @@ export function recomputeRollingOperatingRate(state: SimState, advanceStreak: bo
   bius.rollingWindowNetRm = Number(sumNet.toFixed(2));
   bius.rollingSurplusPerMin = totalSamples > 0 ? Number((sumNet / denom).toFixed(2)) : 0;
 
+  if (state.campaign?.active && bius.windowComplete) {
+    state.campaign.peakRollingSurplusPerMin = Math.max(
+      state.campaign.peakRollingSurplusPerMin,
+      bius.rollingSurplusPerMin
+    );
+  }
+
   // Also verify trailing 30-min realised operating activity so an early lump-sum windfall
   // followed by pure operating losses (zero recent operating income) cannot qualify while bleeding cash.
   const recentSpan = Math.min(30, slice.length);
@@ -192,7 +218,9 @@ export function recomputeRollingOperatingRate(state: SimState, advanceStreak: bo
       if (!bius.qualified && bius.consecutiveQualifiedMinutes >= bius.sustainMinutesRequired) {
         bius.qualified = true;
         bius.qualifiedAtTick = state.tick;
-        bius.qualifiedAtMinute = Math.floor(state.tick / TICKS_PER_GAME_MINUTE);
+        bius.qualifiedAtMinute = getCurrentCampaignAbsMinute(state);
+        bius.qualifiedDay = state.campaign?.active ? state.campaign.currentDay : 1;
+        bius.qualifiedClockText = formatGameClock(state.tick);
         bius.qualifiedSurplusPerMin = bius.rollingSurplusPerMin;
       }
     } else {
@@ -210,7 +238,7 @@ export function stepBiusOperatingTracker(state: SimState): boolean {
   if (!bius || state.tick <= 0) return false;
   if (state.tick % TICKS_PER_GAME_MINUTE !== 0) return false;
 
-  const minute = Math.floor(state.tick / TICKS_PER_GAME_MINUTE);
+  const minute = getCurrentCampaignAbsMinute(state);
   if (minute <= bius.lastSampledMinute) return false;
 
   const wasQualified = bius.qualified;
@@ -226,7 +254,7 @@ export function stepBiusOperatingTracker(state: SimState): boolean {
     expenseRm,
     netRm,
   });
-  // Keep last 120 minutes in memory (plenty for 60m rolling window + history)
+  // Keep last 140 minutes in memory (plenty for 60m rolling window + history)
   if (bius.minuteSamples.length > 140) {
     bius.minuteSamples.splice(0, bius.minuteSamples.length - 140);
   }

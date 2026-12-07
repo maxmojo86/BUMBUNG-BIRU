@@ -1,5 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
+import { BIUS_MONSTER_DOSSIER } from '../bius/dossier';
+import {
+  getMonsterSpriteSheetImage,
+  onMonsterSpritesLoaded,
+  preloadMonsterSpriteSheets,
+} from '../bius/monsterSpriteCache';
+import { MONSTER_SPRITE_MANIFEST, type MonsterFrameIndex } from '../bius/monsterSpriteManifest';
+import type { KaijuId } from '../bius/types';
 import { Direction, Rotation } from '../sim/types';
 import { BenchVisualBodyStage, getBenchSlotGeometry, sampleBenchTransitionStage } from '../render/benchSeating';
 import {
@@ -24,6 +32,8 @@ interface DevSpritePreviewProps {
 }
 
 type PreviewPoseMode = 'stand' | 'stride' | 'half' | 'seated';
+type PreviewTab = 'clinic' | 'monsters';
+type MonsterAnimPreviewMode = 'idle' | 'windup' | 'release' | 'hit' | 'defeat';
 
 const DIRECTIONS: readonly { dir: Direction; label: string }[] = [
   { dir: 'E', label: 'E (Hadapan Kanan)' },
@@ -33,6 +43,137 @@ const DIRECTIONS: readonly { dir: Direction; label: string }[] = [
 ];
 
 const STAFF_ROWS: readonly StaffSpriteRowId[] = ['mo_nadia', 'clerk', 'nurse', 'pharmacist', 'general'];
+
+const MONSTER_FRAME_LABELS = [
+  '1: Idle A',
+  '2: Idle B',
+  '3: Wind-up',
+  '4: Release',
+  '5: Hit',
+  '6: Stagger',
+  '7: Defeat A',
+  '8: Defeat B',
+] as const;
+
+interface MonsterRowStripProps {
+  monsterId: KaijuId;
+  darkBg: boolean;
+  showAnchors: boolean;
+  animMode: MonsterAnimPreviewMode;
+  monsterAtlasVersion: number;
+  animTime: number;
+}
+
+const MonsterRowStrip: React.FC<MonsterRowStripProps> = ({
+  monsterId,
+  darkBg,
+  showAnchors,
+  animMode,
+  monsterAtlasVersion,
+  animTime,
+}) => {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const w = canvas.width;
+    const h = canvas.height;
+    ctx.fillStyle = darkBg ? '#131F2C' : '#EFECE4';
+    ctx.fillRect(0, 0, w, h);
+
+    const img = getMonsterSpriteSheetImage(monsterId);
+    const entry = MONSTER_SPRITE_MANIFEST[monsterId];
+    if (!img || !entry) {
+      ctx.fillStyle = darkBg ? '#94A3B8' : '#52626D';
+      ctx.font = '600 11px ui-monospace, monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText('Memuatkan atlas raksasa...', w * 0.5, h * 0.5);
+      return;
+    }
+
+    ctx.imageSmoothingEnabled = false;
+    const cellW = 104;
+    const groundY = h - 22;
+
+    // Draw all 8 frames side-by-side aligned on a shared ground baseline
+    for (let f = 0; f < 8; f++) {
+      const fr = entry.frames[f as MonsterFrameIndex];
+      const cx = 56 + f * cellW;
+      const scale = Math.min(82 / Math.max(1, entry.nominalHeight), 92 / Math.max(1, fr.w));
+      const dw = Math.round(fr.w * scale);
+      const dh = Math.round(fr.h * scale);
+      const dx = Math.round(cx - fr.anchorX * scale);
+      const dy = Math.round(groundY - fr.anchorY * scale);
+
+      ctx.drawImage(img, fr.x, fr.y, fr.w, fr.h, dx, dy, dw, dh);
+
+      if (showAnchors) {
+        ctx.strokeStyle = '#38BDF8';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(cx - 10, groundY);
+        ctx.lineTo(cx + 10, groundY);
+        ctx.moveTo(cx, groundY - 8);
+        ctx.lineTo(cx, groundY + 8);
+        ctx.stroke();
+      }
+
+      ctx.fillStyle = darkBg ? '#9FB2C6' : '#52626D';
+      ctx.font = '600 9px ui-monospace, monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(MONSTER_FRAME_LABELS[f], cx, h - 6);
+    }
+
+    // Divider before animated playback slot
+    const divX = 56 + 8 * cellW - 44;
+    ctx.strokeStyle = darkBg ? 'rgba(255,255,255,0.16)' : 'rgba(26,36,43,0.16)';
+    ctx.beginPath();
+    ctx.moveTo(divX, 10);
+    ctx.lineTo(divX, h - 10);
+    ctx.stroke();
+
+    // Animated playback tester cell
+    const animCx = divX + 76;
+    let activeFrame: MonsterFrameIndex = 0;
+    const tick2 = Math.floor(animTime * 2.2) % 2;
+    if (animMode === 'idle') activeFrame = tick2 === 0 ? 0 : 1;
+    else if (animMode === 'windup') activeFrame = 2;
+    else if (animMode === 'release') activeFrame = tick2 === 0 ? 2 : 3;
+    else if (animMode === 'hit') activeFrame = tick2 === 0 ? 4 : 5;
+    else if (animMode === 'defeat') activeFrame = tick2 === 0 ? 6 : 7;
+
+    const aFr = entry.frames[activeFrame];
+    const aScale = Math.min(88 / Math.max(1, entry.nominalHeight), 98 / Math.max(1, aFr.w));
+    ctx.drawImage(
+      img,
+      aFr.x,
+      aFr.y,
+      aFr.w,
+      aFr.h,
+      Math.round(animCx - aFr.anchorX * aScale),
+      Math.round(groundY - aFr.anchorY * aScale),
+      Math.round(aFr.w * aScale),
+      Math.round(aFr.h * aScale)
+    );
+    ctx.fillStyle = darkBg ? '#7DD3FC' : '#1D4E9E';
+    ctx.font = '700 9px ui-monospace, monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(`MAIN: ${animMode.toUpperCase()}`, animCx, h - 6);
+  }, [monsterId, darkBg, showAnchors, animMode, monsterAtlasVersion, animTime]);
+
+  return (
+    <canvas
+      ref={canvasRef}
+      width={1000}
+      height={122}
+      className="w-full h-auto rounded-lg border border-black/10 block"
+    />
+  );
+};
 
 interface PairCardCanvasProps {
   pair: KesGabunganPairDef;
@@ -150,15 +291,19 @@ const PairCardCanvas: React.FC<PairCardCanvasProps> = ({
 };
 
 export const DevSpritePreview: React.FC<DevSpritePreviewProps> = ({ onClose }) => {
+  const [tab, setTab] = useState<PreviewTab>('monsters');
   const [facing, setFacing] = useState<Direction>('E');
   const [poseMode, setPoseMode] = useState<PreviewPoseMode>('stand');
   const [animateWalk, setAnimateWalk] = useState(false);
-  const [darkBg, setDarkBg] = useState(false);
+  const [darkBg, setDarkBg] = useState(true);
   const [showEffects, setShowEffects] = useState(true);
   const [showCollar, setShowCollar] = useState(true);
   const [showAll4Dirs, setShowAll4Dirs] = useState(true);
+  const [showAnchors, setShowAnchors] = useState(true);
+  const [monsterAnimMode, setMonsterAnimMode] = useState<MonsterAnimPreviewMode>('idle');
   const [recoveredFrame, setRecoveredFrame] = useState(6);
   const [atlasVersion, setAtlasVersion] = useState(0);
+  const [monsterAtlasVersion, setMonsterAtlasVersion] = useState(0);
   const [animTime, setAnimTime] = useState(1.2);
   const pipiSendiBenchCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const collarStripCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -168,24 +313,32 @@ export const DevSpritePreview: React.FC<DevSpritePreviewProps> = ({ onClose }) =
   useEffect(() => {
     const onReady = () => setAtlasVersion((v) => v + 1);
     spriteAtlasCache.loadAll(onReady);
-    return () => spriteAtlasCache.unsubscribe(onReady);
+    preloadMonsterSpriteSheets();
+    const unsubMonsters = onMonsterSpritesLoaded(() => setMonsterAtlasVersion((v) => v + 1));
+    return () => {
+      spriteAtlasCache.unsubscribe(onReady);
+      unsubMonsters();
+    };
   }, []);
 
   useEffect(() => {
-    if (!animateWalk) return;
+    if (!animateWalk && tab !== 'monsters') return;
     let raf = 0;
     const tick = (now: number) => {
       const t = now / 1000;
       setAnimTime(t);
-      setPoseMode(Math.floor(t * 3.2) % 2 === 1 ? 'stride' : 'stand');
+      if (animateWalk) {
+        setPoseMode(Math.floor(t * 3.2) % 2 === 1 ? 'stride' : 'stand');
+      }
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [animateWalk]);
+  }, [animateWalk, tab]);
 
   // Spotlight 1: Pipi Belon head on seated Sendi Tanah Liat body across all 4 bench rotations + stand->half->seated sequence
   useEffect(() => {
+    if (tab !== 'clinic') return;
     const canvas = pipiSendiBenchCanvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
@@ -205,7 +358,6 @@ export const DevSpritePreview: React.FC<DevSpritePreviewProps> = ({ onClose }) =
       { label: '6. Duduk W', rot: 90, stage: 'seated', blend: 1, cx: 706 },
     ];
 
-    // Draw subtle floor tile under each bench slot so foot-to-floor contact is immediately verifiable
     benchSlots.forEach((slot) => {
       const cam = { panX: slot.cx, panY: 132, zoom };
       const top = gridToScreen(0, 0, cam);
@@ -234,10 +386,8 @@ export const DevSpritePreview: React.FC<DevSpritePreviewProps> = ({ onClose }) =
         useTile: { x: 0, y: 1 },
       });
 
-      // Layer 1: Bench base & rear backrest
       drawBenchParts(ctx, 0, 0, slot.rot, cam, 'base_and_back');
 
-      // Layer 2: Pipi Belon head + Sendi Tanah Liat collar + Sendi seated/half/stand body
       const standPt = gridToScreen(geom.standGx, geom.standGy, cam);
       const seatBasePt = gridToScreen(geom.seatGx, geom.seatGy, cam);
       const seatScreenPos = { x: seatBasePt.x, y: seatBasePt.y - geom.seatHeightPx * zoom };
@@ -257,7 +407,6 @@ export const DevSpritePreview: React.FC<DevSpritePreviewProps> = ({ onClose }) =
         animTime,
       });
 
-      // Layer 3: Foreground backrest when bench faces N or W!
       if (geom.backrestInFront) {
         drawBenchParts(ctx, 0, 0, slot.rot, cam, 'foreground_backrest');
       }
@@ -268,7 +417,6 @@ export const DevSpritePreview: React.FC<DevSpritePreviewProps> = ({ onClose }) =
       ctx.fillText(slot.label, slot.cx, 198);
     });
 
-    // Live animated sit-down & stand-up sample slot at far right
     const animSlotX = 858;
     const cycle = (animTime * 0.32) % 1;
     const sampled = sampleBenchTransitionStage(cycle);
@@ -305,10 +453,11 @@ export const DevSpritePreview: React.FC<DevSpritePreviewProps> = ({ onClose }) =
     drawRecoveredPreviewCharacter(ctx, 972, 166, 1.55, pipiSendi.recoveredId, recoveredFrame, false);
     ctx.fillStyle = darkBg ? '#7BD3B6' : '#14594E';
     ctx.fillText('PULIH (headId)', 972, 198);
-  }, [darkBg, showEffects, showCollar, recoveredFrame, atlasVersion, animTime]);
+  }, [tab, darkBg, showEffects, showCollar, recoveredFrame, atlasVersion, animTime]);
 
-  // Spotlight 2: All 6 new Collar & Bench-Pose rows raw crop verification on light/dark background
+  // Spotlight 2: All 6 Collar & Bench-Pose rows raw crop verification
   useEffect(() => {
+    if (tab !== 'clinic') return;
     const canvas = collarStripCanvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
@@ -342,10 +491,11 @@ export const DevSpritePreview: React.FC<DevSpritePreviewProps> = ({ onClose }) =
       ctx.textAlign = 'left';
       ctx.fillText(mId, colX + 4, 134);
     });
-  }, [darkBg, atlasVersion]);
+  }, [tab, darkBg, atlasVersion]);
 
   // Draw 5 modular staff rows + 6 single-malady rows
   useEffect(() => {
+    if (tab !== 'clinic') return;
     const sCanvas = staffCanvasRef.current;
     if (sCanvas) {
       const ctx = sCanvas.getContext('2d');
@@ -401,7 +551,7 @@ export const DevSpritePreview: React.FC<DevSpritePreviewProps> = ({ onClose }) =
         });
       }
     }
-  }, [facing, poseMode, darkBg, showEffects, atlasVersion, animTime]);
+  }, [tab, facing, poseMode, darkBg, showEffects, atlasVersion, animTime]);
 
   return (
     <div className="fixed inset-0 z-50 bg-[#101820]/80 backdrop-blur-xs overflow-y-auto p-4 sm:p-6">
@@ -409,239 +559,331 @@ export const DevSpritePreview: React.FC<DevSpritePreviewProps> = ({ onClose }) =
         <div className="px-5 py-4 border-b border-[#DED9CC] flex flex-wrap items-center justify-between gap-3 bg-white">
           <div>
             <h2 className="font-display font-extrabold text-base text-[#143672]">
-              Pratonton Pembangunan Sprite Modular, Kolar &amp; Pose Bangku
+              Pratonton Pembangunan Sprite — Klinik &amp; 12 Raksasa BIUS!
             </h2>
             <p className="text-xs text-[#5A6A74] mt-0.5">
-              Semak semua 15 Kes Gabungan, sambungan kolar mengikut bodyId, urutan berdiri→separuh→duduk, dan latar terang/gelap.
+              Semak semua 12 baris raksasa BIUS! (8 bingkai, matte latar terang/gelap, titik sauh tanah) dan sprite modular klinik.
             </p>
           </div>
-          <button
-            onClick={onClose}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-[#1A242B] text-white rounded-lg hover:bg-[#2C3A45] cursor-pointer"
-          >
-            <X className="w-3.5 h-3.5" />
-            Tutup Pratonton
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => setTab('monsters')}
+              className={`px-3 py-1.5 text-xs font-bold rounded-lg cursor-pointer ${
+                tab === 'monsters'
+                  ? 'bg-[#1D4E9E] text-white'
+                  : 'bg-[#F5F2EA] border border-[#CFCAC0] text-[#2A3842]'
+              }`}
+            >
+              12 Raksasa BIUS! (8 Bingkai)
+            </button>
+            <button
+              onClick={() => setTab('clinic')}
+              className={`px-3 py-1.5 text-xs font-bold rounded-lg cursor-pointer ${
+                tab === 'clinic'
+                  ? 'bg-[#1D4E9E] text-white'
+                  : 'bg-[#F5F2EA] border border-[#CFCAC0] text-[#2A3842]'
+              }`}
+            >
+              Staf &amp; Pesakit Klinik
+            </button>
+            <button
+              onClick={onClose}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-[#1A242B] text-white rounded-lg hover:bg-[#2C3A45] cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+              Tutup
+            </button>
+          </div>
         </div>
 
-        {/* Controls Bar */}
-        <div className="px-5 py-3 border-b border-[#DED9CC] bg-[#F5F2EA] flex flex-wrap items-center gap-2.5 text-xs">
-          <div className="flex items-center gap-1">
-            {DIRECTIONS.map((d) => (
+        {tab === 'monsters' ? (
+          <>
+            <div className="px-5 py-3 border-b border-[#DED9CC] bg-[#F5F2EA] flex flex-wrap items-center gap-2.5 text-xs">
               <button
-                key={d.dir}
-                onClick={() => setFacing(d.dir)}
+                onClick={() => setDarkBg((v) => !v)}
                 className={`px-2.5 py-1 rounded font-semibold cursor-pointer ${
-                  facing === d.dir
-                    ? 'bg-[#1D4E9E] text-white'
-                    : 'bg-white border border-[#CFCAC0] text-[#2A3842]'
+                  darkBg ? 'bg-[#18222C] text-white' : 'bg-white border border-[#CFCAC0] text-[#2A3842]'
                 }`}
               >
-                {d.label}
+                Latar: {darkBg ? 'Gelap (Uji Matte)' : 'Terang (Klinik)'}
               </button>
-            ))}
-          </div>
-
-          <button
-            onClick={() => setShowAll4Dirs((v) => !v)}
-            className={`px-2.5 py-1 rounded font-semibold cursor-pointer ${
-              showAll4Dirs ? 'bg-[#1F6E61] text-white' : 'bg-white border border-[#CFCAC0] text-[#2A3842]'
-            }`}
-          >
-            {showAll4Dirs ? 'Paparan: Semua 4 Arah' : 'Paparan: Zum 2× Satu Arah'}
-          </button>
-
-          <select
-            value={poseMode}
-            onChange={(e) => {
-              setAnimateWalk(false);
-              setPoseMode(e.target.value as PreviewPoseMode);
-            }}
-            aria-label="Pilih Pose"
-            className="px-2 py-1 bg-white border border-[#CFCAC0] rounded font-semibold text-[#2A3842]"
-          >
-            <option value="stand">Pose: Berdiri (Stand)</option>
-            <option value="stride">Pose: Langkah (Stride)</option>
-            <option value="half">Pose: Separuh Duduk (Half)</option>
-            <option value="seated">Pose: Duduk Bangku (Seated)</option>
-          </select>
-
-          <button
-            onClick={() => setAnimateWalk((v) => !v)}
-            className={`px-2.5 py-1 rounded font-semibold cursor-pointer ${
-              animateWalk ? 'bg-[#1D4E9E] text-white' : 'bg-white border border-[#CFCAC0] text-[#2A3842]'
-            }`}
-          >
-            {animateWalk ? 'Henti Animasi' : 'Main Langkah'}
-          </button>
-
-          <button
-            onClick={() => setDarkBg((v) => !v)}
-            className={`px-2.5 py-1 rounded font-semibold cursor-pointer ${
-              darkBg ? 'bg-[#18222C] text-white' : 'bg-white border border-[#CFCAC0] text-[#2A3842]'
-            }`}
-          >
-            Latar: {darkBg ? 'Gelap (Uji Matte)' : 'Terang (Klinik)'}
-          </button>
-
-          <button
-            onClick={() => setShowCollar((v) => !v)}
-            className={`px-2.5 py-1 rounded font-semibold cursor-pointer ${
-              showCollar ? 'bg-[#1F6E61] text-white' : 'bg-white border border-[#CFCAC0] text-[#2A3842]'
-            }`}
-          >
-            Kolar: {showCollar ? 'Aktif' : 'Padam'}
-          </button>
-
-          <button
-            onClick={() => setShowEffects((v) => !v)}
-            className={`px-2.5 py-1 rounded font-semibold cursor-pointer ${
-              showEffects ? 'bg-[#1F6E61] text-white' : 'bg-white border border-[#CFCAC0] text-[#2A3842]'
-            }`}
-          >
-            Kesan: {showEffects ? 'Aktif' : 'Padam'}
-          </button>
-
-          <select
-            value={recoveredFrame}
-            onChange={(e) => setRecoveredFrame(Number(e.target.value))}
-            className="px-2 py-1 bg-white border border-[#CFCAC0] rounded font-semibold text-[#2A3842]"
-          >
-            <option value={0}>Pulih: Jalan Hadapan 1</option>
-            <option value={2}>Pulih: Jalan Belakang 1</option>
-            <option value={4}>Pulih: Berdiri</option>
-            <option value={6}>Pulih: Slip Discaj</option>
-            <option value={7}>Pulih: Lambai</option>
-          </select>
-        </div>
-
-        <div className="p-5 space-y-6">
-          {/* Spotlight: Pipi Belon head on Seated Sendi Tanah Liat body on real KKM benches */}
-          <section className="p-3 bg-white border border-[#DED9CC] rounded-xl space-y-2">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="font-display font-bold text-sm text-[#143672]">
-                Ujian Bangku: Kepala Pipi Belon + Kolar &amp; Badan Duduk Sendi Tanah Liat (4 Arah Bangku &amp; Urutan Duduk)
-              </h3>
-              <span className="font-mono text-[11px] text-[#1F6E61]">
-                headId: pipi_belon · collar/bodyId: sendi_tanah_liat · recoveredId: pipi_belon
-              </span>
-            </div>
-            <canvas
-              ref={pipiSendiBenchCanvasRef}
-              width={1040}
-              height={212}
-              className="w-full h-auto rounded-lg border border-black/10 block"
-            />
-          </section>
-
-          {/* All 6 Collar & Bench-Pose Raw Crops Check */}
-          <section className="p-3 bg-white border border-[#DED9CC] rounded-xl space-y-2">
-            <h3 className="font-display font-bold text-xs text-[#143672]">
-              Semakan Potongan 6 Baris Atlas Kolar &amp; Bangku (Kolar Depan/Belakang, Duduk, Separuh Duduk)
-            </h3>
-            <canvas
-              ref={collarStripCanvasRef}
-              width={1040}
-              height={144}
-              className="w-full h-auto rounded-lg border border-black/10 block"
-            />
-          </section>
-
-          {/* All 15 Kes Gabungan Pairs */}
-          <section className="space-y-3">
-            <h3 className="font-display font-bold text-sm text-[#143672]">
-              Semua 15 Kombinasi Kes Gabungan (Semakan Kolar, Leher Tunggal &amp; 4 Arah)
-            </h3>
-            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-              {KES_GABUNGAN_PAIRS.map((pair) => {
-                const rev = resolveKesGabunganPair(pair.maladies[1], pair.maladies[0]);
-                const revMatches =
-                  rev.headId === pair.headId &&
-                  rev.bodyId === pair.bodyId &&
-                  rev.recoveredId === pair.headId;
-                return (
-                  <div
-                    key={pair.id}
-                    className="p-3 bg-white border border-[#DED9CC] rounded-xl space-y-2"
+              <button
+                onClick={() => setShowAnchors((v) => !v)}
+                className={`px-2.5 py-1 rounded font-semibold cursor-pointer ${
+                  showAnchors ? 'bg-[#1F6E61] text-white' : 'bg-white border border-[#CFCAC0] text-[#2A3842]'
+                }`}
+              >
+                Garis Sauh Tanah: {showAnchors ? 'Aktif' : 'Padam'}
+              </button>
+              <div className="flex items-center gap-1">
+                {(
+                  [
+                    ['idle', 'Idle (1–2)'],
+                    ['windup', 'Wind-up (3)'],
+                    ['release', 'Release (3→4)'],
+                    ['hit', 'Hit/Stagger (5–6)'],
+                    ['defeat', 'Defeat (7–8)'],
+                  ] as const
+                ).map(([mode, label]) => (
+                  <button
+                    key={mode}
+                    onClick={() => setMonsterAnimMode(mode)}
+                    className={`px-2.5 py-1 rounded font-semibold cursor-pointer ${
+                      monsterAnimMode === mode
+                        ? 'bg-[#1D4E9E] text-white'
+                        : 'bg-white border border-[#CFCAC0] text-[#2A3842]'
+                    }`}
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-mono text-xs font-bold text-[#143672]">
-                        {pair.pairLabel}
-                      </span>
-                      <span
-                        className={`font-mono text-[10px] font-semibold ${
-                          revMatches ? 'text-[#1F6E61]' : 'text-[#C0392B]'
-                        }`}
-                      >
-                        {revMatches ? 'A+B = B+A ✓' : 'RALAT'}
-                      </span>
-                    </div>
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
 
-                    <PairCardCanvas
-                      pair={pair}
-                      facing={facing}
-                      poseMode={poseMode}
-                      darkBg={darkBg}
-                      showEffects={showEffects}
-                      showCollar={showCollar}
-                      showAll4Dirs={showAll4Dirs}
-                      recoveredFrame={recoveredFrame}
-                      atlasVersion={atlasVersion}
-                      animTime={animTime}
-                    />
-
-                    <div className="grid grid-cols-3 gap-1.5 text-[11px] font-mono">
-                      <div className="px-2 py-1 bg-[#F5F2EA] rounded">
-                        <div className="text-[9px] text-[#5E6E78]">headId</div>
-                        <div className="font-semibold text-[#1A242B] truncate">{pair.headId}</div>
-                      </div>
-                      <div className="px-2 py-1 bg-[#F5F2EA] rounded">
-                        <div className="text-[9px] text-[#5E6E78]">collar/bodyId</div>
-                        <div className="font-semibold text-[#1A242B] truncate">{pair.bodyId}</div>
-                      </div>
-                      <div className="px-2 py-1 bg-[#EAF3F0] rounded">
-                        <div className="text-[9px] text-[#1F6E61]">recoveredId</div>
-                        <div className="font-semibold text-[#1F6E61] truncate">{pair.recoveredId}</div>
-                      </div>
+            <div className="p-5 space-y-3">
+              {BIUS_MONSTER_DOSSIER.map((m) => (
+                <section
+                  key={m.id}
+                  className="p-3 bg-white border border-[#DED9CC] rounded-xl space-y-1.5"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div className="font-display font-bold text-[#143672]">
+                      #{m.number} {m.nameBm} ({m.category}) — {m.titleEn}
                     </div>
-                    <div className="text-[10px] text-[#5A6A74]">
-                      Kesan: {pair.effects.map((e) => `${MALADY_META[e.malady].name} (${e.anchor})`).join(' · ')}
+                    <div className="font-mono text-[10px] text-[#5E6E78]">
+                      sheet: {MONSTER_SPRITE_MANIFEST[m.id].sheetKey} · nominalH:{' '}
+                      {MONSTER_SPRITE_MANIFEST[m.id].nominalHeight}px
                     </div>
                   </div>
-                );
-              })}
+                  <MonsterRowStrip
+                    monsterId={m.id}
+                    darkBg={darkBg}
+                    showAnchors={showAnchors}
+                    animMode={monsterAnimMode}
+                    monsterAtlasVersion={monsterAtlasVersion}
+                    animTime={animTime}
+                  />
+                </section>
+              ))}
             </div>
-          </section>
+          </>
+        ) : (
+          <>
+            {/* Controls Bar */}
+            <div className="px-5 py-3 border-b border-[#DED9CC] bg-[#F5F2EA] flex flex-wrap items-center gap-2.5 text-xs">
+              <div className="flex items-center gap-1">
+                {DIRECTIONS.map((d) => (
+                  <button
+                    key={d.dir}
+                    onClick={() => setFacing(d.dir)}
+                    className={`px-2.5 py-1 rounded font-semibold cursor-pointer ${
+                      facing === d.dir
+                        ? 'bg-[#1D4E9E] text-white'
+                        : 'bg-white border border-[#CFCAC0] text-[#2A3842]'
+                    }`}
+                  >
+                    {d.label}
+                  </button>
+                ))}
+              </div>
 
-          {/* 5 Staff Modular Rows + 6 Single-Malady Rows */}
-          <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-            <section className="p-3 bg-white border border-[#DED9CC] rounded-xl space-y-2">
-              <h3 className="font-display font-bold text-xs text-[#143672]">
-                5 Baris Staf Modular (Kepala + Badan + Alat Kerja)
-              </h3>
-              <canvas
-                ref={staffCanvasRef}
-                width={710}
-                height={158}
-                className="w-full h-auto rounded-lg border border-black/10 block"
-              />
-            </section>
+              <button
+                onClick={() => setShowAll4Dirs((v) => !v)}
+                className={`px-2.5 py-1 rounded font-semibold cursor-pointer ${
+                  showAll4Dirs ? 'bg-[#1F6E61] text-white' : 'bg-white border border-[#CFCAC0] text-[#2A3842]'
+                }`}
+              >
+                {showAll4Dirs ? 'Paparan: Semua 4 Arah' : 'Paparan: Zum 2× Satu Arah'}
+              </button>
 
-            <section className="p-3 bg-white border border-[#DED9CC] rounded-xl space-y-2">
-              <h3 className="font-display font-bold text-xs text-[#143672]">
-                6 Baris Pesakit Tunggal Modular (headId = bodyId = recoveredId)
-              </h3>
-              <canvas
-                ref={singleCanvasRef}
-                width={754}
-                height={158}
-                className="w-full h-auto rounded-lg border border-black/10 block"
-              />
-            </section>
-          </div>
-        </div>
+              <select
+                value={poseMode}
+                onChange={(e) => {
+                  setAnimateWalk(false);
+                  setPoseMode(e.target.value as PreviewPoseMode);
+                }}
+                aria-label="Pilih Pose"
+                className="px-2 py-1 bg-white border border-[#CFCAC0] rounded font-semibold text-[#2A3842]"
+              >
+                <option value="stand">Pose: Berdiri (Stand)</option>
+                <option value="stride">Pose: Langkah (Stride)</option>
+                <option value="half">Pose: Separuh Duduk (Half)</option>
+                <option value="seated">Pose: Duduk Bangku (Seated)</option>
+              </select>
+
+              <button
+                onClick={() => setAnimateWalk((v) => !v)}
+                className={`px-2.5 py-1 rounded font-semibold cursor-pointer ${
+                  animateWalk ? 'bg-[#1D4E9E] text-white' : 'bg-white border border-[#CFCAC0] text-[#2A3842]'
+                }`}
+              >
+                {animateWalk ? 'Henti Animasi' : 'Main Langkah'}
+              </button>
+
+              <button
+                onClick={() => setDarkBg((v) => !v)}
+                className={`px-2.5 py-1 rounded font-semibold cursor-pointer ${
+                  darkBg ? 'bg-[#18222C] text-white' : 'bg-white border border-[#CFCAC0] text-[#2A3842]'
+                }`}
+              >
+                Latar: {darkBg ? 'Gelap (Uji Matte)' : 'Terang (Klinik)'}
+              </button>
+
+              <button
+                onClick={() => setShowCollar((v) => !v)}
+                className={`px-2.5 py-1 rounded font-semibold cursor-pointer ${
+                  showCollar ? 'bg-[#1F6E61] text-white' : 'bg-white border border-[#CFCAC0] text-[#2A3842]'
+                }`}
+              >
+                Kolar: {showCollar ? 'Aktif' : 'Padam'}
+              </button>
+
+              <button
+                onClick={() => setShowEffects((v) => !v)}
+                className={`px-2.5 py-1 rounded font-semibold cursor-pointer ${
+                  showEffects ? 'bg-[#1F6E61] text-white' : 'bg-white border border-[#CFCAC0] text-[#2A3842]'
+                }`}
+              >
+                Kesan: {showEffects ? 'Aktif' : 'Padam'}
+              </button>
+
+              <select
+                value={recoveredFrame}
+                onChange={(e) => setRecoveredFrame(Number(e.target.value))}
+                className="px-2 py-1 bg-white border border-[#CFCAC0] rounded font-semibold text-[#2A3842]"
+              >
+                <option value={0}>Pulih: Jalan Hadapan 1</option>
+                <option value={2}>Pulih: Jalan Belakang 1</option>
+                <option value={4}>Pulih: Berdiri</option>
+                <option value={6}>Pulih: Slip Discaj</option>
+                <option value={7}>Pulih: Lambai</option>
+              </select>
+            </div>
+
+            <div className="p-5 space-y-6">
+              <section className="p-3 bg-white border border-[#DED9CC] rounded-xl space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="font-display font-bold text-sm text-[#143672]">
+                    Ujian Bangku: Kepala Pipi Belon + Kolar &amp; Badan Duduk Sendi Tanah Liat (4 Arah Bangku &amp; Urutan Duduk)
+                  </h3>
+                  <span className="font-mono text-[11px] text-[#1F6E61]">
+                    headId: pipi_belon · collar/bodyId: sendi_tanah_liat · recoveredId: pipi_belon
+                  </span>
+                </div>
+                <canvas
+                  ref={pipiSendiBenchCanvasRef}
+                  width={1040}
+                  height={212}
+                  className="w-full h-auto rounded-lg border border-black/10 block"
+                />
+              </section>
+
+              <section className="p-3 bg-white border border-[#DED9CC] rounded-xl space-y-2">
+                <h3 className="font-display font-bold text-xs text-[#143672]">
+                  Semakan Potongan 6 Baris Atlas Kolar &amp; Bangku (Kolar Depan/Belakang, Duduk, Separuh Duduk)
+                </h3>
+                <canvas
+                  ref={collarStripCanvasRef}
+                  width={1040}
+                  height={144}
+                  className="w-full h-auto rounded-lg border border-black/10 block"
+                />
+              </section>
+
+              <section className="space-y-3">
+                <h3 className="font-display font-bold text-sm text-[#143672]">
+                  Semua 15 Kombinasi Kes Gabungan (Semakan Kolar, Leher Tunggal &amp; 4 Arah)
+                </h3>
+                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+                  {KES_GABUNGAN_PAIRS.map((pair) => {
+                    const rev = resolveKesGabunganPair(pair.maladies[1], pair.maladies[0]);
+                    const revMatches =
+                      rev.headId === pair.headId &&
+                      rev.bodyId === pair.bodyId &&
+                      rev.recoveredId === pair.headId;
+                    return (
+                      <div
+                        key={pair.id}
+                        className="p-3 bg-white border border-[#DED9CC] rounded-xl space-y-2"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-mono text-xs font-bold text-[#143672]">
+                            {pair.pairLabel}
+                          </span>
+                          <span
+                            className={`font-mono text-[10px] font-semibold ${
+                              revMatches ? 'text-[#1F6E61]' : 'text-[#C0392B]'
+                            }`}
+                          >
+                            {revMatches ? 'A+B = B+A ✓' : 'RALAT'}
+                          </span>
+                        </div>
+
+                        <PairCardCanvas
+                          pair={pair}
+                          facing={facing}
+                          poseMode={poseMode}
+                          darkBg={darkBg}
+                          showEffects={showEffects}
+                          showCollar={showCollar}
+                          showAll4Dirs={showAll4Dirs}
+                          recoveredFrame={recoveredFrame}
+                          atlasVersion={atlasVersion}
+                          animTime={animTime}
+                        />
+
+                        <div className="grid grid-cols-3 gap-1.5 text-[11px] font-mono">
+                          <div className="px-2 py-1 bg-[#F5F2EA] rounded">
+                            <div className="text-[9px] text-[#5E6E78]">headId</div>
+                            <div className="font-semibold text-[#1A242B] truncate">{pair.headId}</div>
+                          </div>
+                          <div className="px-2 py-1 bg-[#F5F2EA] rounded">
+                            <div className="text-[9px] text-[#5E6E78]">collar/bodyId</div>
+                            <div className="font-semibold text-[#1A242B] truncate">{pair.bodyId}</div>
+                          </div>
+                          <div className="px-2 py-1 bg-[#EAF3F0] rounded">
+                            <div className="text-[9px] text-[#1F6E61]">recoveredId</div>
+                            <div className="font-semibold text-[#1F6E61] truncate">{pair.recoveredId}</div>
+                          </div>
+                        </div>
+                        <div className="text-[10px] text-[#5A6A74]">
+                          Kesan: {pair.effects.map((e) => `${MALADY_META[e.malady].name} (${e.anchor})`).join(' · ')}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+
+              <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+                <section className="p-3 bg-white border border-[#DED9CC] rounded-xl space-y-2">
+                  <h3 className="font-display font-bold text-xs text-[#143672]">
+                    5 Baris Staf Modular (Kepala + Badan + Alat Kerja)
+                  </h3>
+                  <canvas
+                    ref={staffCanvasRef}
+                    width={710}
+                    height={158}
+                    className="w-full h-auto rounded-lg border border-black/10 block"
+                  />
+                </section>
+
+                <section className="p-3 bg-white border border-[#DED9CC] rounded-xl space-y-2">
+                  <h3 className="font-display font-bold text-xs text-[#143672]">
+                    6 Baris Pesakit Tunggal Modular (headId = bodyId = recoveredId)
+                  </h3>
+                  <canvas
+                    ref={singleCanvasRef}
+                    width={754}
+                    height={158}
+                    className="w-full h-auto rounded-lg border border-black/10 block"
+                  />
+                </section>
+              </div>
+            </div>
+          </>
+        )}
       </div>
     </div>
   );
 };
-

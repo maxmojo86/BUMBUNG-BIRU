@@ -16,7 +16,12 @@ export function serializeSimState(state: SimState): string {
 }
 
 function hydrateLegacySaveState(s: SimState): SimState {
-  if (!s.scenarioId || (s.scenarioId !== 'isnin_pagi' && s.scenarioId !== 'isnin_pagi_gabungan')) {
+  if (
+    !s.scenarioId ||
+    (s.scenarioId !== 'isnin_pagi' &&
+      s.scenarioId !== 'isnin_pagi_gabungan' &&
+      s.scenarioId !== 'kempen_5_hari')
+  ) {
     s.scenarioId = 'isnin_pagi';
   }
   if (!s.economy || !s.economy.contract) {
@@ -27,9 +32,9 @@ function hydrateLegacySaveState(s: SimState): SimState {
     }
   }
   if (!s.bius) {
-    s.bius = createDefaultBiusState();
+    s.bius = createDefaultBiusState(s.scenarioId);
   } else {
-    const defBius = createDefaultBiusState();
+    const defBius = createDefaultBiusState(s.scenarioId);
     s.bius = {
       ...defBius,
       ...s.bius,
@@ -38,6 +43,14 @@ function hydrateLegacySaveState(s: SimState): SimState {
       appliedOperationIds: Array.isArray(s.bius.appliedOperationIds) ? s.bius.appliedOperationIds : [],
       districtBenefits: Array.isArray(s.bius.districtBenefits) ? s.bius.districtBenefits : [],
     };
+  }
+  if (s.campaign === undefined) {
+    s.campaign = null;
+  } else if (s.campaign) {
+    if (!Array.isArray(s.campaign.incidents)) s.campaign.incidents = [];
+    if (!Array.isArray(s.campaign.dailyRecords)) s.campaign.dailyRecords = [];
+    if (!Array.isArray(s.campaign.overnightAppliedDays)) s.campaign.overnightAppliedDays = [];
+    if (s.campaign.certificatePlayerName === undefined) s.campaign.certificatePlayerName = '';
   }
   for (const room of s.rooms) {
     if (room.activeUsedCombined === undefined) room.activeUsedCombined = false;

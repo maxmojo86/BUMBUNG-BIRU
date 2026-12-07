@@ -1,4 +1,4 @@
-import type { BiusCampaignState, BiusOperationId } from '../bius/types';
+import type { BiusCampaignState, BiusOperationId, CampaignState } from '../bius/types';
 
 export type Direction = 'N' | 'E' | 'S' | 'W';
 export type Rotation = 0 | 90 | 180 | 270;
@@ -60,7 +60,7 @@ export type MaladyId =
   | 'demam_piksel'
   | 'hujan_peribadi';
 
-export type ScenarioId = 'isnin_pagi' | 'isnin_pagi_gabungan';
+export type ScenarioId = 'isnin_pagi' | 'isnin_pagi_gabungan' | 'kempen_5_hari';
 
 export type FixtureKind =
   // Basic required & standard fixtures
@@ -404,6 +404,7 @@ export interface SimState {
   lastOverheadHour: number;
   economy: EconomyState;
   bius: BiusCampaignState;
+  campaign?: CampaignState | null;
   // Events & logs
   weather: WeatherState;
   alerts: ClinicAlert[];
@@ -446,13 +447,15 @@ export type SimCommand =
   | { type: 'DISMISS_ALERT'; alertId: string }
   | { type: 'CONTINUE_SANDBOX' }
   | { type: 'PURCHASE_BIUS_FACILITY' }
-  | { type: 'DEPLOY_BIUS_OPERATION'; operationId: BiusOperationId; staffIds: string[] }
+  | { type: 'DEPLOY_BIUS_OPERATION'; operationId: BiusOperationId; staffIds: string[]; incidentId?: string }
   | { type: 'BIUS_TACTICAL_MOVE'; unitId: string; x: number; y: number }
   | { type: 'BIUS_TACTICAL_UNDO_MOVE'; unitId: string }
   | { type: 'BIUS_TACTICAL_ACTION'; unitId: string; targetX: number; targetY: number }
   | { type: 'BIUS_END_ROUND' }
   | { type: 'APPLY_BIUS_RESULT' }
-  | { type: 'DISMISS_BIUS_DEBRIEF' };
+  | { type: 'DISMISS_BIUS_DEBRIEF' }
+  | { type: 'START_NEXT_DAY' }
+  | { type: 'SET_CERTIFICATE_NAME'; name: string };
 
 export interface CommandResult {
   ok: boolean;

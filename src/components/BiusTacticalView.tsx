@@ -11,9 +11,14 @@ import {
   AlertTriangle,
   ArrowLeft,
   Clock,
+  FastForward,
 } from 'lucide-react';
 import { ROLE_SHORT_LABELS } from '../sim/data';
 import { SimCommand } from '../sim/types';
+import {
+  createMonsterAnimPlayback,
+  syncMonsterAnimPlayback,
+} from '../bius/monsterSpriteCache';
 import {
   renderTacticalBoard,
   screenToTacticalTile,
@@ -23,7 +28,9 @@ import {
   getReachableMoveTiles,
   getTacticalTile,
   getValidActionTargets,
+  isNcdOperation,
   ROLE_TACTICAL_ACTIONS,
+  tileKey,
 } from '../bius/tacticsEngine';
 import { TacticalOperationState } from '../bius/types';
 
@@ -37,11 +44,14 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
   onCommand,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const monsterPlaybackRef = useRef(createMonsterAnimPlayback());
   const [selectedUnitId, setSelectedUnitId] = useState<string | null>(
     operation.units[0]?.id ?? null
   );
   const [actionMode, setActionMode] = useState<'move' | 'action'>('move');
   const [hoveredTile, setHoveredTile] = useState<{ x: number; y: number } | null>(null);
+  const [hoveredIntentId, setHoveredIntentId] = useState<string | null>(null);
+  const [skipAnim, setSkipAnim] = useState<boolean>(false);
   const [toast, setToast] = useState<{ text: string; ok: boolean } | null>(null);
 
   // Brief BIUS suit-up transition cue (respects prefers-reduced-motion)
@@ -52,6 +62,11 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
   const [showSuitUp, setShowSuitUp] = useState<boolean>(
     () => operation.round === 1 && operation.turnLog.length <= 1 && !reducedMotion
   );
+
+  // Reset animation playback cleanly when switching operations
+  useEffect(() => {
+    monsterPlaybackRef.current = createMonsterAnimPlayback();
+  }, [operation.instanceId]);
 
   useEffect(() => {
     if (!showSuitUp) return;
@@ -69,6 +84,7 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
   }, [operation, selectedUnitId]);
 
   const selectedUnit = operation.units.find((u) => u.id === selectedUnitId) ?? null;
+  const isNcd = isNcdOperation(operation);
 
   // Live deterministic forecast using the EXACT same resolution code as Tamat Giliran
   const forecast = useMemo(() => computeTurnForecast(operation), [operation]);
@@ -82,6 +98,12 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
     () => (selectedUnitId ? getValidActionTargets(operation, selectedUnitId) : []),
     [operation, selectedUnitId]
   );
+
+  const threatHighlighted = useMemo(() => {
+    if (hoveredIntentId) return true;
+    if (!hoveredTile) return false;
+    return Boolean(forecast.threatMap[tileKey(hoveredTile.x, hoveredTile.y)]);
+  }, [hoveredIntentId, hoveredTile, forecast]);
 
   // Auto-switch between move/action mode smoothly when a unit finishes one half of its turn
   useEffect(() => {
@@ -97,6 +119,8 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
   useEffect(() => {
     let rafId = 0;
     const draw = (now: number) => {
+      const nowSec = now / 1000;
+      syncMonsterAnimPlayback(monsterPlaybackRef.current, operation, nowSec);
       const canvas = canvasRef.current;
       if (canvas) {
         const dpr = window.devicePixelRatio || 1;
@@ -117,8 +141,11 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
             reachableMoveTiles,
             validActionTargets,
             forecast,
-            animTime: now / 1000,
+            animTime: nowSec,
             reducedMotion,
+            skipAnim,
+            monsterPlayback: monsterPlaybackRef.current,
+            threatHighlighted,
           });
         }
       }
@@ -135,6 +162,8 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
     validActionTargets,
     forecast,
     reducedMotion,
+    skipAnim,
+    threatHighlighted,
   ]);
 
   const showNotice = (text: string, ok: boolean) => {
@@ -220,7 +249,9 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
   const hoveredTileObj = hoveredTile
     ? getTacticalTile(operation, hoveredTile.x, hoveredTile.y)
     : null;
-  const activeSwarms = operation.tiles.filter((t) => t.swarm).length;
+  const activeHazards = operation.tiles.filter(
+    (t) => t.swarm || t.flooded || t.smog || t.echoChain || (t.acidTurns ?? 0) > 0
+  ).length;
   const buildingTiles = operation.tiles.filter((t) => t.buildingMaxHp && t.buildingMaxHp > 0);
   const intactBuildings = buildingTiles.filter((t) => (t.buildingHp ?? 0) > 0).length;
 
@@ -237,6 +268,7 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
           </div>
           <div className="font-mono text-xs tracking-[0.2em] text-[#7DD3FC] uppercase">
             Unit Tindak Balas BIUS · Bandar Kangar
+            {operation.escalated ? ' · TAHAP MENINGKAT' : ''}
           </div>
           <h2 className="font-display text-3xl font-extrabold text-white mt-2">
             {operation.title}
@@ -248,22 +280,32 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
       )}
 
       {/* Top Tactical Header */}
-      <header className="h-14 px-4 bg-[#122234] border-b border-[#253B54] flex items-center justify-between gap-4 shrink-0">
-        <div className="flex items-center gap-3 min-w-0">
+      <header className="h-14 px-4 bg-[#122234] border-b border-[#253B54] flex items-center justify-between gap-3 shrink-0">
+        <div className="flex items-center gap-2.5 min-w-0">
           <div className="flex items-center gap-2">
             <Shield className="w-4 h-4 text-[#38BDF8] shrink-0" />
             <span className="font-display font-extrabold text-sm tracking-tight text-white whitespace-nowrap">
               UNIT BIUS · {operation.title.toUpperCase()}
             </span>
           </div>
-          <span className="text-[#475569] hidden md:inline">·</span>
-          <span className="text-xs text-[#94A3B8] truncate hidden md:inline">
+          {operation.escalated && (
+            <span className="font-mono text-[10px] font-bold text-[#FCA5A5] uppercase whitespace-nowrap">
+              · Peningkatan Lewat
+            </span>
+          )}
+          {operation.isFridayFinale && (
+            <span className="font-mono text-[10px] font-bold text-[#FDE047] uppercase whitespace-nowrap">
+              · Kemuncak Jumaat
+            </span>
+          )}
+          <span className="text-[#475569] hidden lg:inline">·</span>
+          <span className="text-xs text-[#94A3B8] truncate hidden lg:inline">
             {operation.districtArea}
           </span>
         </div>
 
-        {/* Unboxed Tabular Objectives Readout */}
-        <div className="flex items-center gap-5 text-xs shrink-0">
+        {/* Unboxed Tabular Objectives Readout + Skip Animation Toggle */}
+        <div className="flex items-center gap-4 text-xs shrink-0">
           <div className="flex items-baseline gap-1.5 whitespace-nowrap">
             <span className="text-[#94A3B8]">Pusingan</span>
             <span className="font-mono text-sm font-bold tabular-nums text-[#FDE047]">
@@ -273,7 +315,7 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
 
           <span className="text-[#334155]">·</span>
 
-          {operation.operationId === 'op_tekanan_kangar' ? (
+          {isNcd ? (
             <>
               <div className="flex items-baseline gap-1.5 whitespace-nowrap">
                 <span className="text-[#94A3B8]">Penstabilan</span>
@@ -299,22 +341,35 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
               </div>
               <span className="text-[#334155]">·</span>
               <div className="flex items-baseline gap-1.5 whitespace-nowrap">
-                <span className="text-[#94A3B8]">Kawanan</span>
+                <span className="text-[#94A3B8]">Bahaya Aktif</span>
                 <span
                   className={`font-mono text-sm font-bold tabular-nums ${
-                    activeSwarms <= operation.swarmTargetMax ? 'text-[#34D399]' : 'text-[#F87171]'
+                    activeHazards <= operation.swarmTargetMax ? 'text-[#34D399]' : 'text-[#F87171]'
                   }`}
                 >
-                  {activeSwarms} (sasaran &le;{operation.swarmTargetMax})
+                  {activeHazards} (&le;{operation.swarmTargetMax})
                 </span>
               </div>
             </>
           )}
 
-          <span className="text-[#334155] hidden xl:inline">·</span>
-          <div className="hidden xl:flex items-center gap-1.5 text-[11px] text-[#94A3B8] whitespace-nowrap">
+          <button
+            type="button"
+            onClick={() => setSkipAnim((v) => !v)}
+            title="Langkau animasi serangan & impak raksasa"
+            className={`inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold rounded border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              skipAnim
+                ? 'bg-[#1D4E9E] border-[#60A5FA] text-white'
+                : 'bg-[#16283D] border-[#2C4766] text-[#CBD5E1] hover:bg-[#1E3552]'
+            }`}
+          >
+            <FastForward className="w-3 h-3" />
+            <span>{skipAnim ? 'Animasi Dilangkau' : 'Langkau Animasi'}</span>
+          </button>
+
+          <div className="hidden 2xl:flex items-center gap-1.5 text-[11px] text-[#94A3B8] whitespace-nowrap">
             <Clock className="w-3.5 h-3.5 text-[#38BDF8]" />
-            <span>Jam klinik dibekukan · Ketidakhadiran {operation.campaignTimeMinutes} min</span>
+            <span>Ketidakhadiran {operation.campaignTimeMinutes} min</span>
           </div>
         </div>
       </header>
@@ -332,9 +387,14 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
             />
 
             {/* Compact Top-Left Tile & Non-Color Symbol Legend */}
-            <div className="pointer-events-none absolute top-3 left-3 bg-[#0F1B29]/88 border border-[#273E57] rounded-lg px-3 py-2 text-[11px] text-[#CBD5E1] space-y-1 max-w-xs">
-              <div className="font-semibold text-[#F8FAFC]">
-                {operation.kaiju.name} ({operation.kaiju.category})
+            <div className="pointer-events-none absolute top-3 left-3 bg-[#0F1B29]/88 border border-[#273E57] rounded-lg px-3 py-2 text-[11px] text-[#CBD5E1] space-y-1 max-w-sm">
+              <div className="font-semibold text-[#F8FAFC] flex items-center justify-between gap-2">
+                <span>
+                  {operation.kaiju.name} ({operation.kaiju.category})
+                </span>
+                {operation.escalated && (
+                  <span className="font-mono text-[10px] text-[#FCA5A5]">MENINGKAT</span>
+                )}
               </div>
               <div className="flex flex-wrap gap-x-3 gap-y-0.5 font-mono text-[10px] text-[#94A3B8]">
                 <span>⇄ Ikut Kaiju</span>
@@ -362,6 +422,17 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
                                   : 'Jalan Bandar Kangar')}
                   </span>
                   {hoveredTileObj.swarm && ' · Penanda Kawanan'}
+                  {hoveredTileObj.flooded && ' · Air Banjir'}
+                  {hoveredTileObj.smog && ' · Kabus Asma'}
+                  {hoveredTileObj.cracked && ' · Turapan Retak'}
+                  {hoveredTileObj.broken && ' · Turapan Pecah'}
+                  {(hoveredTileObj.acidTurns ?? 0) > 0 && ` · Asid Refluks (${hoveredTileObj.acidTurns}p)`}
+                  {hoveredTileObj.echoChain && ' · Rantaian Gema TB'}
+                  {hoveredTileObj.crystalCache && ' · Kristal Glukosa'}
+                  {hoveredTileObj.crystalWall && ' · Dinding Kristal Gout'}
+                  {hoveredTileObj.tetherAnchor && ' · Tambatan Renal'}
+                  {hoveredTileObj.serpentSegment && ' · Segmen Plak'}
+                  {hoveredTileObj.lowGround && ' · Tanah Rendah'}
                   {hoveredTileObj.debris && ' · Runtuhan'}
                   {hoveredTileObj.shielded && ' · Dilindungi Perisai'}
                   {hoveredTileObj.barrierHp > 0 && ` · Penghalang (${hoveredTileObj.barrierHp} HP)`}
@@ -506,9 +577,9 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
                   {forecast.projectedBuildingsIntact}/{forecast.projectedTotalBuildings} utuh
                 </div>
               </div>
-              {operation.operationId === 'op_bayang_nyamuk' ? (
+              {!isNcd ? (
                 <div>
-                  <div className="text-[10px] text-[#94A3B8]">Kawanan Selepas Giliran</div>
+                  <div className="text-[10px] text-[#94A3B8]">Bahaya Selepas Giliran</div>
                   <div className="font-mono text-sm font-bold tabular-nums text-[#FDE047]">
                     {forecast.projectedSwarmCount} petak
                   </div>
@@ -537,14 +608,30 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
                 return (
                   <div
                     key={step.intentId}
-                    className="p-2.5 bg-[#16283D] border border-[#2A425E] rounded-lg space-y-1.5"
+                    onMouseEnter={() => setHoveredIntentId(step.intentId)}
+                    onMouseLeave={() => setHoveredIntentId(null)}
+                    className={`p-2.5 rounded-lg border space-y-1.5 transition-colors ${
+                      step.cancelled
+                        ? 'bg-[#132234] border-[#264D47] opacity-85'
+                        : hoveredIntentId === step.intentId
+                          ? 'bg-[#1D3552] border-[#60A5FA]'
+                          : 'bg-[#16283D] border-[#2A425E]'
+                    }`}
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="font-bold text-white flex items-center gap-1.5">
-                        <span className="inline-flex items-center justify-center w-5 h-5 bg-[#7F1D1D] border border-[#F87171] text-white font-mono text-[11px] rounded">
+                        <span
+                          className={`inline-flex items-center justify-center w-5 h-5 border text-white font-mono text-[11px] rounded ${
+                            step.cancelled
+                              ? 'bg-[#114B42] border-[#34D399]'
+                              : 'bg-[#7F1D1D] border-[#F87171]'
+                          }`}
+                        >
                           {step.order}
                         </span>
-                        <span>{step.label}</span>
+                        <span className={step.cancelled ? 'line-through text-[#94A3B8]' : ''}>
+                          {step.label}
+                        </span>
                       </div>
                       <span className="inline-flex items-center gap-1 font-mono text-[10px] text-[#CBD5E1] shrink-0">
                         {isTileAnchored ? (
@@ -563,7 +650,11 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
 
                     <div
                       className={`text-[11px] font-medium ${
-                        realHits > 0 ? 'text-[#FCA5A5]' : 'text-[#6EE7B7]'
+                        step.cancelled
+                          ? 'text-[#34D399]'
+                          : realHits > 0
+                            ? 'text-[#FCA5A5]'
+                            : 'text-[#6EE7B7]'
                       }`}
                     >
                       {step.summaryLine}

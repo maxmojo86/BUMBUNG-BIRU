@@ -1,8 +1,11 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Shield, X } from 'lucide-react';
 import { ClinicSoundEngine } from './audio/soundEngine';
+import { onMonsterSpritesLoaded, preloadMonsterSpriteSheets } from './bius/monsterSpriteCache';
 import { BiusTacticalView } from './components/BiusTacticalView';
 import { BuildToolbar, DrawerMode } from './components/BuildToolbar';
+import { CampaignCertificateModal } from './components/CampaignCertificateModal';
+import { DailyCloseModal } from './components/DailyCloseModal';
 import { DevSpritePreview } from './components/DevSpritePreview';
 import { InspectorPanel } from './components/InspectorPanel';
 import { OnboardingBrief } from './components/OnboardingBrief';
@@ -48,6 +51,7 @@ export default function App() {
   const [selection, setSelection] = useState<SelectionState>({ kind: 'none' });
   const [muted, setMuted] = useState(false);
   const [showOnboarding, setShowOnboarding] = useState(true);
+  const [showCertificateOverride, setShowCertificateOverride] = useState(false);
   const [saveToast, setSaveToast] = useState<string | null>(null);
   const [feedbackToast, setFeedbackToast] = useState<{ text: string; ok: boolean } | null>(null);
   const [cameraZoomDisplay, setCameraZoomDisplay] = useState(1);
@@ -56,7 +60,7 @@ export default function App() {
     return new URLSearchParams(window.location.search).get('preview') === 'sprites';
   });
 
-  const simRef = useRef<SimState>(createInitialClinicState(DEFAULT_SEED));
+  const simRef = useRef<SimState>(createInitialClinicState(DEFAULT_SEED, 'kempen_5_hari'));
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const cameraRef = useRef<Camera>(
     createCenteredCamera(
@@ -75,11 +79,14 @@ export default function App() {
   const lastProcessedCueIdRef = useRef<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
-  // Initialize Web Audio sound engine and preload isometric sprite sheets once
+  // Initialize Web Audio sound engine and preload isometric + monster sprite sheets once
   useEffect(() => {
     soundRef.current = new ClinicSoundEngine();
     spriteAtlasCache.loadAll(() => setSimVersion((v) => v + 1));
+    preloadMonsterSpriteSheets();
+    const unsubMonsters = onMonsterSpritesLoaded(() => setSimVersion((v) => v + 1));
     return () => {
+      unsubMonsters();
       soundRef.current?.dispose();
     };
   }, []);
@@ -118,7 +125,7 @@ export default function App() {
           soundRef.current?.playCue(latestCue.kind);
         }
       }
-      // Autosave on structural/staffing/upgrade/contract/BIUS changes
+      // Autosave on structural/staffing/upgrade/contract/BIUS/campaign changes
       if (
         res.ok &&
         (cmd.type === 'BUILD_ROOM' ||
@@ -134,7 +141,10 @@ export default function App() {
           cmd.type === 'BIUS_TACTICAL_UNDO_MOVE' ||
           cmd.type === 'BIUS_TACTICAL_ACTION' ||
           cmd.type === 'BIUS_END_ROUND' ||
-          cmd.type === 'APPLY_BIUS_RESULT')
+          cmd.type === 'APPLY_BIUS_RESULT' ||
+          cmd.type === 'START_NEXT_DAY' ||
+          cmd.type === 'SET_CERTIFICATE_NAME' ||
+          cmd.type === 'CONTINUE_SANDBOX')
       ) {
         persistAutosave(true);
       }
@@ -143,7 +153,7 @@ export default function App() {
     [persistAutosave, showFeedback]
   );
 
-  const startShiftWithSeed = useCallback((seed: number, scenarioId: ScenarioId = 'isnin_pagi') => {
+  const startShiftWithSeed = useCallback((seed: number, scenarioId: ScenarioId = 'kempen_5_hari') => {
     soundRef.current?.unlock();
     resetAnimationTrackers();
     simRef.current = createInitialClinicState(seed, scenarioId);
@@ -152,6 +162,7 @@ export default function App() {
     setDrawer('none');
     setSelection({ kind: 'none' });
     setShowOnboarding(true);
+    setShowCertificateOverride(false);
     cameraRef.current = createCenteredCamera(window.innerWidth, window.innerHeight);
     setCameraZoomDisplay(cameraRef.current.zoom);
     setScreen('PLAYING');
@@ -172,6 +183,7 @@ export default function App() {
     setDrawer('none');
     setSelection({ kind: 'none' });
     setShowOnboarding(false);
+    setShowCertificateOverride(false);
     cameraRef.current = createCenteredCamera(window.innerWidth, window.innerHeight);
     setCameraZoomDisplay(cameraRef.current.zoom);
     setScreen('PLAYING');
@@ -282,6 +294,8 @@ export default function App() {
           maxSteps--;
           if (state.shiftEnded) {
             accumulator = 0;
+            saveAutosaveToStorage(state);
+            setSavedGame(loadAutosaveFromStorage());
             break;
           }
         }
@@ -512,6 +526,23 @@ export default function App() {
   // Reference simVersion so React re-renders HUD panels reliably
   void simVersion;
   const state = simRef.current;
+  const isCampaign = Boolean(state.campaign?.active);
+  const showCampaignCertificate = Boolean(
+    isCampaign &&
+      state.campaign?.frozenResult &&
+      (state.shiftEnded || showCertificateOverride) &&
+      !state.bius.activeOperation
+  );
+  const showDailyClose = Boolean(
+    isCampaign &&
+      !showCampaignCertificate &&
+      state.shiftEnded &&
+      state.campaign?.dayClosed &&
+      !state.bius.activeOperation
+  );
+  const showClassicShiftReport = Boolean(
+    !isCampaign && state.shiftEnded && !state.bius.activeOperation
+  );
 
   return (
     <div className="relative w-screen h-screen overflow-hidden bg-[#DCE2D2]">
@@ -556,6 +587,7 @@ export default function App() {
         }}
         onToggleAlertsDrawer={() => setDrawer((d) => (d === 'alerts' ? 'none' : 'alerts'))}
         onOpenBiusDrawer={() => setDrawer((d) => (d === 'bius' ? 'none' : 'bius'))}
+        onOpenCertificate={() => setShowCertificateOverride(true)}
       />
 
       {/* Gentle Morning Onboarding Checklist */}
@@ -681,8 +713,51 @@ export default function App() {
         />
       )}
 
-      {/* Shift Completion Report Modal */}
-      {state.shiftEnded && !state.bius.activeOperation && (
+      {/* Kempen Lima Hari: Monday–Thursday Daily Close & Tomorrow Forecast Modal */}
+      {showDailyClose && (
+        <DailyCloseModal
+          state={state}
+          onStartNextDay={() => {
+            setDrawer('none');
+            executeCommand({ type: 'START_NEXT_DAY' });
+          }}
+          onOpenBiusPanel={() => setDrawer('bius')}
+          onReturnTitle={() => {
+            persistAutosave(true);
+            setScreen('TITLE');
+          }}
+        />
+      )}
+
+      {/* Kempen Lima Hari: Friday Printable Certificate (or Failure Debrief) Modal */}
+      {showCampaignCertificate && (
+        <CampaignCertificateModal
+          state={state}
+          onSetCertificateName={(name) =>
+            executeCommand({ type: 'SET_CERTIFICATE_NAME', name }, true)
+          }
+          onContinueSandbox={() => {
+            setShowCertificateOverride(false);
+            if (!state.sandboxMode) {
+              executeCommand({ type: 'CONTINUE_SANDBOX' });
+            }
+          }}
+          onStartNewCampaign={() =>
+            startShiftWithSeed(Math.floor(Date.now() % 899999) + 100000, 'kempen_5_hari')
+          }
+          onReturnTitle={() => {
+            setShowCertificateOverride(false);
+            if (state.sandboxMode) {
+              return;
+            }
+            persistAutosave(true);
+            setScreen('TITLE');
+          }}
+        />
+      )}
+
+      {/* Classic Isnin Pagi / Kes Gabungan Shift Completion Report Modal */}
+      {showClassicShiftReport && (
         <ShiftReportModal
           report={computeShiftReport(state)}
           seed={state.seed}
@@ -694,7 +769,7 @@ export default function App() {
         />
       )}
 
-      {/* Development Sprite Preview (15 Kes Gabungan Pairs + 4-Direction Alignment + Matte Check) */}
+      {/* Development Sprite Preview (Clinic Characters + 12 BIUS! Monsters) */}
       {showSpritePreview && <DevSpritePreview onClose={() => setShowSpritePreview(false)} />}
     </div>
   );

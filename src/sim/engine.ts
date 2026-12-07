@@ -1,4 +1,11 @@
 import {
+  buildFrozenCampaignResult,
+  formatDayClockFromMinuteOfDay,
+  getCurrentCampaignAbsMinute,
+  getDayLengthMinutes,
+  getDayNameBm,
+} from '../bius/campaign';
+import {
   allocateRealisedContractIncome,
   BIUS_INITIAL_PKD_BUDGET_RM,
   createDistrictBenefit,
@@ -10,6 +17,7 @@ import {
   stepBiusOperatingTracker,
 } from '../bius/economy';
 import {
+  createCampaignTacticalOperation,
   createTacticalOperation,
   endTacticalRound,
   moveTacticalUnit,
@@ -42,6 +50,7 @@ import {
 } from './data';
 import {
   evaluateRoomReadiness,
+  generateArrivalSchedule,
   getMissingRoomFixtures,
   getRoomDoors,
   getRoomFixtures,
@@ -1939,6 +1948,180 @@ function updateWeatherAndEvents(state: SimState): void {
   }
 }
 
+function getShiftTimingTicks(state: SimState): {
+  intakeEndTicks: number;
+  winddownEndTicks: number;
+} {
+  const hours = state.campaign?.active ? state.campaign.hours : null;
+  if (!hours) {
+    return { intakeEndTicks: SHIFT_END_TICKS, winddownEndTicks: WINDDOWN_END_TICKS };
+  }
+  const intakeMins = Math.max(30, hours.intakeEndMinute - hours.shiftStartMinute);
+  const totalMins = Math.max(intakeMins + 5, intakeMins + hours.winddownMinutes);
+  return {
+    intakeEndTicks: intakeMins * TICKS_PER_GAME_MINUTE,
+    winddownEndTicks: totalMins * TICKS_PER_GAME_MINUTE,
+  };
+}
+
+function freezeCampaignResultOnce(state: SimState): void {
+  const camp = state.campaign;
+  if (!camp || !camp.active) return;
+  if (camp.frozenResult) return;
+  camp.campaignEnded = true;
+  camp.frozenResult = buildFrozenCampaignResult(state);
+}
+
+function recordDailyCloseOnce(state: SimState): void {
+  const camp = state.campaign;
+  if (!camp || !camp.active) return;
+  if (camp.dailyRecords.some((r) => r.day === camp.currentDay)) return;
+
+  const rep = computeShiftReport(state);
+  const dayLen = getDayLengthMinutes(camp.hours);
+  const dayStartAbs = (camp.currentDay - 1) * dayLen;
+  const dayEndAbs = camp.currentDay * dayLen;
+
+  const wavesResolvedToday = camp.incidents.filter(
+    (i) =>
+      i.resolvedAtAbsMinute !== null &&
+      i.resolvedAtAbsMinute >= dayStartAbs &&
+      i.resolvedAtAbsMinute <= dayEndAbs &&
+      (i.status === 'resolved_early' || i.status === 'resolved_late' || i.status === 'partial')
+  ).length;
+  const wavesMissedToday = camp.incidents.filter(
+    (i) =>
+      i.resolvedAtAbsMinute !== null &&
+      i.resolvedAtAbsMinute >= dayStartAbs &&
+      i.resolvedAtAbsMinute <= dayEndAbs &&
+      (i.status === 'missed' || i.status === 'failed')
+  ).length;
+
+  camp.dailyRecords.push({
+    day: camp.currentDay,
+    dayNameBm: getDayNameBm(camp.currentDay),
+    completedVisits: rep.completedVisits,
+    referredVisits: rep.referredVisits,
+    leftCount: rep.leftCount,
+    unresolvedCount: rep.unresolvedCount,
+    medianWaitMinutes: rep.medianWaitMinutes,
+    averageWaitMinutes: rep.averageWaitMinutes,
+    endingCashRm: state.cash,
+    rollingSurplusPerMin: state.bius.rollingSurplusPerMin,
+    districtConditionPct: camp.districtConditionPct,
+    clinicIntegrityPct: camp.clinicIntegrityPct,
+    wavesResolvedToday,
+    wavesMissedToday,
+    settled: true,
+  });
+
+  if (camp.clinicIntegrityPct <= 0 && !camp.campaignFailed) {
+    camp.campaignFailed = true;
+    camp.failureReason = 'Integriti Klinik Kesihatan Bandar Kangar jatuh ke 0% akibat ancaman tidak terkawal.';
+  } else if (state.cash < -1500 && !camp.campaignFailed) {
+    camp.campaignFailed = true;
+    camp.failureReason = `Defisit kewangan melampau (baki RM ${state.cash}) memaksa penutupan operasi sementara.`;
+  }
+}
+
+function applyMissedIncidentPenaltyOnce(state: SimState, inc: import('../bius/types').CampaignIncident, absMin: number): void {
+  const camp = state.campaign;
+  if (!camp || inc.deadlinePenaltyApplied) return;
+  inc.status = 'missed';
+  inc.outcome = 'missed';
+  inc.resolvedAtAbsMinute = absMin;
+  inc.deadlinePenaltyApplied = true;
+  inc.rewardSettled = true;
+
+  const distDrop = inc.isFridayFinale ? 22 : 16;
+  const integDrop = inc.isFridayFinale ? 24 : 18;
+  const repairCost = inc.isFridayFinale ? 240 : 180;
+
+  camp.districtConditionPct = Math.max(0, camp.districtConditionPct - distDrop);
+  camp.clinicIntegrityPct = Math.max(0, camp.clinicIntegrityPct - integDrop);
+
+  state.bius.totalBiusExpensesRm += repairCost;
+  addLedger(
+    state,
+    'bius',
+    `Kerosakan Daerah (Terlepas Gelombang ${inc.waveNumber}: ${inc.monsterNameBm})`,
+    -repairCost
+  );
+
+  addAlert(
+    state,
+    'urgent',
+    `Terlepas Gelombang ${inc.waveNumber}: ${inc.monsterNameBm}`,
+    `Tarikh akhir berlalu tanpa tindak balas BIUS. Keadaan Daerah -${distDrop}%, Integriti Klinik -${integDrop}%, kos pembaikan RM ${repairCost}.`
+  );
+  addPA(
+    state,
+    `Amaran PKD: Gelombang ${inc.monsterNameBm} di ${inc.districtArea} telah melepasi tempoh tindak balas.`,
+    'urgent'
+  );
+
+  if (camp.clinicIntegrityPct <= 0 && !camp.campaignFailed) {
+    camp.campaignFailed = true;
+    camp.failureReason = `Integriti Klinik Kesihatan Bandar Kangar jatuh ke 0% selepas gelombang ${inc.monsterNameBm} terlepas.`;
+  }
+}
+
+function updateCampaignIncidents(state: SimState): void {
+  const camp = state.campaign;
+  if (!camp || !camp.active || camp.campaignEnded) return;
+
+  if (state.bius.rollingSurplusPerMin > camp.peakRollingSurplusPerMin) {
+    camp.peakRollingSurplusPerMin = state.bius.rollingSurplusPerMin;
+  }
+
+  const absMin = getCurrentCampaignAbsMinute(state);
+  for (const inc of camp.incidents) {
+    if (inc.status === 'scheduled' && absMin >= inc.alertAbsMinute) {
+      inc.status = 'alerted';
+      const escClock = `${getDayNameBm(inc.escalationDay)} ${formatDayClockFromMinuteOfDay(inc.escalationMinuteOfDay, camp.hours)}`;
+      addAlert(
+        state,
+        'urgent',
+        `Amaran Gelombang ${inc.waveNumber}: ${inc.monsterNameBm} (${inc.category})`,
+        `${inc.baseWarningBm} Kerah skuad BIUS sebelum ${escClock} untuk tindak balas awal.`
+      );
+      addPA(
+        state,
+        `Amaran Unit BIUS: ${inc.monsterNameBm} dikesan di ${inc.districtArea}. Semak panel Unit BIUS untuk pengerahan awal.`,
+        'urgent'
+      );
+    } else if (inc.status === 'alerted' && absMin >= inc.escalationAbsMinute) {
+      inc.status = 'escalated';
+      const deadClock = `${getDayNameBm(inc.deadlineDay)} ${formatDayClockFromMinuteOfDay(inc.deadlineMinuteOfDay, camp.hours)}`;
+      addAlert(
+        state,
+        'urgent',
+        `Meningkat! Gelombang ${inc.waveNumber}: ${inc.monsterNameBm}`,
+        `${inc.escalationWarningBm} Tarikh akhir: ${deadClock}.`
+      );
+      addPA(
+        state,
+        `Perhatian segera: Ancaman ${inc.monsterNameBm} semakin meningkat di Bandar Kangar!`,
+        'urgent'
+      );
+    } else if (
+      (inc.status === 'alerted' || inc.status === 'escalated') &&
+      absMin >= inc.deadlineAbsMinute &&
+      !inc.deadlinePenaltyApplied
+    ) {
+      applyMissedIncidentPenaltyOnce(state, inc, absMin);
+      if (camp.campaignFailed) {
+        recordDailyCloseOnce(state);
+        camp.dayClosed = true;
+        state.shiftEnded = true;
+        state.speed = 0;
+        freezeCampaignResultOnce(state);
+        return;
+      }
+    }
+  }
+}
+
 export function stepSimulation(state: SimState): void {
   if (state.shiftEnded) return;
   // Freeze live clinic clock whenever the tactical BIUS board is open!
@@ -1948,23 +2131,30 @@ export function stepSimulation(state: SimState): void {
   const prevStation = state.stationVersion;
 
   state.tick++;
+  const { intakeEndTicks, winddownEndTicks } = getShiftTimingTicks(state);
 
   // 1. Weather, overhead, ambient PA
   updateWeatherAndEvents(state);
 
-  // 2. Intake closing at 12:00 (unless in sandbox mode)
-  if (!state.sandboxMode && !state.intakeClosed && state.tick >= SHIFT_END_TICKS) {
+  // 2. Intake closing at 12:00 (configurable in Kempen Lima Hari, disabled in sandbox mode)
+  if (!state.sandboxMode && !state.intakeClosed && state.tick >= intakeEndTicks) {
     state.intakeClosed = true;
+    const closeLabel = state.campaign?.active
+      ? formatDayClockFromMinuteOfDay(
+          state.campaign.hours.intakeEndMinute - state.campaign.hours.shiftStartMinute,
+          state.campaign.hours
+        )
+      : '12:00';
     addPA(
       state,
-      'Jam 12:00 tengah hari. Pendaftaran baharu kini ditutup; pesakit di dalam klinik sedang diselesaikan.',
+      `Jam ${closeLabel} tengah hari. Pendaftaran baharu kini ditutup; pesakit di dalam klinik sedang diselesaikan.`,
       'routine'
     );
     addAlert(
       state,
       'info',
-      'Pendaftaran Ditutup (12:00)',
-      'Pendaftaran ditutup. Pesakit yang masih berada di klinik akan terus dilayan selama 20 minit lagi.'
+      `Pendaftaran Ditutup (${closeLabel})`,
+      'Pendaftaran ditutup. Pesakit yang masih berada di klinik akan terus dilayan sepanjang tempoh penutupan.'
     );
   }
 
@@ -1979,7 +2169,7 @@ export function stepSimulation(state: SimState): void {
         });
       }
     }
-    if (state.sandboxMode && state.tick > SHIFT_END_TICKS && state.tick % (9 * TICKS_PER_GAME_MINUTE) === 0) {
+    if (state.sandboxMode && state.tick > intakeEndTicks && state.tick % (9 * TICKS_PER_GAME_MINUTE) === 0) {
       const rng = createRng(state.rngState);
       const stream = rng.pick<PatientStream>(['susulan', 'walkin', 'walkin', 'observation', 'urgent']);
       state.rngState = rng.getState();
@@ -1996,7 +2186,7 @@ export function stepSimulation(state: SimState): void {
   // 6. Update patients
   updatePatients(state, prevTopo, prevStation);
 
-  // 7. Update economy (vending sales, contract deadlines) & BIUS sustainable surplus tracker
+  // 7. Update economy (vending sales, contract deadlines), BIUS tracker & 5-day campaign waves
   updateEconomy(state);
   const newlyQualified = stepBiusOperatingTracker(state);
   if (newlyQualified) {
@@ -2014,10 +2204,15 @@ export function stepSimulation(state: SimState): void {
     );
   }
 
-  // 8. Check shift end condition (12:00..12:20 wind-down)
+  if (state.campaign?.active && !state.sandboxMode) {
+    updateCampaignIncidents(state);
+    if (state.shiftEnded) return;
+  }
+
+  // 8. Check shift / daily close condition (12:00..12:20 wind-down)
   if (!state.sandboxMode && state.intakeClosed) {
     const anyStillInside = state.patients.some((p) => p.state !== 'finished');
-    if (!anyStillInside || state.tick >= WINDDOWN_END_TICKS) {
+    if (!anyStillInside || state.tick >= winddownEndTicks) {
       for (const p of state.patients) {
         if (!p.outcomeRecorded) {
           releasePatientSlot(state, p, false);
@@ -2025,7 +2220,7 @@ export function stepSimulation(state: SimState): void {
         }
       }
 
-      // Pay Geran Prestasi PKD ONCE at shift end
+      // Pay Geran Prestasi PKD ONCE at daily/shift close
       if (!state.economy.grantPaid) {
         const grant = computeProjectedPkdGrant(state);
         state.economy.grantPaid = true;
@@ -2040,9 +2235,39 @@ export function stepSimulation(state: SimState): void {
         }
       }
 
-      state.shiftEnded = true;
-      state.speed = 0;
-      emitSoundCue(state, 'shift_end', 'Syif Isnin Pagi Tamat');
+      const camp = state.campaign;
+      if (camp && camp.active) {
+        // On Friday close (Day 5), settle any remaining un-deployed alerted/escalated wave deadlines once
+        if (camp.currentDay >= camp.totalDays) {
+          const closeAbs = getCurrentCampaignAbsMinute(state);
+          for (const inc of camp.incidents) {
+            if (
+              (inc.status === 'alerted' || inc.status === 'escalated' || inc.status === 'scheduled') &&
+              !inc.deadlinePenaltyApplied
+            ) {
+              applyMissedIncidentPenaltyOnce(state, inc, closeAbs);
+            }
+          }
+        }
+        recordDailyCloseOnce(state);
+        camp.dayClosed = true;
+        state.shiftEnded = true;
+        state.speed = 0;
+        if (camp.currentDay >= camp.totalDays || camp.campaignFailed) {
+          freezeCampaignResultOnce(state);
+          emitSoundCue(
+            state,
+            camp.campaignFailed ? 'error' : 'bius_victory',
+            camp.campaignFailed ? 'Kempen Dihentikan' : 'Kempen Lima Hari Tamat!'
+          );
+        } else {
+          emitSoundCue(state, 'shift_end', `Syif ${getDayNameBm(camp.currentDay)} Tamat`);
+        }
+      } else {
+        state.shiftEnded = true;
+        state.speed = 0;
+        emitSoundCue(state, 'shift_end', 'Syif Isnin Pagi Tamat');
+      }
     }
   }
 }
@@ -2223,7 +2448,10 @@ export function applyCommand(state: SimState, cmd: SimCommand): CommandResult {
       }
       // If current screening contract is already completed, cycle cleanly to the next follow-up batch!
       if (state.economy.contract.status === 'completed' || state.economy.contract.status === 'expired') {
-        const nextBatch = getNextScreeningBatch(state.bius.screeningBatchIndex);
+        const nextBatch = getNextScreeningBatch(
+          state.bius.screeningBatchIndex,
+          Boolean(state.campaign?.active)
+        );
         if (!nextBatch) {
           return { ok: false, message: 'Semua program saringan komuniti syif ini telah digunakan.' };
         }
@@ -2234,8 +2462,9 @@ export function applyCommand(state: SimState, cmd: SimCommand): CommandResult {
       if (contract.status !== 'available') {
         return { ok: false, message: 'Program Saringan Komuniti sedang berjalan.' };
       }
+      const { intakeEndTicks, winddownEndTicks } = getShiftTimingTicks(state);
       const deadlineTick = Math.min(
-        WINDDOWN_END_TICKS - 4 * TICKS_PER_GAME_MINUTE,
+        winddownEndTicks - 4 * TICKS_PER_GAME_MINUTE,
         state.tick + contract.deadlineMinutes * TICKS_PER_GAME_MINUTE
       );
       contract.status = 'active';
@@ -2245,7 +2474,7 @@ export function applyCommand(state: SimState, cmd: SimCommand): CommandResult {
       // Schedule the 5 community screening arrivals across the next ~36 game minutes
       const latestSpawnTick = Math.max(
         state.tick + 2 * TICKS_PER_GAME_MINUTE,
-        Math.min(SHIFT_END_TICKS - 6 * TICKS_PER_GAME_MINUTE, deadlineTick - 18 * TICKS_PER_GAME_MINUTE)
+        Math.min(intakeEndTicks - 6 * TICKS_PER_GAME_MINUTE, deadlineTick - 18 * TICKS_PER_GAME_MINUTE)
       );
       const spanTicks = Math.max(
         10 * TICKS_PER_GAME_MINUTE,
@@ -2542,6 +2771,11 @@ export function applyCommand(state: SimState, cmd: SimCommand): CommandResult {
       );
       bius.facilityUnlocked = true;
       bius.facilityPurchasedTick = state.tick;
+      bius.facilityOpenedDay = state.campaign?.active ? state.campaign.currentDay : 1;
+      bius.facilityOpenedClockText = formatDayClockFromMinuteOfDay(
+        Math.floor(state.tick / TICKS_PER_GAME_MINUTE),
+        state.campaign?.hours
+      );
       bius.pkdResponseBudgetRm = BIUS_INITIAL_PKD_BUDGET_RM;
       emitSoundCue(state, 'bius_deploy', 'Unit Tindak Balas BIUS dibuka!');
       addPA(
@@ -2617,6 +2851,36 @@ export function applyCommand(state: SimState, cmd: SimCommand): CommandResult {
       state.stationVersion++;
 
       bius.operationCounter++;
+      if (cmd.incidentId && state.campaign?.active) {
+        const inc = state.campaign.incidents.find((i) => i.incidentId === cmd.incidentId);
+        if (!inc) {
+          return { ok: false, message: 'Insiden gelombang kempen tidak ditemui.' };
+        }
+        if (inc.status !== 'alerted' && inc.status !== 'escalated') {
+          return { ok: false, message: 'Gelombang ini belum aktif atau sudah diselesaikan.' };
+        }
+        const absMin = getCurrentCampaignAbsMinute(state);
+        const escalated = inc.status === 'escalated' || absMin >= inc.escalationAbsMinute;
+        inc.status = 'in_progress';
+        inc.deployedAtAbsMinute = absMin;
+        inc.deployedEscalated = escalated;
+
+        const instanceId = `bius_op_${bius.operationCounter}_${inc.incidentId}`;
+        bius.activeOperation = createCampaignTacticalOperation(
+          instanceId,
+          inc,
+          deployedStaff,
+          coverageLostRooms,
+          escalated
+        );
+        emitSoundCue(state, 'bius_deploy', `Skuad BIUS dikerah menangani ${inc.monsterNameBm}!`);
+        return {
+          ok: true,
+          message: `Skuad BIUS dikerah ke ${inc.operationTitle} (${escalated ? 'Meningkat' : 'Tindak Balas Awal'}). Masa klinik dibekukan.`,
+          createdId: instanceId,
+        };
+      }
+
       const instanceId = `bius_op_${bius.operationCounter}_${cmd.operationId}`;
       bius.activeOperation = createTacticalOperation(
         instanceId,
@@ -2798,9 +3062,45 @@ export function applyCommand(state: SimState, cmd: SimCommand): CommandResult {
       const completedAfter = getCompletedCount(state);
       const leftAfter = state.patients.filter((p) => p.outcome === 'left').length;
 
+      // Settle campaign wave incident strictly ONCE
+      if (op.incidentId && state.campaign?.active) {
+        const camp = state.campaign;
+        const inc = camp.incidents.find((i) => i.incidentId === op.incidentId);
+        if (inc && !inc.rewardSettled) {
+          inc.rewardSettled = true;
+          inc.resolvedAtAbsMinute = getCurrentCampaignAbsMinute(state);
+          inc.outcome = result.outcome;
+          if (result.outcome === 'victory') {
+            inc.status = op.escalated ? 'resolved_late' : 'resolved_early';
+            camp.districtConditionPct = Math.min(100, camp.districtConditionPct + (op.escalated ? 3 : 6));
+            camp.clinicIntegrityPct = Math.min(100, camp.clinicIntegrityPct + (op.escalated ? 2 : 4));
+          } else if (result.outcome === 'partial') {
+            inc.status = 'partial';
+            camp.districtConditionPct = Math.max(0, camp.districtConditionPct - 6);
+            camp.clinicIntegrityPct = Math.max(0, camp.clinicIntegrityPct - 6);
+          } else {
+            inc.status = 'failed';
+            camp.districtConditionPct = Math.max(0, camp.districtConditionPct - 14);
+            camp.clinicIntegrityPct = Math.max(0, camp.clinicIntegrityPct - 16);
+          }
+          if (camp.clinicIntegrityPct <= 0 && !camp.campaignFailed) {
+            camp.campaignFailed = true;
+            camp.failureReason = `Integriti Klinik Kesihatan Bandar Kangar merosot ke 0% selepas operasi ${inc.monsterNameBm}.`;
+            recordDailyCloseOnce(state);
+            camp.dayClosed = true;
+            state.shiftEnded = true;
+            state.speed = 0;
+            freezeCampaignResultOnce(state);
+          } else if (state.shiftEnded && camp.currentDay >= camp.totalDays && !camp.frozenResult) {
+            freezeCampaignResultOnce(state);
+          }
+        }
+      }
+
       bius.lastReturnDebrief = {
         instanceId: op.instanceId,
         operationId: op.operationId,
+        incidentId: op.incidentId,
         operationTitle: op.title,
         outcome: result.outcome,
         elapsedMinutes: op.campaignTimeMinutes,
@@ -2834,6 +3134,129 @@ export function applyCommand(state: SimState, cmd: SimCommand): CommandResult {
         state.bius.lastReturnDebrief.dismissed = true;
       }
       return { ok: true, message: '' };
+    }
+
+    case 'START_NEXT_DAY': {
+      const camp = state.campaign;
+      if (!camp || !camp.active) {
+        return { ok: false, message: 'Mod Kempen Lima Hari tidak aktif.' };
+      }
+      if (!camp.dayClosed) {
+        return { ok: false, message: 'Syif hari ini belum tamat.' };
+      }
+      if (camp.campaignFailed || camp.currentDay >= camp.totalDays) {
+        return { ok: false, message: 'Kempen Lima Hari sudah berakhir.' };
+      }
+      if (state.bius.activeOperation) {
+        return { ok: false, message: 'Selesaikan operasi BIUS aktif terlebih dahulu.' };
+      }
+
+      const nextDay = camp.currentDay + 1;
+      const dayLen = getDayLengthMinutes(camp.hours);
+
+      // Strict once-only overnight recovery guard (survives save/reload cleanly!)
+      if (!camp.overnightAppliedDays.includes(nextDay)) {
+        camp.overnightAppliedDays.push(nextDay);
+        for (const st of state.staff) {
+          st.fatigue = Math.max(0, Math.round((st.fatigue - 45) * 10) / 10);
+          st.onBreak = false;
+          st.pendingBreak = false;
+          st.mopTargetTile = null;
+          st.path = [];
+          if (st.state === 'deployed' || st.state === 'serving' || st.state === 'resting' || st.state === 'break_walking' || st.state === 'mopping') {
+            st.state = 'idle';
+          }
+          if (st.assignedRoomId) {
+            const room = state.rooms.find((r) => r.id === st.assignedRoomId);
+            if (room) {
+              const stand = getRoomStaffStandTile(state, room);
+              st.x = stand.x;
+              st.y = stand.y;
+              st.tileX = stand.x;
+              st.tileY = stand.y;
+            }
+          }
+        }
+      }
+
+      // Clear previous day's puddles & reset weather cleanly
+      for (const tile of state.tiles) {
+        tile.flooded = false;
+        tile.mopProgress = 0;
+      }
+      state.weather = {
+        phase: 'clear',
+        floodTriggered: false,
+        floodCleared: false,
+        rainIntensity: 0,
+      };
+
+      // Clear daily patient queue/slots cleanly while preserving rooms, fixtures, stock, upgrades, cash & roster!
+      state.patients = [];
+      for (const room of state.rooms) {
+        room.activePatientId = null;
+        room.activeStaffId = null;
+        room.activeFixtureId = null;
+        room.activeUsedCombined = false;
+        room.serviceProgressTicks = 0;
+        room.serviceDurationTicks = 0;
+        room.secondaryPatientId = null;
+        room.secondaryProgressTicks = 0;
+        room.secondaryDurationTicks = 0;
+        room.queue = [];
+        room.reservations = [];
+      }
+
+      // Refresh screening contract if previous day's was completed or expired
+      if (state.economy.contract.status !== 'available') {
+        const nextBatch = getNextScreeningBatch(state.bius.screeningBatchIndex, true);
+        if (nextBatch) {
+          state.bius.screeningBatchIndex++;
+          state.economy.contract = nextBatch;
+        }
+      }
+
+      // Advance campaign day & reset daily clock
+      camp.cumulativeMinutesBeforeToday += dayLen;
+      camp.currentDay = nextDay;
+      camp.dayClosed = false;
+
+      state.tick = 0;
+      state.intakeClosed = false;
+      state.shiftEnded = false;
+      state.speed = 1;
+      state.lastOverheadHour = Math.floor(camp.hours.shiftStartMinute / 60);
+      state.economy.grantPaid = false;
+      state.economy.grantEarnedRm = 0;
+      state.nextPaTick = 22 * TICKS_PER_GAME_MINUTE;
+      state.topologyVersion++;
+      state.stationVersion++;
+
+      // Deterministic fresh daily arrival schedule for the new day (seeded per day without disturbing wave schedule!)
+      const dayArrivalSeed = (state.seed ^ Math.imul(nextDay, 2654435761)) >>> 0;
+      state.arrivals = generateArrivalSchedule(dayArrivalSeed);
+
+      const dayName = getDayNameBm(nextDay);
+      addPA(
+        state,
+        `Selamat pagi ${dayName}! Klinik Kesihatan Bandar Kangar memulakan syif Hari ${nextDay}/${camp.totalDays} pada jam 08:00.`,
+        'routine'
+      );
+      addAlert(
+        state,
+        'info',
+        `Hari ${nextDay}/5 Bermula: Syif ${dayName}`,
+        'Staf telah pulih daripada rehat semalaman (-45% kelesuan). Susun atur, stok dan baki tunai dibawa ke hari ini.'
+      );
+      emitSoundCue(state, 'build', `Mula Hari ${nextDay}: ${dayName}`);
+      return { ok: true, message: `Syif Hari ${nextDay} (${dayName}) bermula.` };
+    }
+
+    case 'SET_CERTIFICATE_NAME': {
+      if (!state.campaign) return { ok: false, message: 'Tiada rekod kempen aktif.' };
+      // Only updates the display name on the certificate; NEVER mutates frozenResult!
+      state.campaign.certificatePlayerName = cmd.name.slice(0, 64);
+      return { ok: true, message: 'Nama pada sijil dikemas kini.' };
     }
   }
 }

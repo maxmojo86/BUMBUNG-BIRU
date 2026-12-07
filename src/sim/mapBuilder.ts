@@ -1,3 +1,4 @@
+import { createInitialCampaignState } from '../bius/campaign';
 import { createDefaultBiusState } from '../bius/economy';
 import {
   DOOR_COST_RM,
@@ -722,7 +723,7 @@ export function validateFixturePlacement(
   return { valid: true, cost, useTile };
 }
 
-function generateArrivalSchedule(seed: number): ScheduledArrival[] {
+export function generateArrivalSchedule(seed: number): ScheduledArrival[] {
   const rng = createRng((seed ^ 0x51a7c3) >>> 0);
   // 29 patients over 08:01 .. 11:36 (215 in-game minutes)
   // Carefully balanced for Isnin Pagi:
@@ -1113,6 +1114,7 @@ export function createInitialClinicState(seed = 202604, scenarioId: ScenarioId =
   ];
 
   const isGabungan = scenarioId === 'isnin_pagi_gabungan';
+  const isFiveDay = scenarioId === 'kempen_5_hari';
   const arrivals = isGabungan ? generateKesGabunganSchedule(seed) : generateArrivalSchedule(seed);
   const startCash = isGabungan ? KES_GABUNGAN_STARTING_ALLOCATION_RM : STARTING_ALLOCATION_RM;
 
@@ -1145,15 +1147,18 @@ export function createInitialClinicState(seed = 202604, scenarioId: ScenarioId =
         id: 'led_1',
         tick: 0,
         category: 'overhead',
-        label: isGabungan
-          ? 'Peruntukan Operasi Syif Isnin Pagi: Kes Gabungan'
-          : 'Peruntukan Operasi Syif Isnin Pagi',
+        label: isFiveDay
+          ? 'Peruntukan Operasi Kempen Lima Hari (Hari 1: Isnin)'
+          : isGabungan
+            ? 'Peruntukan Operasi Syif Isnin Pagi: Kes Gabungan'
+            : 'Peruntukan Operasi Syif Isnin Pagi',
         amount: startCash,
       },
     ],
     lastOverheadHour: 8,
     economy: createDefaultEconomyState(scenarioId),
-    bius: createDefaultBiusState(),
+    bius: createDefaultBiusState(scenarioId),
+    campaign: isFiveDay ? createInitialCampaignState(seed) : null,
     weather: {
       phase: 'clear',
       rainIntensity: 0,
@@ -1165,9 +1170,11 @@ export function createInitialClinicState(seed = 202604, scenarioId: ScenarioId =
       {
         id: 'pa_1',
         tick: 0,
-        text: isGabungan
-          ? 'Selamat pagi. Klinik Kesihatan Bandar Kangar dibuka untuk syif Isnin Pagi: Kes Gabungan. Semak ramalan ketibaan dan pilih peralatan dengan bijak.'
-          : 'Selamat pagi. Klinik Kesihatan Bandar Kangar dibuka untuk syif Isnin Pagi. Sila ambil nombor giliran di Kaunter Daftar.',
+        text: isFiveDay
+          ? 'Selamat pagi. Kempen Lima Hari di Klinik Kesihatan Bandar Kangar bermula hari Isnin! Bina lebihan operasi mampan untuk membuka Unit Tindak Balas BIUS sebelum gelombang pertama.'
+          : isGabungan
+            ? 'Selamat pagi. Klinik Kesihatan Bandar Kangar dibuka untuk syif Isnin Pagi: Kes Gabungan. Semak ramalan ketibaan dan pilih peralatan dengan bijak.'
+            : 'Selamat pagi. Klinik Kesihatan Bandar Kangar dibuka untuk syif Isnin Pagi. Sila ambil nombor giliran di Kaunter Daftar.',
         tone: 'routine',
       },
     ],

@@ -1,10 +1,14 @@
 import { Direction, StaffMember, StaffRole } from '../sim/types';
+import { MONSTER_DOSSIER_BY_ID } from './dossier';
 import {
   BiusOperationId,
+  CampaignIncident,
   CoverageGapPreview,
   ForecastDisplacement,
   ForecastStep,
+  KaijuId,
   KaijuIntent,
+  TacticalAnimEvent,
   TacticalCivilian,
   TacticalForecast,
   TacticalOperationResult,
@@ -25,13 +29,13 @@ export const ROLE_TACTICAL_ACTIONS: Record<StaffRole, RoleActionMeta> = {
   mo: {
     role: 'mo',
     nameBm: 'Perisai BIUS',
-    shortDescBm: 'Pasang perisai pada petak terancam ATAU stabilkan & pesong arah kaiju (jarak 2).',
+    shortDescBm: 'Pasang perisai, stabilkan/pesong kaiju, atau leraikan kristal/tambatan (jarak 2).',
     range: 2,
   },
   nurse: {
     role: 'nurse',
     nameBm: 'Laluan Selamat',
-    shortDescBm: 'Iringi penduduk ke zon selamat ATAU alihkan rakan keluar dari ancaman (jarak 2).',
+    shortDescBm: 'Iringi penduduk ke zon selamat, alihkan rakan, atau aktifkan pad penstabilan (jarak 2).',
     range: 2,
   },
   pharmacist: {
@@ -43,13 +47,13 @@ export const ROLE_TACTICAL_ACTIONS: Record<StaffRole, RoleActionMeta> = {
   general: {
     role: 'general',
     nameBm: 'Baiki Laluan',
-    shortDescBm: 'Bersihkan runtuhan / penanda nyamuk ATAU pasang Penghalang penyekat gelombang (jarak 2).',
+    shortDescBm: 'Bersihkan halangan/banjir/asid/kristal/retakan ATAU pasang Penghalang gelombang (jarak 2).',
     range: 2,
   },
   clerk: {
     role: 'clerk',
     nameBm: 'Koordinasi',
-    shortDescBm: 'Tandakan laluan pemindahan, lindungi titik pengambilan, atau selaras pad penstabilan (jarak 3).',
+    shortDescBm: 'Lindungi titik pengambilan, selaras pad penstabilan, atau tandakan koridor selamat (jarak 3).',
     range: 3,
   },
 };
@@ -81,6 +85,30 @@ export function getTacticalTile(
   return op.tiles[y * op.width + x] ?? null;
 }
 
+export function isNcdOperation(op: Pick<TacticalOperationState, 'operationId' | 'kaiju' | 'evacuationTarget'>): boolean {
+  if (op.operationId === 'op_tekanan_kangar') return true;
+  if (op.operationId === 'op_bayang_nyamuk') return false;
+  return op.kaiju.category === 'NCD' && op.evacuationTarget === 0;
+}
+
+export function emitAnimEvent(
+  op: TacticalOperationState,
+  kind: TacticalAnimEvent['kind'],
+  intentId?: string
+): TacticalAnimEvent {
+  const nextSeq = (op.animEventSeq ?? 0) + 1;
+  op.animEventSeq = nextSeq;
+  const ev: TacticalAnimEvent = {
+    id: `anim_${op.instanceId}_${nextSeq}`,
+    seq: nextSeq,
+    round: op.round,
+    kind,
+    intentId,
+  };
+  op.lastAnimEvent = ev;
+  return ev;
+}
+
 export function getKaijuOccupiedTiles(op: Pick<TacticalOperationState, 'kaiju'>): Array<{ x: number; y: number }> {
   const res: Array<{ x: number; y: number }> = [];
   for (let dy = 0; dy < op.kaiju.h; dy++) {
@@ -100,7 +128,12 @@ export function isKaijuTile(op: Pick<TacticalOperationState, 'kaiju'>, x: number
   );
 }
 
-export function isTileWalkableForUnit(op: TacticalOperationState, x: number, y: number, ignoreUnitId?: string): boolean {
+export function isTileWalkableForUnit(
+  op: TacticalOperationState,
+  x: number,
+  y: number,
+  ignoreUnitId?: string
+): boolean {
   const t = getTacticalTile(op, x, y);
   if (!t) return false;
   if (
@@ -113,14 +146,29 @@ export function isTileWalkableForUnit(op: TacticalOperationState, x: number, y: 
   ) {
     return false;
   }
-  if (t.debris || t.barrierHp > 0) return false;
+  if (
+    t.debris ||
+    t.barrierHp > 0 ||
+    t.crystalWall ||
+    t.crystalCache ||
+    t.tetherAnchor ||
+    t.broken ||
+    t.serpentSegment
+  ) {
+    return false;
+  }
   if (isKaijuTile(op, x, y)) return false;
   if (op.units.some((u) => u.hp > 0 && u.id !== ignoreUnitId && u.x === x && u.y === y)) return false;
   if (op.civilians.some((c) => !c.evacuated && c.hp > 0 && c.x === x && c.y === y)) return false;
   return true;
 }
 
-export function isTilePassableForCivilian(op: TacticalOperationState, x: number, y: number, ignoreCivId?: string): boolean {
+export function isTilePassableForCivilian(
+  op: TacticalOperationState,
+  x: number,
+  y: number,
+  ignoreCivId?: string
+): boolean {
   const t = getTacticalTile(op, x, y);
   if (!t) return false;
   if (
@@ -133,7 +181,20 @@ export function isTilePassableForCivilian(op: TacticalOperationState, x: number,
   ) {
     return false;
   }
-  if (t.debris || t.barrierHp > 0 || t.swarm) return false;
+  if (
+    t.debris ||
+    t.barrierHp > 0 ||
+    t.swarm ||
+    t.flooded ||
+    t.crystalWall ||
+    t.crystalCache ||
+    t.tetherAnchor ||
+    t.broken ||
+    t.serpentSegment ||
+    (t.acidTurns ?? 0) > 0
+  ) {
+    return false;
+  }
   if (isKaijuTile(op, x, y)) return false;
   if (op.units.some((u) => u.hp > 0 && u.x === x && u.y === y)) return false;
   if (op.civilians.some((c) => !c.evacuated && c.hp > 0 && c.id !== ignoreCivId && c.x === x && c.y === y)) {
@@ -168,8 +229,10 @@ export function getReachableMoveTiles(op: TacticalOperationState, unitId: string
       const key = tileKey(nx, ny);
       const nextTile = getTacticalTile(op, nx, ny);
       if (!nextTile) continue;
-      // Moving through a coordinated tile costs 1 but allows bonus range; swarm tiles cost +1
-      const stepCost = nextTile.swarm ? 2 : 1;
+      // Hazard tiles slow units down
+      const slowTile =
+        nextTile.swarm || nextTile.flooded || nextTile.smog || (nextTile.acidTurns ?? 0) > 0;
+      const stepCost = slowTile ? 2 : 1;
       const nextDist = cur.dist + stepCost;
       if (nextDist > maxRange) continue;
       if (!isTileWalkableForUnit(op, nx, ny, unit.id)) continue;
@@ -181,6 +244,20 @@ export function getReachableMoveTiles(op: TacticalOperationState, unitId: string
     }
   }
   return reachable;
+}
+
+function hasClearableHazard(tile: TacticalTile): boolean {
+  return Boolean(
+    tile.debris ||
+      tile.swarm ||
+      tile.flooded ||
+      tile.cracked ||
+      tile.crystalWall ||
+      tile.crystalCache ||
+      tile.tetherAnchor ||
+      tile.smog ||
+      (tile.acidTurns ?? 0) > 0
+  );
 }
 
 export function getValidActionTargets(op: TacticalOperationState, unitId: string): Array<{ x: number; y: number }> {
@@ -197,8 +274,14 @@ export function getValidActionTargets(op: TacticalOperationState, unitId: string
       const tile = getTacticalTile(op, x, y)!;
 
       if (unit.role === 'mo') {
-        // Shield any non-longkang tile OR stabilise kaiju footprint tile
-        if (isKaijuTile(op, x, y) || tile.terrain !== 'longkang') {
+        if (
+          isKaijuTile(op, x, y) ||
+          tile.crystalCache ||
+          tile.tetherAnchor ||
+          tile.crystalWall ||
+          tile.serpentSegment ||
+          tile.terrain !== 'longkang'
+        ) {
           targets.push({ x, y });
         }
       } else if (unit.role === 'nurse') {
@@ -215,7 +298,7 @@ export function getValidActionTargets(op: TacticalOperationState, unitId: string
         }
       } else if (unit.role === 'general') {
         if (dist === 0) continue;
-        if (tile.debris || tile.swarm) {
+        if (hasClearableHazard(tile) || tile.broken) {
           targets.push({ x, y });
         } else if (
           isTileWalkableForUnit(op, x, y) &&
@@ -232,7 +315,7 @@ export function getValidActionTargets(op: TacticalOperationState, unitId: string
           tile.terrain === 'walkway' ||
           tile.terrain === 'bridge'
         ) {
-          if (!isKaijuTile(op, x, y)) {
+          if (!isKaijuTile(op, x, y) && !tile.broken && !tile.crystalWall) {
             targets.push({ x, y });
           }
         }
@@ -275,29 +358,44 @@ function setTile(
   }
 }
 
+function clampCoord(v: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, v));
+}
+
+function getBuildingPositions(op: TacticalOperationState): Array<{ x: number; y: number }> {
+  return op.tiles
+    .filter((t) => (t.buildingMaxHp ?? 0) > 0 && (t.buildingHp ?? 0) > 0)
+    .map((t) => ({ x: t.x, y: t.y }));
+}
+
 export function generateIntentsForRound(op: TacticalOperationState): KaijuIntent[] {
   const r = op.round;
-  if (op.operationId === 'op_tekanan_kangar') {
-    // Hypertension: The Pressure Brute
-    // #1 Kaiju-linked directional shockwave along its facing direction (blocked by barriers, redirected if MO stabilises!)
-    // #2 Tile-anchored pipe tremor hitting declared tiles near Klinik or Dewan Komuniti
-    // #3 Kaiju-linked pressure vent pushing adjacent tiles outward
+  const esc = Boolean(op.escalated);
+  const kId = op.kaiju.id;
+
+  // Classic Tekanan di Kangar (or Campaign Hypertension)
+  if (kId === 'hypertension') {
+    const bld = getBuildingPositions(op);
     const tremorTargets: Array<{ x: number; y: number }> =
-      r % 2 === 1
-        ? [
-            { x: 1, y: 6 }, // Klinik Kesihatan Bandar Kangar (west wing)
-            { x: 6, y: 6 }, // Dewan Komuniti (west wing)
-          ]
-        : [
-            { x: 2, y: 6 }, // Klinik Kesihatan Bandar Kangar (east wing)
-            { x: 7, y: 6 }, // Dewan Komuniti (east wing)
-          ];
+      bld.length >= 4
+        ? r % 2 === 1
+          ? [bld[0], bld[2]]
+          : [bld[1], bld[3]]
+        : r % 2 === 1
+          ? [
+              { x: 1, y: 6 },
+              { x: 6, y: 6 },
+            ]
+          : [
+              { x: 2, y: 6 },
+              { x: 7, y: 6 },
+            ];
 
     return [
       {
         id: `int_r${r}_1`,
         order: 1,
-        label: 'Gelombang Tekanan',
+        label: esc ? 'Gelombang Tekanan Lebar' : 'Gelombang Tekanan',
         anchorType: 'kaiju_linked',
         kind: 'shockwave',
         originX: op.kaiju.x,
@@ -306,6 +404,7 @@ export function generateIntentsForRound(op: TacticalOperationState): KaijuIntent
         damage: 1,
         pushDir: op.kaiju.facing,
         range: 6,
+        flanking: esc,
       },
       {
         id: `int_r${r}_2`,
@@ -321,29 +420,488 @@ export function generateIntentsForRound(op: TacticalOperationState): KaijuIntent
     ];
   }
 
-  // Dengue Fever: The Mosquito King (op_bayang_nyamuk)
-  // #1 Kaiju-linked Wing Gust sweeping along facing direction (displaces units/civilians)
-  // #2 Tile-anchored Swarm Strike on currently active swarm markers & adjacent pickup danger
-  // #3 Tile-anchored Swarm Seed planting a new swarm marker on an evacuation route
-  const seedCandidates = [
-    { x: 2, y: 6 },
-    { x: 6, y: 6 },
-    { x: 1, y: 7 },
-    { x: 7, y: 7 },
-    { x: 4, y: 5 },
-    { x: 3, y: 6 },
-  ];
-  const seedTile = seedCandidates[(r - 1) % seedCandidates.length];
-  const activeSwarms = op.tiles
-    .filter((t) => t.swarm)
-    .slice(0, 3)
-    .map((t) => ({ x: t.x, y: t.y }));
+  // Dengue Fever: The Mosquito King (Classic & Campaign)
+  if (kId === 'dengue') {
+    const seedCandidates = [
+      { x: 2, y: 6 },
+      { x: 6, y: 6 },
+      { x: 1, y: 7 },
+      { x: 7, y: 7 },
+      { x: 4, y: 5 },
+      { x: 3, y: 6 },
+    ];
+    const seedTile = seedCandidates[(r - 1) % seedCandidates.length];
+    const activeSwarms = op.tiles
+      .filter((t) => t.swarm)
+      .slice(0, esc ? 4 : 3)
+      .map((t) => ({ x: t.x, y: t.y }));
 
-  return [
+    return [
+      {
+        id: `int_r${r}_1`,
+        order: 1,
+        label: 'Tiupan Sayap',
+        anchorType: 'kaiju_linked',
+        kind: 'wing_gust',
+        originX: op.kaiju.x,
+        originY: op.kaiju.y,
+        dir: op.kaiju.facing,
+        damage: 1,
+        pushDir: op.kaiju.facing,
+        range: 5,
+      },
+      {
+        id: `int_r${r}_2`,
+        order: 2,
+        label: 'Serangan Kawanan',
+        anchorType: 'tile_anchored',
+        kind: 'swarm_strike',
+        originX: activeSwarms[0]?.x ?? 4,
+        originY: activeSwarms[0]?.y ?? 4,
+        targetTiles: activeSwarms.length > 0 ? activeSwarms : [{ x: 4, y: 4 }],
+        damage: 1,
+      },
+      {
+        id: `int_r${r}_3`,
+        order: 3,
+        label: 'Sebaran Penanda Nyamuk',
+        anchorType: 'tile_anchored',
+        kind: 'swarm_seed',
+        originX: seedTile.x,
+        originY: seedTile.y,
+        targetTiles: [seedTile],
+        damage: 0,
+        spreadsSwarm: true,
+      },
+    ];
+  }
+
+  // 2. Diabetes Mellitus: The Glucose Giant — pulls linked crystal caches toward itself
+  if (kId === 'diabetes_mellitus') {
+    const caches = op.tiles.filter((t) => t.crystalCache).map((t) => ({ x: t.x, y: t.y }));
+    const bld = getBuildingPositions(op);
+    const tremor = bld.length >= 2 ? [bld[(r - 1) % bld.length], bld[r % bld.length]] : [{ x: 2, y: 6 }];
+    return [
+      {
+        id: `int_r${r}_1`,
+        order: 1,
+        label: esc ? 'Tarikan Kristal Rapat' : 'Tarikan Kristal Glukosa',
+        anchorType: 'tile_anchored',
+        kind: 'crystal_pull',
+        originX: caches[0]?.x ?? op.kaiju.x,
+        originY: caches[0]?.y ?? op.kaiju.y + 2,
+        targetTiles: caches,
+        damage: 1,
+      },
+      {
+        id: `int_r${r}_2`,
+        order: 2,
+        label: 'Gegaran Hiperglisemia',
+        anchorType: 'tile_anchored',
+        kind: 'tile_tremor',
+        originX: tremor[0].x,
+        originY: tremor[0].y,
+        targetTiles: tremor,
+        damage: 1,
+      },
+    ];
+  }
+
+  // 4. Asthma: The Smog Wraith — sweeps moving smog band across board (covered walkways shelter!)
+  if (kId === 'asthma') {
+    const rowA = [3, 5, 6, 4, 5, 3][(r - 1) % 6];
+    const rowB = [6, 3, 4, 6, 3, 5][(r - 1) % 6];
+    const bandA: Array<{ x: number; y: number }> = [];
+    for (let x = 1; x <= 7; x++) bandA.push({ x, y: rowA });
+
+    const intents: KaijuIntent[] = [
+      {
+        id: `int_r${r}_1`,
+        order: 1,
+        label: `Sapuan Jerebu (Baris ${rowA})`,
+        anchorType: 'tile_anchored',
+        kind: 'smog_sweep',
+        originX: 1,
+        originY: rowA,
+        dir: 'E',
+        targetTiles: bandA,
+        damage: 1,
+      },
+    ];
+
+    if (esc) {
+      const bandB: Array<{ x: number; y: number }> = [];
+      for (let x = 1; x <= 7; x++) bandB.push({ x, y: rowB });
+      intents.push({
+        id: `int_r${r}_2`,
+        order: 2,
+        label: `Sapuan Jerebu Kedua (Baris ${rowB})`,
+        anchorType: 'tile_anchored',
+        kind: 'smog_sweep',
+        originX: 7,
+        originY: rowB,
+        dir: 'W',
+        targetTiles: bandB,
+        damage: 1,
+      });
+    } else {
+      const bld = getBuildingPositions(op);
+      const t = bld[(r - 1) % Math.max(1, bld.length)] ?? { x: 2, y: 6 };
+      intents.push({
+        id: `int_r${r}_2`,
+        order: 2,
+        label: 'Hembusan Jerebu',
+        anchorType: 'tile_anchored',
+        kind: 'tile_tremor',
+        originX: t.x,
+        originY: t.y,
+        targetTiles: [t],
+        damage: 1,
+      });
+    }
+    return intents;
+  }
+
+  // 5. Chronic Kidney Disease: The Tethered Giant — active tether lines snapping across routes
+  if (kId === 'chronic_kidney_disease') {
+    const anchors = op.tiles.filter((t) => t.tetherAnchor).map((t) => ({ x: t.x, y: t.y }));
+    const bld = getBuildingPositions(op);
+    const hitBld = bld.length >= 2 ? [bld[(r - 1) % bld.length]] : [{ x: 1, y: 6 }];
+    return [
+      {
+        id: `int_r${r}_1`,
+        order: 1,
+        label: esc ? 'Sentapan 3 Tambatan' : 'Sentapan Garis Tambatan',
+        anchorType: 'tile_anchored',
+        kind: 'tether_snap',
+        originX: anchors[0]?.x ?? 4,
+        originY: anchors[0]?.y ?? 4,
+        targetTiles: anchors,
+        damage: 1,
+      },
+      {
+        id: `int_r${r}_2`,
+        order: 2,
+        label: 'Hentakan Toksin',
+        anchorType: 'tile_anchored',
+        kind: 'tile_tremor',
+        originX: hitBld[0].x,
+        originY: hitBld[0].y,
+        targetTiles: hitBld,
+        damage: 1,
+      },
+    ];
+  }
+
+  // 6. Hyperlipidaemia: The Plaque Serpent — visible multi-tile body advances along declared path
+  if (kId === 'hyperlipidaemia') {
+    const path = op.serpentPath ?? [
+      { x: 1, y: 3 },
+      { x: 2, y: 3 },
+      { x: 3, y: 3 },
+      { x: 4, y: 3 },
+      { x: 5, y: 3 },
+      { x: 6, y: 3 },
+      { x: 7, y: 3 },
+      { x: 7, y: 5 },
+      { x: 6, y: 5 },
+      { x: 5, y: 5 },
+      { x: 4, y: 5 },
+      { x: 3, y: 5 },
+      { x: 2, y: 5 },
+      { x: 1, y: 5 },
+    ];
+    const headIdx = op.serpentHeadIndex ?? 2;
+    const nextHead = path[(headIdx + 1) % path.length];
+    const nextHead2 = path[(headIdx + 2) % path.length];
+    const targets = esc ? [nextHead, nextHead2] : [nextHead];
+    const bld = getBuildingPositions(op);
+    const bTarget = bld[(r - 1) % Math.max(1, bld.length)] ?? { x: 6, y: 6 };
+
+    return [
+      {
+        id: `int_r${r}_1`,
+        order: 1,
+        label: esc ? 'Luncuran Ular Plak Panjang' : 'Luncuran Ular Plak',
+        anchorType: 'tile_anchored',
+        kind: 'serpent_slither',
+        originX: nextHead.x,
+        originY: nextHead.y,
+        targetTiles: targets,
+        damage: 1,
+        pushDir: 'S',
+      },
+      {
+        id: `int_r${r}_2`,
+        order: 2,
+        label: 'Sumbatan Arteri',
+        anchorType: 'tile_anchored',
+        kind: 'tile_tremor',
+        originX: bTarget.x,
+        originY: bTarget.y,
+        targetTiles: [bTarget],
+        damage: 1,
+      },
+    ];
+  }
+
+  // 7. Pneumonia: The Lung Flood (CD) — floods marked low-ground tiles while raised walkways stay dry
+  if (kId === 'pneumonia') {
+    const lowTiles = op.tiles.filter((t) => t.lowGround).map((t) => ({ x: t.x, y: t.y }));
+    const pickStart = ((r - 1) * 2) % Math.max(1, lowTiles.length);
+    const floodTargets: Array<{ x: number; y: number }> = [];
+    const floodCount = esc ? 3 : 2;
+    for (let i = 0; i < Math.min(floodCount, lowTiles.length); i++) {
+      floodTargets.push(lowTiles[(pickStart + i) % lowTiles.length]);
+    }
+    return [
+      {
+        id: `int_r${r}_1`,
+        order: 1,
+        label: 'Tiupan Lembap',
+        anchorType: 'kaiju_linked',
+        kind: 'wing_gust',
+        originX: op.kaiju.x,
+        originY: op.kaiju.y,
+        dir: op.kaiju.facing,
+        damage: 1,
+        pushDir: op.kaiju.facing,
+        range: 4,
+      },
+      {
+        id: `int_r${r}_2`,
+        order: 2,
+        label: 'Banjir Kawasan Rendah',
+        anchorType: 'tile_anchored',
+        kind: 'lung_flood',
+        originX: floodTargets[0]?.x ?? 4,
+        originY: floodTargets[0]?.y ?? 5,
+        targetTiles: floodTargets.length > 0 ? floodTargets : [{ x: 3, y: 5 }, { x: 5, y: 5 }],
+        damage: 1,
+      },
+    ];
+  }
+
+  // 8. Heart Failure: The Drowned Pump — alternating inward pull / outward push pulses
+  if (kId === 'heart_failure') {
+    const mode: 'inward' | 'outward' = op.pumpPhase ?? (r % 2 === 1 ? 'inward' : 'outward');
+    const pulseRange = esc ? 4 : 3;
+    const cx = op.kaiju.x + 0.5;
+    const cy = op.kaiju.y + 0.5;
+    const pulseTiles: Array<{ x: number; y: number }> = [];
+    for (let y = 0; y < op.height; y++) {
+      for (let x = 0; x < op.width; x++) {
+        if (isKaijuTile(op, x, y)) continue;
+        const dist = Math.abs(x - cx) + Math.abs(y - cy);
+        if (dist <= pulseRange + 0.5) {
+          pulseTiles.push({ x, y });
+        }
+      }
+    }
+    const bld = getBuildingPositions(op);
+    const bTarget = bld[(r - 1) % Math.max(1, bld.length)] ?? { x: 2, y: 6 };
+    return [
+      {
+        id: `int_r${r}_1`,
+        order: 1,
+        label: mode === 'inward' ? 'Denyut Tarikan Pam (Ke Dalam)' : 'Denyut Tolakan Pam (Ke Luar)',
+        anchorType: 'kaiju_linked',
+        kind: 'pump_pulse',
+        originX: op.kaiju.x,
+        originY: op.kaiju.y,
+        targetTiles: pulseTiles,
+        damage: 1,
+        range: pulseRange,
+        pulseMode: mode,
+      },
+      {
+        id: `int_r${r}_2`,
+        order: 2,
+        label: 'Limpa Cecair Pam',
+        anchorType: 'tile_anchored',
+        kind: 'tile_tremor',
+        originX: bTarget.x,
+        originY: bTarget.y,
+        targetTiles: [bTarget],
+        damage: 1,
+      },
+    ];
+  }
+
+  // 9. Gout: The Crystal Tyrant — raises solid crystal walls at marked junctions
+  if (kId === 'gout') {
+    const junctions = [
+      { x: 2, y: 4 },
+      { x: 6, y: 4 },
+      { x: 4, y: 5 },
+      { x: 3, y: 5 },
+      { x: 5, y: 5 },
+      { x: 4, y: 4 },
+    ];
+    const jA = junctions[(r - 1) % junctions.length];
+    const jB = junctions[r % junctions.length];
+    const targets = esc ? [jA, jB] : [jA];
+    const bld = getBuildingPositions(op);
+    const bTarget = bld[(r - 1) % Math.max(1, bld.length)] ?? { x: 1, y: 6 };
+    return [
+      {
+        id: `int_r${r}_1`,
+        order: 1,
+        label: 'Binaan Dinding Kristal Gout',
+        anchorType: 'tile_anchored',
+        kind: 'gout_crystal',
+        originX: jA.x,
+        originY: jA.y,
+        targetTiles: targets,
+        damage: 1,
+      },
+      {
+        id: `int_r${r}_2`,
+        order: 2,
+        label: 'Hentakan Sendi Kristal',
+        anchorType: 'tile_anchored',
+        kind: 'tile_tremor',
+        originX: bTarget.x,
+        originY: bTarget.y,
+        targetTiles: [bTarget],
+        damage: 1,
+      },
+    ];
+  }
+
+  // 10. Osteoarthritis: The Grinding Elder — cracks road tiles, then breaks cracked tiles
+  if (kId === 'osteoarthritis') {
+    const existingCracked = op.tiles.filter((t) => t.cracked && !t.broken).map((t) => ({ x: t.x, y: t.y }));
+    const roadSteps = [
+      { x: 4, y: 4 },
+      { x: 2, y: 4 },
+      { x: 6, y: 4 },
+      { x: 4, y: 5 },
+      { x: 3, y: 5 },
+      { x: 5, y: 5 },
+    ];
+    const nextFresh = roadSteps[(r - 1) % roadSteps.length];
+    const targets: Array<{ x: number; y: number }> = [];
+    if (existingCracked.length > 0) targets.push(existingCracked[0]);
+    if (!targets.some((p) => p.x === nextFresh.x && p.y === nextFresh.y)) {
+      targets.push(nextFresh);
+    }
+    const bld = getBuildingPositions(op);
+    const bTarget = bld[(r - 1) % Math.max(1, bld.length)] ?? { x: 6, y: 6 };
+    return [
+      {
+        id: `int_r${r}_1`,
+        order: 1,
+        label: 'Langkah Berat Meretak Jalan',
+        anchorType: 'tile_anchored',
+        kind: 'crack_step',
+        originX: targets[0].x,
+        originY: targets[0].y,
+        targetTiles: targets,
+        damage: 1,
+      },
+      {
+        id: `int_r${r}_2`,
+        order: 2,
+        label: 'Gegaran Pengisar',
+        anchorType: 'tile_anchored',
+        kind: 'tile_tremor',
+        originX: bTarget.x,
+        originY: bTarget.y,
+        targetTiles: [bTarget],
+        damage: 1,
+      },
+    ];
+  }
+
+  // 11. GERD: The Acid Maw — arcs splash onto marked landing tiles leaving acid puddles
+  if (kId === 'gerd') {
+    const landingSets: Array<Array<{ x: number; y: number }>> = [
+      [
+        { x: 2, y: 5 },
+        { x: 6, y: 5 },
+      ],
+      [
+        { x: 4, y: 4 },
+        { x: 3, y: 6 },
+      ],
+      [
+        { x: 5, y: 5 },
+        { x: 1, y: 6 },
+      ],
+      [
+        { x: 3, y: 4 },
+        { x: 7, y: 6 },
+      ],
+    ];
+    const targets = landingSets[(r - 1) % landingSets.length];
+    return [
+      {
+        id: `int_r${r}_1`,
+        order: 1,
+        label: esc ? 'Lengkung Asid Berpanjangan (2 Pusingan)' : 'Lengkung Percikan Asid',
+        anchorType: 'tile_anchored',
+        kind: 'acid_arc',
+        originX: targets[0].x,
+        originY: targets[0].y,
+        targetTiles: targets,
+        damage: 1,
+        acidDuration: esc ? 2 : 1,
+      },
+      {
+        id: `int_r${r}_2`,
+        order: 2,
+        label: 'Wap Refluks',
+        anchorType: 'kaiju_linked',
+        kind: 'shockwave',
+        originX: op.kaiju.x,
+        originY: op.kaiju.y,
+        dir: op.kaiju.facing,
+        damage: 1,
+        pushDir: op.kaiju.facing,
+        range: 4,
+      },
+    ];
+  }
+
+  // 12. Tuberculosis: The Cavern Wraith (CD) — fictional echo through marked covered corridors
+  const corridorA: Array<{ x: number; y: number }> = [];
+  for (let x = 1; x <= 7; x++) corridorA.push({ x, y: r % 2 === 1 ? 3 : 6 });
+  const corridorB: Array<{ x: number; y: number }> = [];
+  for (let x = 7; x >= 1; x--) corridorB.push({ x, y: r % 2 === 1 ? 6 : 3 });
+
+  const tbIntents: KaijuIntent[] = [
     {
       id: `int_r${r}_1`,
       order: 1,
-      label: 'Tiupan Sayap',
+      label: `Gema Koridor #1 (Baris ${corridorA[0].y})`,
+      anchorType: 'tile_anchored',
+      kind: 'cavern_echo',
+      originX: corridorA[0].x,
+      originY: corridorA[0].y,
+      dir: 'E',
+      targetTiles: corridorA,
+      damage: 1,
+    },
+  ];
+  if (esc) {
+    tbIntents.push({
+      id: `int_r${r}_2`,
+      order: 2,
+      label: `Gema Koridor Kedua #2 (Baris ${corridorB[0].y})`,
+      anchorType: 'tile_anchored',
+      kind: 'cavern_echo',
+      originX: corridorB[0].x,
+      originY: corridorB[0].y,
+      dir: 'W',
+      targetTiles: corridorB,
+      damage: 1,
+    });
+  } else {
+    tbIntents.push({
+      id: `int_r${r}_2`,
+      order: 2,
+      label: 'Tiupan Rongga',
       anchorType: 'kaiju_linked',
       kind: 'wing_gust',
       originX: op.kaiju.x,
@@ -351,32 +909,10 @@ export function generateIntentsForRound(op: TacticalOperationState): KaijuIntent
       dir: op.kaiju.facing,
       damage: 1,
       pushDir: op.kaiju.facing,
-      range: 5,
-    },
-    {
-      id: `int_r${r}_2`,
-      order: 2,
-      label: 'Serangan Kawanan',
-      anchorType: 'tile_anchored',
-      kind: 'swarm_strike',
-      originX: activeSwarms[0]?.x ?? 4,
-      originY: activeSwarms[0]?.y ?? 4,
-      targetTiles: activeSwarms.length > 0 ? activeSwarms : [{ x: 4, y: 4 }],
-      damage: 1,
-    },
-    {
-      id: `int_r${r}_3`,
-      order: 3,
-      label: 'Sebaran Penanda Nyamuk',
-      anchorType: 'tile_anchored',
-      kind: 'swarm_seed',
-      originX: seedTile.x,
-      originY: seedTile.y,
-      targetTiles: [seedTile],
-      damage: 0,
-      spreadsSwarm: true,
-    },
-  ];
+      range: 4,
+    });
+  }
+  return tbIntents;
 }
 
 export function createTacticalOperation(
@@ -390,8 +926,6 @@ export function createTacticalOperation(
   const tiles = createEmptyGrid(width, height);
 
   if (operationId === 'op_tekanan_kangar') {
-    // Fictional Bandar Kangar civic quarter near Klinik Kesihatan Bandar Kangar & Dewan Komuniti
-    // Shophouse flanks
     for (const [sx, sy] of [
       [0, 1],
       [0, 2],
@@ -402,7 +936,6 @@ export function createTacticalOperation(
     ]) {
       setTile(tiles, width, sx, sy, { terrain: 'shophouse' });
     }
-    // Longkang konkrit across y = 4 with bridges at x = 2, 4, 6
     for (let x = 0; x < width; x++) {
       if (x === 2 || x === 4 || x === 6) {
         setTile(tiles, width, x, 4, { terrain: 'bridge' });
@@ -410,14 +943,11 @@ export function createTacticalOperation(
         setTile(tiles, width, x, 4, { terrain: 'longkang' });
       }
     }
-    // Covered walkway (Kaki Lima Berbumbung) along y = 5
     for (let x = 1; x <= 7; x++) {
       setTile(tiles, width, x, 5, { terrain: 'walkway' });
     }
-    // Debris on central bridge (4,4) so General worker can clear it immediately or place barriers
     setTile(tiles, width, 4, 4, { terrain: 'bridge', debris: true });
 
-    // Protected blue-roofed buildings: Klinik Kesihatan Bandar Kangar & Dewan Komuniti
     setTile(tiles, width, 1, 6, {
       terrain: 'clinic_roof',
       buildingId: 'klinik_w',
@@ -447,7 +977,6 @@ export function createTacticalOperation(
       buildingMaxHp: 2,
     });
 
-    // 3 Pressure Stabilisation Pads (standing on pad or Clerk Koordinasi / MO on kaiju adds stabilisation!)
     for (const [px, py] of [
       [2, 3],
       [6, 3],
@@ -520,13 +1049,15 @@ export function createTacticalOperation(
       resultApplied: false,
       deployedStaffIds: deployedStaff.map((s) => s.id),
       coverageLostRooms,
+      animEventSeq: 0,
+      lastAnimEvent: null,
+      kaijuDefeated: false,
     };
     op.intents = generateIntentsForRound(op);
     return op;
   }
 
   // CD OPERATION: Bayang Nyamuk — Bandar Kangar Residential & Market District
-  // Blue-roofed Market Stalls (Pasar Pagi) & Residential blocks
   setTile(tiles, width, 1, 2, {
     terrain: 'market_roof',
     buildingId: 'pasar_1',
@@ -555,16 +1086,13 @@ export function createTacticalOperation(
     buildingHp: 2,
     buildingMaxHp: 2,
   });
-  // Shophouse flanks
   setTile(tiles, width, 0, 5, { terrain: 'shophouse' });
   setTile(tiles, width, 8, 5, { terrain: 'shophouse' });
 
-  // Covered walkways along y=3 and y=6
   for (let x = 1; x <= 7; x++) {
     setTile(tiles, width, x, 3, { terrain: 'walkway' });
     setTile(tiles, width, x, 6, { terrain: 'walkway' });
   }
-  // Longkang Utama along y=4 with bridges at x=2, 4, 6
   for (let x = 0; x < width; x++) {
     if (x === 2 || x === 4 || x === 6) {
       setTile(tiles, width, x, 4, { terrain: 'bridge' });
@@ -572,11 +1100,9 @@ export function createTacticalOperation(
       setTile(tiles, width, x, 4, { terrain: 'longkang' });
     }
   }
-  // Evacuation Pickup Zones at south corners
   setTile(tiles, width, 1, 8, { terrain: 'pickup_zone' });
   setTile(tiles, width, 7, 8, { terrain: 'pickup_zone' });
 
-  // Initial fictional swarm markers & debris blocking evacuation routes
   setTile(tiles, width, 4, 4, { terrain: 'bridge', swarm: true });
   setTile(tiles, width, 2, 5, { terrain: 'road', swarm: true });
   setTile(tiles, width, 6, 5, { terrain: 'road', swarm: true });
@@ -653,37 +1179,418 @@ export function createTacticalOperation(
     resultApplied: false,
     deployedStaffIds: deployedStaff.map((s) => s.id),
     coverageLostRooms,
+    animEventSeq: 0,
+    lastAnimEvent: null,
+    kaijuDefeated: false,
   };
   op.intents = generateIntentsForRound(op);
   return op;
 }
 
 /**
- * Helper: compute the ray origins on the front face of a 2x2 kaiju for a directional kaiju-linked attack.
+ * Create a five-day Kempen Lima Hari tactical operation for ANY of the 12 BIUS! monsters,
+ * strictly reflecting its base vs late-escalation tactical mechanics & deterministic board variation!
  */
-function getKaijuFrontOrigins(op: TacticalOperationState, dir: Direction): Array<{ x: number; y: number }> {
+export function createCampaignTacticalOperation(
+  instanceId: string,
+  incident: CampaignIncident,
+  deployedStaff: StaffMember[],
+  coverageLostRooms: CoverageGapPreview[],
+  escalated: boolean
+): TacticalOperationState {
+  const dossier = MONSTER_DOSSIER_BY_ID[incident.monsterId];
+  const isCd = dossier.category === 'CD';
+  const width = 9;
+  const height = 9;
+  const tiles = createEmptyGrid(width, height);
+  const shift = incident.targetShiftOffset; // -1, 0, +1
+  const kaijuX = clampCoord(3 + shift, 2, 5);
+  const kaijuY = isCd ? 0 : 1;
+
+  // Base district layout varied cleanly by mapVariant (0, 1, 2)
+  const bridgeXs =
+    incident.mapVariant === 1 ? [1, 4, 7] : incident.mapVariant === 2 ? [2, 5, 7] : [2, 4, 6];
+  for (let x = 0; x < width; x++) {
+    if (bridgeXs.includes(x)) {
+      setTile(tiles, width, x, 4, { terrain: 'bridge' });
+    } else {
+      setTile(tiles, width, x, 4, { terrain: 'longkang' });
+    }
+  }
+
+  // Shophouse flanks
+  for (const [sx, sy] of [
+    [0, 1],
+    [8, 1],
+    [0, 7],
+    [8, 7],
+  ]) {
+    setTile(tiles, width, sx, sy, { terrain: 'shophouse' });
+  }
+
+  let civilians: TacticalCivilian[] = [];
+  let spawns: Array<{ x: number; y: number }> = [
+    { x: 3, y: 5 },
+    { x: 5, y: 5 },
+    { x: 2, y: 5 },
+  ];
+
+  if (isCd) {
+    // CD missions: Pasar Pagi / Taman Perumahan / Covered Walkways / Pickup Zones
+    setTile(tiles, width, 1, 2, {
+      terrain: 'market_roof',
+      buildingId: 'pasar_1',
+      buildingLabel: 'Pasar Pagi Bandar Kangar (Barat)',
+      buildingHp: 2,
+      buildingMaxHp: 2,
+    });
+    setTile(tiles, width, 2, 2, {
+      terrain: 'market_roof',
+      buildingId: 'pasar_2',
+      buildingLabel: 'Pasar Pagi Bandar Kangar (Timur)',
+      buildingHp: 2,
+      buildingMaxHp: 2,
+    });
+    setTile(tiles, width, 6, 2, {
+      terrain: 'residential',
+      buildingId: 'taman_1',
+      buildingLabel: 'Taman Perumahan Kangar (Blok A)',
+      buildingHp: 2,
+      buildingMaxHp: 2,
+    });
+    setTile(tiles, width, 7, 2, {
+      terrain: 'residential',
+      buildingId: 'taman_2',
+      buildingLabel: 'Taman Perumahan Kangar (Blok B)',
+      buildingHp: 2,
+      buildingMaxHp: 2,
+    });
+    for (let x = 1; x <= 7; x++) {
+      setTile(tiles, width, x, 3, { terrain: 'walkway' });
+      setTile(tiles, width, x, 6, { terrain: 'walkway' });
+    }
+    setTile(tiles, width, 1, 8, { terrain: 'pickup_zone' });
+    setTile(tiles, width, 7, 8, { terrain: 'pickup_zone' });
+
+    civilians = [
+      { id: 'civ_1', label: 'Pak Cik Harun', x: 2, y: 6, hp: 2, maxHp: 2, evacuated: false, injured: false },
+      { id: 'civ_2', label: 'Puan Salma', x: 6, y: 6, hp: 2, maxHp: 2, evacuated: false, injured: false },
+      { id: 'civ_3', label: 'Adik Amir', x: 1, y: 7, hp: 2, maxHp: 2, evacuated: false, injured: false },
+      { id: 'civ_4', label: 'Mak Cik Timah', x: 7, y: 7, hp: 2, maxHp: 2, evacuated: false, injured: false },
+    ];
+    spawns = [
+      { x: 3, y: 5 },
+      { x: 5, y: 5 },
+      { x: 3, y: 7 },
+    ];
+  } else {
+    // NCD missions: Klinik Kesihatan Bandar Kangar & Dewan Komuniti + 3 Stabiliser Pads
+    for (let x = 1; x <= 7; x++) {
+      setTile(tiles, width, x, 5, { terrain: 'walkway' });
+    }
+    setTile(tiles, width, 1, 6, {
+      terrain: 'clinic_roof',
+      buildingId: 'klinik_w',
+      buildingLabel: 'Klinik Kesihatan Bandar Kangar (Sayap Barat)',
+      buildingHp: 2,
+      buildingMaxHp: 2,
+    });
+    setTile(tiles, width, 2, 6, {
+      terrain: 'clinic_roof',
+      buildingId: 'klinik_e',
+      buildingLabel: 'Klinik Kesihatan Bandar Kangar (Bumbung Utama)',
+      buildingHp: 2,
+      buildingMaxHp: 2,
+    });
+    setTile(tiles, width, 6, 6, {
+      terrain: 'hall_roof',
+      buildingId: 'dewan_w',
+      buildingLabel: 'Dewan Komuniti Bandar Kangar (Barat)',
+      buildingHp: 2,
+      buildingMaxHp: 2,
+    });
+    setTile(tiles, width, 7, 6, {
+      terrain: 'hall_roof',
+      buildingId: 'dewan_e',
+      buildingLabel: 'Dewan Komuniti Bandar Kangar (Timur)',
+      buildingHp: 2,
+      buildingMaxHp: 2,
+    });
+
+    for (const [px, py] of [
+      [2, 3],
+      [6, 3],
+      [4, 5],
+    ]) {
+      setTile(tiles, width, px, py, { terrain: 'stabiliser_pad' });
+    }
+  }
+
+  // Monster-specific initial board setup + late-escalation mechanics!
+  let serpentPath: Array<{ x: number; y: number }> | undefined;
+  let serpentHeadIndex: number | undefined;
+  let serpentLength: number | undefined;
+  let pumpPhase: 'inward' | 'outward' | undefined;
+
+  switch (incident.monsterId) {
+    case 'dengue': {
+      setTile(tiles, width, bridgeXs[1], 4, { swarm: true });
+      setTile(tiles, width, 2, 5, { swarm: true });
+      setTile(tiles, width, 6, 5, { swarm: true });
+      if (escalated) {
+        // Late escalation: extra pickup point starts marked!
+        setTile(tiles, width, 1, 8, { swarm: true });
+      }
+      break;
+    }
+    case 'diabetes_mellitus': {
+      // Base: linked crystal caches at row 5; Escalated: closer to kaiju at row 3!
+      const cacheRow = escalated ? 3 : 5;
+      setTile(tiles, width, 1, cacheRow, { crystalCache: true });
+      setTile(tiles, width, 7, cacheRow, { crystalCache: true });
+      if (escalated) {
+        setTile(tiles, width, 4, 3, { crystalCache: true });
+      }
+      break;
+    }
+    case 'hypertension': {
+      setTile(tiles, width, bridgeXs[1], 4, { debris: true });
+      break;
+    }
+    case 'asthma': {
+      // Covered walkway at y=5 shelters units! Pre-mark light smog on row 3
+      for (let x = 1; x <= 7; x++) setTile(tiles, width, x, 3, { smog: true });
+      break;
+    }
+    case 'chronic_kidney_disease': {
+      // Base: 2 active tether anchors; Late escalation: 3rd tether starts active separating squad!
+      setTile(tiles, width, bridgeXs[0], 4, { tetherAnchor: true });
+      setTile(tiles, width, bridgeXs[2], 4, { tetherAnchor: true });
+      if (escalated) {
+        setTile(tiles, width, 4, 5, { terrain: 'road', tetherAnchor: true });
+        setTile(tiles, width, 4, 6, { terrain: 'stabiliser_pad' });
+      }
+      break;
+    }
+    case 'hyperlipidaemia': {
+      serpentPath = [
+        { x: 1, y: 3 },
+        { x: 2, y: 3 },
+        { x: 3, y: 3 },
+        { x: 4, y: 3 },
+        { x: 5, y: 3 },
+        { x: 6, y: 3 },
+        { x: 7, y: 3 },
+        { x: 7, y: 5 },
+        { x: 6, y: 5 },
+        { x: 5, y: 5 },
+        { x: 4, y: 5 },
+        { x: 3, y: 5 },
+        { x: 2, y: 5 },
+        { x: 1, y: 5 },
+      ];
+      serpentLength = escalated ? 5 : 3;
+      serpentHeadIndex = serpentLength - 1;
+      for (let i = 0; i < serpentLength; i++) {
+        const pt = serpentPath[i];
+        setTile(tiles, width, pt.x, pt.y, { serpentSegment: true });
+      }
+      spawns = [
+        { x: 3, y: 6 },
+        { x: 4, y: 6 },
+        { x: 5, y: 6 },
+      ];
+      break;
+    }
+    case 'pneumonia': {
+      // Mark low-ground road tiles on row 5 & 7; walkways at y=3 & y=6 stay dry!
+      for (const [lx, ly] of [
+        [2, 5],
+        [4, 5],
+        [6, 5],
+        [3, 7],
+        [5, 7],
+      ]) {
+        setTile(tiles, width, lx, ly, { lowGround: true });
+      }
+      if (escalated) {
+        // Late escalation: 1 low route starts already flooded!
+        setTile(tiles, width, 4, 5, { lowGround: true, flooded: true });
+        setTile(tiles, width, 2, 5, { lowGround: true, flooded: true });
+      }
+      break;
+    }
+    case 'heart_failure': {
+      pumpPhase = 'inward';
+      setTile(tiles, width, bridgeXs[1], 4, { debris: true });
+      break;
+    }
+    case 'gout': {
+      if (escalated) {
+        // Late escalation: crystal cluster starts in place at central key junction!
+        setTile(tiles, width, bridgeXs[1], 4, { crystalWall: true });
+        setTile(tiles, width, bridgeXs[0], 4, { crystalWall: true });
+      } else {
+        setTile(tiles, width, bridgeXs[1], 4, { debris: true });
+      }
+      break;
+    }
+    case 'osteoarthritis': {
+      if (escalated) {
+        // Late escalation: critical crossing starts already cracked!
+        setTile(tiles, width, bridgeXs[1], 4, { cracked: true });
+      }
+      break;
+    }
+    case 'gerd': {
+      if (escalated) {
+        setTile(tiles, width, 4, 4, { acidTurns: 2 });
+      }
+      break;
+    }
+    case 'tuberculosis': {
+      for (let x = 1; x <= 7; x++) {
+        setTile(tiles, width, x, 3, { echoChain: true });
+        setTile(tiles, width, x, 6, { echoChain: true });
+      }
+      setTile(tiles, width, bridgeXs[1], 4, { debris: true });
+      break;
+    }
+  }
+
+  // Ensure spawn tiles are clear of hazards
+  const safeSpawns = spawns.map((sp) => {
+    const t = tiles[sp.y * width + sp.x];
+    if (
+      t &&
+      (t.crystalCache || t.crystalWall || t.tetherAnchor || t.serpentSegment || t.debris || t.broken)
+    ) {
+      return { x: sp.x, y: Math.min(7, sp.y + 1) };
+    }
+    return sp;
+  });
+
+  const units: TacticalUnit[] = deployedStaff.slice(0, 3).map((st, idx) => ({
+    id: st.id,
+    name: st.name,
+    role: st.role,
+    avatarVariant: st.avatarVariant,
+    x: safeSpawns[idx].x,
+    y: safeSpawns[idx].y,
+    hp: 3,
+    maxHp: 3,
+    fatigueStart: Math.round(st.fatigue),
+    moveRange: st.fatigue >= 75 ? 2 : 3,
+    movedThisRound: false,
+    actedThisRound: false,
+    defensiveCharge: false,
+    moveStartPos: null,
+  }));
+
+  const stabilisationTarget = isCd ? 0 : incident.isFridayFinale ? 5 : 4;
+  const evacuationTarget = isCd ? 3 : 0;
+  const swarmTargetMax = incident.monsterId === 'dengue' ? 2 : isCd ? 1 : 0;
+
+  const op: TacticalOperationState = {
+    instanceId,
+    operationId: 'op_campaign_wave',
+    incidentId: incident.incidentId,
+    escalated,
+    isFridayFinale: incident.isFridayFinale,
+    mapVariant: incident.mapVariant,
+    title: incident.operationTitle,
+    subtitle: `Gelombang ${incident.waveNumber}/5 · ${dossier.category} · ${dossier.nameBm}${escalated ? ' (Meningkat)' : ' (Awal)'}`,
+    districtArea: incident.districtArea,
+    round: 1,
+    maxRounds: incident.isFridayFinale ? 7 : 6,
+    campaignTimeMinutes: 25,
+    width,
+    height,
+    tiles,
+    units,
+    civilians,
+    kaiju: {
+      id: incident.monsterId,
+      name: `${dossier.nameBm} · ${dossier.titleEn}`,
+      subtitle: `${dossier.nameEn} — ${dossier.titleEn}`,
+      category: dossier.category,
+      x: kaijuX,
+      y: kaijuY,
+      w: 2,
+      h: 2,
+      facing: 'S',
+      pressureGauge: escalated ? 70 : 50,
+      stabilisedHits: 0,
+    },
+    intents: [],
+    stabilisationProgress: 0,
+    stabilisationTarget,
+    evacuatedCount: 0,
+    evacuationTarget,
+    swarmTargetMax,
+    initialBuildingCount: 4,
+    turnLog: [
+      `Pusingan 1: ${dossier.nameBm} dikesan di ${incident.districtArea}. ${escalated ? `Amaran Lewat: ${incident.escalationWarningBm}` : `Tindak Balas Awal: ${incident.baseWarningBm}`}`,
+    ],
+    status: 'active',
+    resultSummary: null,
+    resultApplied: false,
+    deployedStaffIds: deployedStaff.map((s) => s.id),
+    coverageLostRooms,
+    serpentPath,
+    serpentHeadIndex,
+    serpentLength,
+    pumpPhase,
+    animEventSeq: 0,
+    lastAnimEvent: null,
+    kaijuDefeated: false,
+  };
+
+  op.intents = generateIntentsForRound(op);
+  return op;
+}
+
+function getKaijuFrontOrigins(
+  op: TacticalOperationState,
+  dir: Direction,
+  flanking = false
+): Array<{ x: number; y: number }> {
   const { x, y, w, h } = op.kaiju;
-  if (dir === 'S') {
+  const base: Array<{ x: number; y: number }> =
+    dir === 'S'
+      ? [
+          { x, y: y + h - 1 },
+          { x: x + w - 1, y: y + h - 1 },
+        ]
+      : dir === 'N'
+        ? [
+            { x, y },
+            { x: x + w - 1, y },
+          ]
+        : dir === 'E'
+          ? [
+              { x: x + w - 1, y },
+              { x: x + w - 1, y: y + h - 1 },
+            ]
+          : [
+              { x, y },
+              { x, y: y + h - 1 },
+            ];
+
+  if (!flanking) return base;
+  if (dir === 'S' || dir === 'N') {
+    const rowY = base[0].y;
     return [
-      { x, y: y + h - 1 },
-      { x: x + w - 1, y: y + h - 1 },
+      { x: Math.max(0, x - 1), y: rowY },
+      ...base,
+      { x: Math.min(op.width - 1, x + w), y: rowY },
     ];
   }
-  if (dir === 'N') {
-    return [
-      { x, y },
-      { x: x + w - 1, y },
-    ];
-  }
-  if (dir === 'E') {
-    return [
-      { x: x + w - 1, y },
-      { x: x + w - 1, y: y + h - 1 },
-    ];
-  }
+  const colX = base[0].x;
   return [
-    { x, y },
-    { x, y: y + h - 1 },
+    { x: colX, y: Math.max(0, y - 1) },
+    ...base,
+    { x: colX, y: Math.min(op.height - 1, y + h) },
   ];
 }
 
@@ -717,6 +1624,80 @@ function tryPushEntity(
   return null;
 }
 
+function getPulseDir(
+  op: TacticalOperationState,
+  tx: number,
+  ty: number,
+  mode: 'inward' | 'outward'
+): Direction {
+  const cx = op.kaiju.x + 0.5;
+  const cy = op.kaiju.y + 0.5;
+  const dx = tx - cx;
+  const dy = ty - cy;
+  if (Math.abs(dx) >= Math.abs(dy)) {
+    if (mode === 'outward') return dx >= 0 ? 'E' : 'W';
+    return dx >= 0 ? 'W' : 'E';
+  }
+  if (mode === 'outward') return dy >= 0 ? 'S' : 'N';
+  return dy >= 0 ? 'N' : 'S';
+}
+
+function applyTileDamage(
+  op: TacticalOperationState,
+  tile: TacticalTile,
+  damage: number,
+  hitUnitIds: Set<string>,
+  hitCivIds: Set<string>,
+  buildingHits: ForecastStep['buildingHits'],
+  unitHits: ForecastStep['unitHits'],
+  civilianHits: ForecastStep['civilianHits'],
+  displacements: ForecastDisplacement[],
+  pushDir?: Direction
+): void {
+  if (damage <= 0) return;
+  const tx = tile.x;
+  const ty = tile.y;
+
+  if (tile.buildingHp && tile.buildingHp > 0) {
+    tile.buildingHp = Math.max(0, tile.buildingHp - damage);
+    buildingHits.push({
+      x: tx,
+      y: ty,
+      label: tile.buildingLabel ?? 'Bangunan',
+      damage,
+      blocked: false,
+    });
+  }
+  const u = op.units.find((unit) => unit.hp > 0 && unit.x === tx && unit.y === ty && !hitUnitIds.has(unit.id));
+  if (u) {
+    hitUnitIds.add(u.id);
+    if (u.defensiveCharge) {
+      u.defensiveCharge = false;
+      unitHits.push({ unitId: u.id, name: u.name, damage: 0, blocked: true });
+    } else {
+      u.hp = Math.max(0, u.hp - damage);
+      unitHits.push({ unitId: u.id, name: u.name, damage, blocked: false });
+    }
+    if (pushDir) {
+      const disp = tryPushEntity(op, tx, ty, pushDir);
+      if (disp) displacements.push(disp);
+    }
+  }
+  const civ = op.civilians.find(
+    (c) => !c.evacuated && c.hp > 0 && c.x === tx && c.y === ty && !hitCivIds.has(c.id)
+  );
+  if (civ) {
+    hitCivIds.add(civ.id);
+    civ.hp = Math.max(0, civ.hp - damage);
+    civ.injured = true;
+    civilianHits.push({ civilianId: civ.id, label: civ.label, damage, blocked: false });
+    if (pushDir) {
+      const disp = tryPushEntity(op, tx, ty, pushDir);
+      if (disp) displacements.push(disp);
+    }
+  }
+}
+
 /**
  * SINGLE DETERMINISTIC RESOLUTION ENGINE
  * Used identically for BOTH live forecast preview (`computeTurnForecast`) and committed `"Tamat Giliran"` (`endTacticalRound`).
@@ -737,7 +1718,8 @@ function resolveEnemyIntentsInPlace(op: TacticalOperationState): {
     blocked: boolean,
     shielded: boolean,
     pushDir?: Direction,
-    spreadsSwarm = false
+    spreadsSwarm = false,
+    hazardTag?: string
   ) => {
     const k = tileKey(x, y);
     const existing = threatMap[k];
@@ -750,6 +1732,7 @@ function resolveEnemyIntentsInPlace(op: TacticalOperationState): {
         anchorTypes: [anchorType],
         pushDir,
         spreadsSwarm: !blocked && !shielded && spreadsSwarm,
+        hazardTag,
       };
     } else {
       if (!existing.orders.includes(order)) existing.orders.push(order);
@@ -761,6 +1744,7 @@ function resolveEnemyIntentsInPlace(op: TacticalOperationState): {
       if (blocked) existing.blocked = true;
       if (shielded) existing.shielded = true;
       if (pushDir && !existing.pushDir) existing.pushDir = pushDir;
+      if (hazardTag && !existing.hazardTag) existing.hazardTag = hazardTag;
     }
   };
 
@@ -775,16 +1759,16 @@ function resolveEnemyIntentsInPlace(op: TacticalOperationState): {
     const civilianHits: ForecastStep['civilianHits'] = [];
     const displacements: ForecastDisplacement[] = [];
     const spawnedSwarmTiles: Array<{ x: number; y: number }> = [];
+    let cancelled = false;
 
     const hitUnitIds = new Set<string>();
     const hitCivIds = new Set<string>();
 
-    // Resolve target tile list according to anchorType!
     if (intent.anchorType === 'kaiju_linked' && (intent.kind === 'shockwave' || intent.kind === 'wing_gust')) {
-      // Kaiju-linked attacks ALWAYS follow current kaiju.facing and kaiju.x/y!
       const dir = op.kaiju.facing;
       const range = intent.range ?? 5;
-      const origins = getKaijuFrontOrigins(op, dir);
+      const origins = getKaijuFrontOrigins(op, dir, Boolean(intent.flanking));
+      const seenCoords = new Set<string>();
 
       for (const origin of origins) {
         let blockedBehind = false;
@@ -793,8 +1777,11 @@ function resolveEnemyIntentsInPlace(op: TacticalOperationState): {
         for (let stepDist = 1; stepDist <= range; stepDist++) {
           const tx = origin.x + DIR_DELTAS[dir].dx * stepDist;
           const ty = origin.y + DIR_DELTAS[dir].dy * stepDist;
+          const key = tileKey(tx, ty);
+          if (seenCoords.has(key)) continue;
           const tile = getTacticalTile(op, tx, ty);
           if (!tile) break;
+          seenCoords.add(key);
 
           if (blockedBehind) {
             blockedByBarrierTiles.push({ x: tx, y: ty });
@@ -803,7 +1790,6 @@ function resolveEnemyIntentsInPlace(op: TacticalOperationState): {
           }
 
           if (tile.barrierHp > 0) {
-            // Temporary barrier stops the directional wave here and absorbs 1 HP!
             tile.barrierHp = Math.max(0, tile.barrierHp - 1);
             blockedBehind = true;
             affectedTiles.push({ x: tx, y: ty });
@@ -816,7 +1802,6 @@ function resolveEnemyIntentsInPlace(op: TacticalOperationState): {
           unblockedRay.push({ tx, ty, tile });
         }
 
-        // Resolve hits & pushes far-to-near so pushed entities are hit at most once per wave
         for (let i = unblockedRay.length - 1; i >= 0; i--) {
           const { tx, ty, tile } = unblockedRay[i];
           const tileShielded = tile.shielded;
@@ -826,70 +1811,328 @@ function resolveEnemyIntentsInPlace(op: TacticalOperationState): {
           }
           recordThreat(tx, ty, intent.order, intent.damage, intent.anchorType, false, tileShielded, dir, false);
 
-          // Apply damage / push if not shielded
           if (!tileShielded) {
-            if (tile.buildingHp && tile.buildingHp > 0) {
-              tile.buildingHp = Math.max(0, tile.buildingHp - intent.damage);
-              buildingHits.push({
-                x: tx,
-                y: ty,
-                label: tile.buildingLabel ?? 'Bangunan',
-                damage: intent.damage,
-                blocked: false,
-              });
-            }
-            const u = op.units.find(
-              (unit) => unit.hp > 0 && unit.x === tx && unit.y === ty && !hitUnitIds.has(unit.id)
+            applyTileDamage(
+              op,
+              tile,
+              intent.damage,
+              hitUnitIds,
+              hitCivIds,
+              buildingHits,
+              unitHits,
+              civilianHits,
+              displacements,
+              dir
             );
-            if (u) {
-              hitUnitIds.add(u.id);
-              if (u.defensiveCharge) {
-                u.defensiveCharge = false;
-                unitHits.push({ unitId: u.id, name: u.name, damage: 0, blocked: true });
-              } else {
-                u.hp = Math.max(0, u.hp - intent.damage);
-                unitHits.push({ unitId: u.id, name: u.name, damage: intent.damage, blocked: false });
+          } else if (tile.buildingHp && tile.buildingHp > 0) {
+            buildingHits.push({
+              x: tx,
+              y: ty,
+              label: tile.buildingLabel ?? 'Bangunan',
+              damage: 0,
+              blocked: true,
+            });
+          }
+        }
+      }
+    } else if (intent.kind === 'pump_pulse') {
+      // Heart Failure: alternating inward/outward displacement pulse
+      const mode = intent.pulseMode ?? 'inward';
+      const targets = intent.targetTiles ?? [];
+      for (const pos of targets) {
+        const tile = getTacticalTile(op, pos.x, pos.y);
+        if (!tile) continue;
+        const pDir = getPulseDir(op, pos.x, pos.y, mode);
+        affectedTiles.push({ x: pos.x, y: pos.y });
+        const tileShielded = tile.shielded || tile.barrierHp > 0;
+        if (tile.shielded) {
+          tile.shielded = false;
+          shieldedTiles.push({ x: pos.x, y: pos.y });
+        }
+        recordThreat(
+          pos.x,
+          pos.y,
+          intent.order,
+          intent.damage,
+          intent.anchorType,
+          false,
+          tileShielded,
+          pDir,
+          false,
+          mode === 'inward' ? 'TARIK' : 'TOLAK'
+        );
+        if (!tileShielded) {
+          applyTileDamage(
+            op,
+            tile,
+            intent.damage,
+            hitUnitIds,
+            hitCivIds,
+            buildingHits,
+            unitHits,
+            civilianHits,
+            displacements,
+            pDir
+          );
+        }
+      }
+    } else if (intent.kind === 'crystal_pull') {
+      // Diabetes Mellitus: pull active crystal caches 1 tile toward kaiju
+      const activeCaches = op.tiles.filter((t) => t.crystalCache);
+      if (activeCaches.length === 0) {
+        cancelled = true;
+      } else {
+        for (const cacheTile of activeCaches) {
+          const dx = Math.sign(op.kaiju.x - cacheTile.x);
+          const dy = Math.sign(op.kaiju.y + 1 - cacheTile.y);
+          const nx = cacheTile.x + (Math.abs(op.kaiju.y + 1 - cacheTile.y) >= Math.abs(op.kaiju.x - cacheTile.x) ? 0 : dx);
+          const ny = cacheTile.y + (Math.abs(op.kaiju.y + 1 - cacheTile.y) >= Math.abs(op.kaiju.x - cacheTile.x) ? dy : 0);
+          const dest = getTacticalTile(op, nx, ny);
+          affectedTiles.push({ x: cacheTile.x, y: cacheTile.y });
+          if (dest) {
+            affectedTiles.push({ x: dest.x, y: dest.y });
+            const blocked = dest.shielded || dest.barrierHp > 0;
+            if (dest.shielded) {
+              dest.shielded = false;
+              shieldedTiles.push({ x: dest.x, y: dest.y });
+            }
+            recordThreat(dest.x, dest.y, intent.order, intent.damage, intent.anchorType, blocked, blocked, undefined, false, 'KRISTAL');
+            if (!blocked) {
+              if (!isKaijuTile(op, dest.x, dest.y) && !dest.crystalCache) {
+                cacheTile.crystalCache = false;
+                dest.crystalCache = true;
               }
-              const disp = tryPushEntity(op, tx, ty, dir);
-              if (disp) displacements.push(disp);
-            }
-            const civ = op.civilians.find(
-              (c) => !c.evacuated && c.hp > 0 && c.x === tx && c.y === ty && !hitCivIds.has(c.id)
-            );
-            if (civ) {
-              hitCivIds.add(civ.id);
-              civ.hp = Math.max(0, civ.hp - intent.damage);
-              civ.injured = true;
-              civilianHits.push({ civilianId: civ.id, label: civ.label, damage: intent.damage, blocked: false });
-              const disp = tryPushEntity(op, tx, ty, dir);
-              if (disp) displacements.push(disp);
-            }
-          } else {
-            if (tile.buildingHp && tile.buildingHp > 0) {
-              buildingHits.push({
-                x: tx,
-                y: ty,
-                label: tile.buildingLabel ?? 'Bangunan',
-                damage: 0,
-                blocked: true,
-              });
+              applyTileDamage(op, dest, intent.damage, hitUnitIds, hitCivIds, buildingHits, unitHits, civilianHits, displacements);
             }
           }
         }
       }
+    } else if (intent.kind === 'smog_sweep') {
+      // Asthma: moving smog band; covered walkways shelter units/buildings!
+      const targets = intent.targetTiles ?? [];
+      let blockedWave = false;
+      for (const pos of targets) {
+        const tile = getTacticalTile(op, pos.x, pos.y);
+        if (!tile) continue;
+        if (blockedWave) {
+          blockedByBarrierTiles.push({ x: pos.x, y: pos.y });
+          recordThreat(pos.x, pos.y, intent.order, intent.damage, intent.anchorType, true, false, intent.dir, false, 'JEREBU');
+          continue;
+        }
+        if (tile.barrierHp > 0) {
+          tile.barrierHp = Math.max(0, tile.barrierHp - 1);
+          blockedWave = true;
+          blockedByBarrierTiles.push({ x: pos.x, y: pos.y });
+          recordThreat(pos.x, pos.y, intent.order, intent.damage, intent.anchorType, true, false, intent.dir, false, 'JEREBU');
+          continue;
+        }
+        affectedTiles.push({ x: pos.x, y: pos.y });
+        const sheltered = tile.terrain === 'walkway' || tile.shielded;
+        if (tile.shielded) {
+          tile.shielded = false;
+          shieldedTiles.push({ x: pos.x, y: pos.y });
+        }
+        recordThreat(pos.x, pos.y, intent.order, intent.damage, intent.anchorType, false, sheltered, intent.dir, false, 'JEREBU');
+        if (!sheltered) {
+          tile.smog = true;
+          applyTileDamage(op, tile, intent.damage, hitUnitIds, hitCivIds, buildingHits, unitHits, civilianHits, displacements);
+        }
+      }
+    } else if (intent.kind === 'tether_snap') {
+      // CKD: snaps along active tether anchors
+      const activeAnchors = op.tiles.filter((t) => t.tetherAnchor);
+      if (activeAnchors.length === 0) {
+        cancelled = true;
+      } else {
+        for (const anchor of activeAnchors) {
+          for (const d of ['N', 'S', 'E', 'W'] as Direction[]) {
+            const nx = anchor.x + DIR_DELTAS[d].dx;
+            const ny = anchor.y + DIR_DELTAS[d].dy;
+            const t = getTacticalTile(op, nx, ny);
+            if (!t || isKaijuTile(op, nx, ny)) continue;
+            affectedTiles.push({ x: nx, y: ny });
+            const sh = t.shielded || t.barrierHp > 0;
+            if (t.shielded) {
+              t.shielded = false;
+              shieldedTiles.push({ x: nx, y: ny });
+            }
+            recordThreat(nx, ny, intent.order, intent.damage, intent.anchorType, false, sh, undefined, false, 'TAMBAT');
+            if (!sh) {
+              applyTileDamage(op, t, intent.damage, hitUnitIds, hitCivIds, buildingHits, unitHits, civilianHits, displacements);
+            }
+          }
+        }
+      }
+    } else if (intent.kind === 'serpent_slither') {
+      // Hyperlipidaemia: advance multi-tile serpent along serpentPath
+      const path = op.serpentPath ?? [];
+      const len = op.serpentLength ?? 3;
+      const targets = intent.targetTiles ?? [];
+      if (path.length > 0 && targets.length > 0) {
+        const stepsToAdvance = targets.length;
+        for (const t of op.tiles) t.serpentSegment = false;
+        const newHead = ((op.serpentHeadIndex ?? len - 1) + stepsToAdvance) % path.length;
+        op.serpentHeadIndex = newHead;
+        for (let i = 0; i < len; i++) {
+          const idx = (newHead - i + path.length) % path.length;
+          const seg = path[idx];
+          const tile = getTacticalTile(op, seg.x, seg.y);
+          if (tile) tile.serpentSegment = true;
+        }
+        for (const pos of targets) {
+          const tile = getTacticalTile(op, pos.x, pos.y);
+          if (!tile) continue;
+          affectedTiles.push({ x: pos.x, y: pos.y });
+          const sh = tile.shielded;
+          if (tile.shielded) {
+            tile.shielded = false;
+            shieldedTiles.push({ x: pos.x, y: pos.y });
+          }
+          recordThreat(pos.x, pos.y, intent.order, intent.damage, intent.anchorType, false, sh, 'S', false, 'PLAK');
+          if (!sh) {
+            applyTileDamage(op, tile, intent.damage, hitUnitIds, hitCivIds, buildingHits, unitHits, civilianHits, displacements, 'S');
+          }
+        }
+      }
+    } else if (intent.kind === 'lung_flood') {
+      // Pneumonia: floods marked low-ground tiles (raised walkways/bridges stay dry!)
+      const targets = intent.targetTiles ?? [];
+      for (const pos of targets) {
+        const tile = getTacticalTile(op, pos.x, pos.y);
+        if (!tile) continue;
+        const dryRaised = tile.terrain === 'walkway' || tile.terrain === 'bridge';
+        affectedTiles.push({ x: pos.x, y: pos.y });
+        const sh = tile.shielded || dryRaised;
+        if (tile.shielded) {
+          tile.shielded = false;
+          shieldedTiles.push({ x: pos.x, y: pos.y });
+        }
+        recordThreat(pos.x, pos.y, intent.order, intent.damage, intent.anchorType, dryRaised, sh, undefined, false, 'BANJIR');
+        if (!sh) {
+          tile.flooded = true;
+          applyTileDamage(op, tile, intent.damage, hitUnitIds, hitCivIds, buildingHits, unitHits, civilianHits, displacements);
+        }
+      }
+    } else if (intent.kind === 'gout_crystal') {
+      // Gout: raises solid crystal walls at marked junctions
+      const targets = intent.targetTiles ?? [];
+      for (const pos of targets) {
+        const tile = getTacticalTile(op, pos.x, pos.y);
+        if (!tile) continue;
+        affectedTiles.push({ x: pos.x, y: pos.y });
+        const sh = tile.shielded || tile.barrierHp > 0;
+        if (tile.shielded) {
+          tile.shielded = false;
+          shieldedTiles.push({ x: pos.x, y: pos.y });
+        }
+        recordThreat(pos.x, pos.y, intent.order, intent.damage, intent.anchorType, false, sh, undefined, false, 'KRISTAL');
+        if (!sh) {
+          const occupied =
+            op.units.some((u) => u.hp > 0 && u.x === pos.x && u.y === pos.y) ||
+            op.civilians.some((c) => !c.evacuated && c.hp > 0 && c.x === pos.x && c.y === pos.y);
+          if (!occupied && tile.terrain !== 'stabiliser_pad') {
+            tile.crystalWall = true;
+          }
+          applyTileDamage(op, tile, intent.damage, hitUnitIds, hitCivIds, buildingHits, unitHits, civilianHits, displacements);
+        }
+      }
+    } else if (intent.kind === 'crack_step') {
+      // Osteoarthritis: cracks intact road/bridge, breaks already-cracked tile!
+      const targets = intent.targetTiles ?? [];
+      for (const pos of targets) {
+        const tile = getTacticalTile(op, pos.x, pos.y);
+        if (!tile) continue;
+        affectedTiles.push({ x: pos.x, y: pos.y });
+        const sh = tile.shielded;
+        if (tile.shielded) {
+          tile.shielded = false;
+          shieldedTiles.push({ x: pos.x, y: pos.y });
+        }
+        recordThreat(
+          pos.x,
+          pos.y,
+          intent.order,
+          intent.damage,
+          intent.anchorType,
+          false,
+          sh,
+          undefined,
+          false,
+          tile.cracked ? 'PECAH' : 'RETAK'
+        );
+        if (!sh) {
+          if (tile.cracked) {
+            tile.cracked = false;
+            tile.broken = true;
+          } else {
+            tile.cracked = true;
+          }
+          applyTileDamage(op, tile, intent.damage, hitUnitIds, hitCivIds, buildingHits, unitHits, civilianHits, displacements);
+        }
+      }
+    } else if (intent.kind === 'acid_arc') {
+      // GERD: arcs splash leaving acid puddles (1 round base, 2 rounds escalated)
+      const targets = intent.targetTiles ?? [];
+      const dur = intent.acidDuration ?? 1;
+      for (const pos of targets) {
+        const tile = getTacticalTile(op, pos.x, pos.y);
+        if (!tile) continue;
+        affectedTiles.push({ x: pos.x, y: pos.y });
+        const sh = tile.shielded;
+        if (tile.shielded) {
+          tile.shielded = false;
+          shieldedTiles.push({ x: pos.x, y: pos.y });
+        }
+        recordThreat(pos.x, pos.y, intent.order, intent.damage, intent.anchorType, false, sh, undefined, false, 'ASID');
+        if (!sh) {
+          tile.acidTurns = Math.max(tile.acidTurns ?? 0, dur);
+          applyTileDamage(op, tile, intent.damage, hitUnitIds, hitCivIds, buildingHits, unitHits, civilianHits, displacements);
+        }
+      }
+    } else if (intent.kind === 'cavern_echo') {
+      // Tuberculosis: fictional echo wave racing along covered corridor chain
+      const targets = intent.targetTiles ?? [];
+      let blockedEcho = false;
+      for (const pos of targets) {
+        const tile = getTacticalTile(op, pos.x, pos.y);
+        if (!tile) continue;
+        if (blockedEcho) {
+          blockedByBarrierTiles.push({ x: pos.x, y: pos.y });
+          recordThreat(pos.x, pos.y, intent.order, intent.damage, intent.anchorType, true, false, intent.dir, false, 'GEMA');
+          continue;
+        }
+        if (tile.barrierHp > 0) {
+          tile.barrierHp = Math.max(0, tile.barrierHp - 1);
+          blockedEcho = true;
+          blockedByBarrierTiles.push({ x: pos.x, y: pos.y });
+          recordThreat(pos.x, pos.y, intent.order, intent.damage, intent.anchorType, true, false, intent.dir, false, 'GEMA');
+          continue;
+        }
+        affectedTiles.push({ x: pos.x, y: pos.y });
+        const sh = tile.shielded || tile.coordinated;
+        if (tile.shielded) {
+          tile.shielded = false;
+          shieldedTiles.push({ x: pos.x, y: pos.y });
+        }
+        recordThreat(pos.x, pos.y, intent.order, intent.damage, intent.anchorType, false, sh, intent.dir, false, 'GEMA');
+        if (!sh) {
+          applyTileDamage(op, tile, intent.damage, hitUnitIds, hitCivIds, buildingHits, unitHits, civilianHits, displacements);
+        }
+      }
     } else if (intent.anchorType === 'tile_anchored') {
+      // tile_tremor, swarm_strike, swarm_seed
       const targets = intent.targetTiles ?? [{ x: intent.originX, y: intent.originY }];
+      let anyActiveTarget = false;
 
       for (const pos of targets) {
         const tile = getTacticalTile(op, pos.x, pos.y);
         if (!tile) continue;
 
-        // For CD swarm_strike: if the player ALREADY cleared the swarm marker on this tile, it no longer strikes!
         if (intent.kind === 'swarm_strike' && !tile.swarm) {
           recordThreat(pos.x, pos.y, intent.order, 0, intent.anchorType, true, false, undefined, false);
           continue;
         }
-
+        anyActiveTarget = true;
         affectedTiles.push({ x: pos.x, y: pos.y });
         const tileShielded = tile.shielded || tile.barrierHp > 0;
         if (tile.shielded) {
@@ -926,34 +2169,20 @@ function resolveEnemyIntentsInPlace(op: TacticalOperationState): {
           spawnedSwarmTiles.push({ x: pos.x, y: pos.y });
         }
 
-        if (intent.damage > 0) {
-          if (tile.buildingHp && tile.buildingHp > 0) {
-            tile.buildingHp = Math.max(0, tile.buildingHp - intent.damage);
-            buildingHits.push({
-              x: pos.x,
-              y: pos.y,
-              label: tile.buildingLabel ?? 'Bangunan',
-              damage: intent.damage,
-              blocked: false,
-            });
-          }
-          const u = op.units.find((unit) => unit.hp > 0 && unit.x === pos.x && unit.y === pos.y);
-          if (u) {
-            if (u.defensiveCharge) {
-              u.defensiveCharge = false;
-              unitHits.push({ unitId: u.id, name: u.name, damage: 0, blocked: true });
-            } else {
-              u.hp = Math.max(0, u.hp - intent.damage);
-              unitHits.push({ unitId: u.id, name: u.name, damage: intent.damage, blocked: false });
-            }
-          }
-          const civ = op.civilians.find((c) => !c.evacuated && c.hp > 0 && c.x === pos.x && c.y === pos.y);
-          if (civ) {
-            civ.hp = Math.max(0, civ.hp - intent.damage);
-            civ.injured = true;
-            civilianHits.push({ civilianId: civ.id, label: civ.label, damage: intent.damage, blocked: false });
-          }
-        }
+        applyTileDamage(
+          op,
+          tile,
+          intent.damage,
+          hitUnitIds,
+          hitCivIds,
+          buildingHits,
+          unitHits,
+          civilianHits,
+          displacements
+        );
+      }
+      if (!anyActiveTarget) {
+        cancelled = true;
       }
     }
 
@@ -962,8 +2191,9 @@ function resolveEnemyIntentsInPlace(op: TacticalOperationState): {
       unitHits.filter((u) => !u.blocked).length +
       civilianHits.filter((c) => !c.blocked).length;
 
-    const summaryLine =
-      totalRealHits > 0
+    const summaryLine = cancelled
+      ? `#${intent.order} ${intent.label}: Dibatalkan sebelum dilepaskan`
+      : totalRealHits > 0
         ? `#${intent.order} ${intent.label}: ${totalRealHits} sasaran terjejas`
         : blockedByBarrierTiles.length > 0 || shieldedTiles.length > 0
           ? `#${intent.order} ${intent.label}: Ditahan perisai / penghalang`
@@ -985,6 +2215,7 @@ function resolveEnemyIntentsInPlace(op: TacticalOperationState): {
       civilianHits,
       displacements,
       spawnedSwarmTiles,
+      cancelled,
       summaryLine,
     });
   }
@@ -999,9 +2230,14 @@ export function computeTurnForecast(op: TacticalOperationState): TacticalForecas
   const buildingTiles = clone.tiles.filter((t) => t.buildingMaxHp && t.buildingMaxHp > 0);
   const projectedBuildingsIntact = buildingTiles.filter((t) => (t.buildingHp ?? 0) > 0).length;
   const projectedCiviliansSafe = clone.civilians.filter((c) => c.evacuated || c.hp > 0).length;
-  const projectedSwarmCount = clone.tiles.filter((t) => t.swarm).length;
+  const projectedSwarmCount = clone.tiles.filter((t) => t.swarm || t.flooded).length;
   const reopenedPathCount = clone.tiles.filter(
-    (t) => (t.terrain === 'bridge' || t.terrain === 'walkway') && !t.debris && !t.swarm
+    (t) =>
+      (t.terrain === 'bridge' || t.terrain === 'walkway') &&
+      !t.debris &&
+      !t.swarm &&
+      !t.crystalWall &&
+      !t.broken
   ).length;
 
   return {
@@ -1054,27 +2290,29 @@ export function undoTacticalUnitMove(
   return { ok: true, message: `Pergerakan ${unit.name} dibatalkan.` };
 }
 
-function advanceCivilianTowardPickup(op: TacticalOperationState, civ: TacticalCivilian, maxSteps: number): boolean {
+function advanceCivilianTowardPickup(
+  op: TacticalOperationState,
+  civ: TacticalCivilian,
+  maxSteps: number
+): boolean {
   if (civ.evacuated || civ.hp <= 0) return false;
   const pickups = op.tiles.filter((t) => t.terrain === 'pickup_zone');
   if (pickups.length === 0) return false;
 
   for (let step = 0; step < maxSteps; step++) {
-    // Check if already on an unswarmed pickup zone
     const curTile = getTacticalTile(op, civ.x, civ.y);
-    if (curTile && curTile.terrain === 'pickup_zone' && !curTile.swarm) {
+    if (curTile && curTile.terrain === 'pickup_zone' && !curTile.swarm && !curTile.flooded) {
       civ.evacuated = true;
       op.evacuatedCount++;
       return true;
     }
 
-    // Greedy shortest Manhattan step toward closest unswarmed pickup zone (or any pickup)
     const sortedPickups = [...pickups].sort(
       (a, b) =>
-        (a.swarm ? 10 : 0) +
+        (a.swarm || a.flooded ? 10 : 0) +
         Math.abs(a.x - civ.x) +
         Math.abs(a.y - civ.y) -
-        ((b.swarm ? 10 : 0) + Math.abs(b.x - civ.x) + Math.abs(b.y - civ.y))
+        ((b.swarm || b.flooded ? 10 : 0) + Math.abs(b.x - civ.x) + Math.abs(b.y - civ.y))
     );
     const goal = sortedPickups[0];
 
@@ -1098,7 +2336,7 @@ function advanceCivilianTowardPickup(op: TacticalOperationState, civ: TacticalCi
     civ.y = bestMove.y;
 
     const landed = getTacticalTile(op, civ.x, civ.y);
-    if (landed && landed.terrain === 'pickup_zone' && !landed.swarm) {
+    if (landed && landed.terrain === 'pickup_zone' && !landed.swarm && !landed.flooded) {
       civ.evacuated = true;
       op.evacuatedCount++;
       return true;
@@ -1124,32 +2362,53 @@ export function performTacticalAction(
   }
 
   const targetTile = getTacticalTile(op, targetX, targetY)!;
+  const ncdMode = isNcdOperation(op);
   let message = '';
 
   if (unit.role === 'mo') {
-    // Perisai BIUS: stabilise kaiju footprint (redirects kaiju-linked attack!) OR shield threatened tile
     if (isKaijuTile(op, targetX, targetY)) {
       op.kaiju.stabilisedHits++;
       op.kaiju.pressureGauge = Math.max(10, op.kaiju.pressureGauge - 18);
       const oldDir = op.kaiju.facing;
       op.kaiju.facing = CLOCKWISE_DIR[oldDir];
-      if (op.operationId === 'op_tekanan_kangar') {
+      if (ncdMode) {
         op.stabilisationProgress = Math.min(op.stabilisationTarget, op.stabilisationProgress + 1);
       }
-      // Update any kaiju-linked intent facing metadata for readability
       for (const intent of op.intents) {
-        if (intent.anchorType === 'kaiju_linked') {
+        if (intent.anchorType === 'kaiju_linked' && intent.dir) {
           intent.dir = op.kaiju.facing;
           intent.pushDir = op.kaiju.facing;
         }
       }
+      emitAnimEvent(op, 'monster_hit');
       message = `${unit.name} mengaktifkan Perisai BIUS pada kaiju: menstabilkan tekanan & memesong arah serangan (${oldDir} → ${op.kaiju.facing})!`;
+    } else if (
+      targetTile.crystalCache ||
+      targetTile.tetherAnchor ||
+      targetTile.crystalWall ||
+      targetTile.serpentSegment
+    ) {
+      const label = targetTile.crystalCache
+        ? 'himpunan kristal glukosa'
+        : targetTile.tetherAnchor
+          ? 'tambatan toksin'
+          : targetTile.crystalWall
+            ? 'dinding kristal gout'
+            : 'segmen ular plak';
+      targetTile.crystalCache = false;
+      targetTile.tetherAnchor = false;
+      targetTile.crystalWall = false;
+      targetTile.serpentSegment = false;
+      if (ncdMode) {
+        op.stabilisationProgress = Math.min(op.stabilisationTarget, op.stabilisationProgress + 1);
+      }
+      emitAnimEvent(op, 'monster_hit');
+      message = `${unit.name} meleraikan ${label} di (${targetX}, ${targetY}) (+1 penstabilan)!`;
     } else {
       targetTile.shielded = true;
       message = `${unit.name} memasang Perisai BIUS pada petak (${targetX}, ${targetY}).`;
     }
   } else if (unit.role === 'nurse') {
-    // Laluan Selamat: escort civilian toward pickup OR reposition ally out of danger OR assist stabiliser pad
     const civ = op.civilians.find((c) => !c.evacuated && c.hp > 0 && c.x === targetX && c.y === targetY);
     const ally = op.units.find((u) => u.hp > 0 && u.id !== unit.id && u.x === targetX && u.y === targetY);
 
@@ -1160,7 +2419,6 @@ export function performTacticalAction(
         ? `${unit.name} mengiringi ${civ.label} hingga selamat dipindahkan!`
         : `${unit.name} mengiringi ${civ.label} ke petak (${civ.x}, ${civ.y}).`;
     } else if (ally) {
-      // Reposition ally to safest adjacent walkable tile (outside current threats)
       const forecast = computeTurnForecast(op);
       let bestSpot: { x: number; y: number } | null = null;
       for (const d of ['W', 'E', 'S', 'N'] as Direction[]) {
@@ -1188,13 +2446,12 @@ export function performTacticalAction(
     } else if (targetTile.terrain === 'stabiliser_pad') {
       targetTile.shielded = true;
       targetTile.stabilised = true;
-      if (op.operationId === 'op_tekanan_kangar') {
+      if (ncdMode) {
         op.stabilisationProgress = Math.min(op.stabilisationTarget, op.stabilisationProgress + 1);
       }
       message = `${unit.name} mengaktifkan pad penstabilan di (${targetX}, ${targetY}) (+1 penstabilan).`;
     }
   } else if (unit.role === 'pharmacist') {
-    // Bekalan Sokongan: resupply ally + grant defensive charge & shield
     const ally = op.units.find((u) => u.hp > 0 && u.x === targetX && u.y === targetY);
     if (ally) {
       ally.defensiveCharge = true;
@@ -1208,23 +2465,52 @@ export function performTacticalAction(
       message = `${unit.name} menyalurkan Bekalan Sokongan kepada ${ally.name} (Caj Pertahanan aktif${refreshedText}).`;
     }
   } else if (unit.role === 'general') {
-    // Baiki Laluan: clear debris/swarm OR place temporary barrier (blocks directional shockwave!)
-    if (targetTile.debris || targetTile.swarm) {
-      const what = targetTile.swarm ? 'penanda kawanan nyamuk' : 'runtuhan laluan';
+    if (hasClearableHazard(targetTile) || targetTile.broken) {
+      const wasKaijuLinkedHazard = Boolean(
+        targetTile.crystalCache || targetTile.tetherAnchor || targetTile.crystalWall
+      );
+      const what = targetTile.crystalCache
+        ? 'himpunan kristal glukosa'
+        : targetTile.tetherAnchor
+          ? 'tambatan toksin'
+          : targetTile.crystalWall
+            ? 'dinding kristal gout'
+            : targetTile.flooded
+              ? 'air banjir'
+              : targetTile.broken || targetTile.cracked
+                ? 'retakan jalan'
+                : (targetTile.acidTurns ?? 0) > 0
+                  ? 'lopak asid'
+                  : targetTile.smog
+                    ? 'jerebu'
+                    : targetTile.swarm
+                      ? 'penanda kawanan nyamuk'
+                      : 'runtuhan laluan';
       targetTile.debris = false;
       targetTile.swarm = false;
+      targetTile.flooded = false;
+      targetTile.cracked = false;
+      targetTile.broken = false;
+      targetTile.crystalWall = false;
+      targetTile.crystalCache = false;
+      targetTile.tetherAnchor = false;
+      targetTile.smog = false;
+      targetTile.acidTurns = 0;
+      if (wasKaijuLinkedHazard && ncdMode) {
+        op.stabilisationProgress = Math.min(op.stabilisationTarget, op.stabilisationProgress + 1);
+        emitAnimEvent(op, 'monster_hit');
+      }
       message = `${unit.name} membersihkan ${what} di (${targetX}, ${targetY}) dan membuka semula laluan.`;
     } else {
       targetTile.barrierHp = 2;
       message = `${unit.name} memasang Penghalang sementara di (${targetX}, ${targetY}) untuk menyekat gelombang.`;
     }
   } else if (unit.role === 'clerk') {
-    // Koordinasi: reserve protected pickup point, coordinate stabiliser pad, or mark evacuation route
     targetTile.coordinated = true;
     targetTile.shielded = true;
     if (targetTile.terrain === 'pickup_zone') {
       targetTile.swarm = false;
-      // Immediately pull any adjacent civilian onto this protected pickup point
+      targetTile.flooded = false;
       const adjCiv = op.civilians.find(
         (c) => !c.evacuated && c.hp > 0 && Math.abs(c.x - targetX) + Math.abs(c.y - targetY) <= 1
       );
@@ -1239,12 +2525,11 @@ export function performTacticalAction(
       }
     } else if (targetTile.terrain === 'stabiliser_pad') {
       targetTile.stabilised = true;
-      if (op.operationId === 'op_tekanan_kangar') {
+      if (ncdMode) {
         op.stabilisationProgress = Math.min(op.stabilisationTarget, op.stabilisationProgress + 1);
       }
       message = `${unit.name} menyelaraskan Pad Penstabilan di (${targetX}, ${targetY}) (+1 penstabilan).`;
     } else {
-      // Advance any civilian standing on or adjacent to this coordinated walkway
       const nearbyCiv = op.civilians.find(
         (c) => !c.evacuated && c.hp > 0 && Math.abs(c.x - targetX) + Math.abs(c.y - targetY) <= 1
       );
@@ -1263,7 +2548,6 @@ export function performTacticalAction(
   unit.moveStartPos = null;
   op.turnLog.push(message);
 
-  // Check immediate mid-round victory (e.g. CD evacuation + swarm containment achieved, or NCD 4/4 stabilisation!)
   checkImmediateVictory(op);
 
   return { ok: true, message };
@@ -1273,11 +2557,22 @@ function finalizeOperationOutcome(
   op: TacticalOperationState,
   outcome: 'victory' | 'partial' | 'defeat'
 ): void {
+  const ncdMode = isNcdOperation(op);
   const buildingTiles = op.tiles.filter((t) => t.buildingMaxHp && t.buildingMaxHp > 0);
   const intactBuildings = buildingTiles.filter((t) => (t.buildingHp ?? 0) > 0).length;
   const damagedBuildings = buildingTiles.length - intactBuildings;
-  const activeSwarms = op.tiles.filter((t) => t.swarm).length;
+  const activeHazards = op.tiles.filter((t) => t.swarm || t.flooded).length;
   const downedUnits = op.units.filter((u) => u.hp <= 0).length;
+
+  // Monster is ONLY defeated when NCD stabilisation collapses/subdues it cleanly on victory.
+  // CD containment/evacuation missions succeed while the monster remains active (do NOT play defeat frames 7-8!).
+  const kaijuDefeated = outcome === 'victory' && ncdMode;
+  op.kaijuDefeated = kaijuDefeated;
+  if (kaijuDefeated) {
+    emitAnimEvent(op, 'monster_defeated');
+  } else if (outcome === 'victory') {
+    emitAnimEvent(op, 'mission_contained');
+  }
 
   let pkdPayoutRm = 0;
   let reimbursementRm = 0;
@@ -1288,22 +2583,19 @@ function finalizeOperationOutcome(
   let districtBenefitLabel: string | null = null;
 
   if (outcome === 'victory') {
-    pkdPayoutRm = 720;
+    pkdPayoutRm = op.escalated ? 640 : 720;
     reimbursementRm = 230;
     repairExpenseRm = damagedBuildings * 60 + downedUnits * 40;
-    districtBenefitId = op.operationId === 'op_tekanan_kangar' ? 'tekanan_kangar' : 'bebas_denggi';
-    districtBenefitLabel =
-      districtBenefitId === 'tekanan_kangar'
-        ? 'Program Kawalan Tekanan Bandar Kangar'
-        : 'Zon Bebas Denggi Bandar Kangar';
-    headline =
-      op.operationId === 'op_tekanan_kangar'
-        ? 'Operasi Berjaya: Tekanan di Bandar Kangar Distabilkan'
-        : 'Operasi Berjaya: Pemindahan & Kawalan Kawanan Selesai';
-    detail =
-      op.operationId === 'op_tekanan_kangar'
-        ? `Skuad BIUS mencapai ${op.stabilisationProgress}/${op.stabilisationTarget} penstabilan sambil melindungi ${intactBuildings}/${buildingTiles.length} bahagian bangunan utama.`
-        : `Skuad BIUS memindahkan ${op.evacuatedCount}/${op.civilians.length} penduduk dan mengawal penanda kawanan (${activeSwarms} berbaki) walaupun Raja Nyamuk masih berada di papan.`;
+    districtBenefitId = ncdMode ? 'tekanan_kangar' : 'bebas_denggi';
+    districtBenefitLabel = ncdMode
+      ? 'Program Kawalan Tekanan Bandar Kangar'
+      : 'Zon Bebas Denggi Bandar Kangar';
+    headline = ncdMode
+      ? `Operasi Berjaya: ${op.kaiju.name} Distabilkan`
+      : `Operasi Berjaya: Pemindahan & Kawalan ${op.title} Selesai`;
+    detail = ncdMode
+      ? `Skuad BIUS mencapai ${op.stabilisationProgress}/${op.stabilisationTarget} penstabilan sambil melindungi ${intactBuildings}/${buildingTiles.length} bahagian bangunan utama.`
+      : `Skuad BIUS memindahkan ${op.evacuatedCount}/${op.civilians.length} penduduk dan mengawal bahaya daerah (${activeHazards} berbaki) dengan pemindahan terkawal.`;
   } else if (outcome === 'partial') {
     pkdPayoutRm = 420;
     reimbursementRm = 130;
@@ -1312,39 +2604,38 @@ function finalizeOperationOutcome(
     detail = 'Sebahagian objektif dicapai. Dana tindak balas separa dan bayaran balik bekalan PKD diluluskan.';
   } else {
     pkdPayoutRm = 0;
-    reimbursementRm = 180; // PKD emergency supply reimbursement keeps campaign playable
+    reimbursementRm = 180;
     repairExpenseRm = Math.min(320, 140 + damagedBuildings * 45);
     headline = 'Operasi Sukar: Skuad Berundur ke Klinik';
     detail =
       'Objektif utama terlepas, namun kos pembaikan dihadkan dan bantuan bekalan kecemasan PKD memastikan klinik terus beroperasi.';
   }
 
-  const objectivesSummary: TacticalOperationResult['objectivesSummary'] =
-    op.operationId === 'op_tekanan_kangar'
-      ? [
-          {
-            label: 'Penstabilan Tekanan',
-            met: op.stabilisationProgress >= op.stabilisationTarget,
-            detail: `${op.stabilisationProgress}/${op.stabilisationTarget} mata`,
-          },
-          {
-            label: 'Klinik & Dewan Komuniti Selamat',
-            met: intactBuildings >= 3,
-            detail: `${intactBuildings}/${buildingTiles.length} bahagian utuh`,
-          },
-        ]
-      : [
-          {
-            label: 'Pemindahan Penduduk Bandar Kangar',
-            met: op.evacuatedCount >= op.evacuationTarget,
-            detail: `${op.evacuatedCount}/${op.civilians.length} dipindahkan (sasaran ${op.evacuationTarget})`,
-          },
-          {
-            label: 'Kawalan Penanda Kawanan',
-            met: activeSwarms <= op.swarmTargetMax,
-            detail: `${activeSwarms} penanda aktif (had <= ${op.swarmTargetMax})`,
-          },
-        ];
+  const objectivesSummary: TacticalOperationResult['objectivesSummary'] = ncdMode
+    ? [
+        {
+          label: 'Penstabilan Ancaman NCD',
+          met: op.stabilisationProgress >= op.stabilisationTarget,
+          detail: `${op.stabilisationProgress}/${op.stabilisationTarget} mata`,
+        },
+        {
+          label: 'Klinik & Dewan Komuniti Selamat',
+          met: intactBuildings >= 3,
+          detail: `${intactBuildings}/${buildingTiles.length} bahagian utuh`,
+        },
+      ]
+    : [
+        {
+          label: 'Pemindahan Penduduk Bandar Kangar',
+          met: op.evacuatedCount >= op.evacuationTarget,
+          detail: `${op.evacuatedCount}/${op.civilians.length} dipindahkan (sasaran ${op.evacuationTarget})`,
+        },
+        {
+          label: 'Kawalan Bahaya Daerah (CD)',
+          met: activeHazards <= op.swarmTargetMax,
+          detail: `${activeHazards} petak aktif (had <= ${op.swarmTargetMax})`,
+        },
+      ];
 
   const fatigueAddedPerStaff = outcome === 'victory' ? 18 : outcome === 'partial' ? 22 : 26;
 
@@ -1361,22 +2652,25 @@ function finalizeOperationOutcome(
     objectivesSummary,
     districtBenefitId,
     districtBenefitLabel,
+    kaijuDefeated,
+    earlyDeployment: !op.escalated,
   };
 }
 
 function checkImmediateVictory(op: TacticalOperationState): boolean {
   if (op.status !== 'active') return false;
+  const ncdMode = isNcdOperation(op);
   const buildingTiles = op.tiles.filter((t) => t.buildingMaxHp && t.buildingMaxHp > 0);
   const intactBuildings = buildingTiles.filter((t) => (t.buildingHp ?? 0) > 0).length;
 
-  if (op.operationId === 'op_tekanan_kangar') {
+  if (ncdMode) {
     if (op.stabilisationProgress >= op.stabilisationTarget && intactBuildings >= 3) {
       finalizeOperationOutcome(op, 'victory');
       return true;
     }
   } else {
-    const activeSwarms = op.tiles.filter((t) => t.swarm).length;
-    if (op.evacuatedCount >= op.evacuationTarget && activeSwarms <= op.swarmTargetMax) {
+    const activeHazards = op.tiles.filter((t) => t.swarm || t.flooded).length;
+    if (op.evacuatedCount >= op.evacuationTarget && activeHazards <= op.swarmTargetMax) {
       finalizeOperationOutcome(op, 'victory');
       return true;
     }
@@ -1384,12 +2678,6 @@ function checkImmediateVictory(op: TacticalOperationState): boolean {
   return false;
 }
 
-/**
- * Commit "Tamat Giliran":
- * 1. Resolve declared enemy intents using the EXACT SAME deterministic logic as `computeTurnForecast`.
- * 2. Advance round objectives (stabiliser pads occupied by squad, civilians on coordinated/pickup tiles).
- * 3. Check victory / partial / defeat or advance to next round and declare next intents.
- */
 export function endTacticalRound(op: TacticalOperationState): {
   ok: boolean;
   steps: ForecastStep[];
@@ -1399,28 +2687,48 @@ export function endTacticalRound(op: TacticalOperationState): {
     return { ok: false, steps: [], message: 'Operasi telah tamat.' };
   }
 
+  // Decrement existing GERD acid puddles & clear transient smog before new intents
+  for (const t of op.tiles) {
+    if ((t.acidTurns ?? 0) > 0) {
+      t.acidTurns = Math.max(0, (t.acidTurns ?? 0) - 1);
+    }
+    if (op.kaiju.id === 'asthma') {
+      t.smog = false;
+    }
+  }
+
   // 1. Resolve declared enemy intents in exact displayed order
   const { steps } = resolveEnemyIntentsInPlace(op);
   for (const st of steps) {
     op.turnLog.push(st.summaryLine);
   }
 
+  // Emit attack_release ONLY if at least one non-cancelled intent actually released!
+  const releasedStep = steps.find((st) => !st.cancelled);
+  if (releasedStep) {
+    emitAnimEvent(op, 'attack_release', releasedStep.intentId);
+  }
+
+  const ncdMode = isNcdOperation(op);
+
   // 2. Squad holding Stabiliser Pads (NCD) & civilians on Pickup / Coordinated tiles (CD)
-  if (op.operationId === 'op_tekanan_kangar') {
+  if (ncdMode) {
     for (const u of op.units) {
       if (u.hp <= 0) continue;
       const t = getTacticalTile(op, u.x, u.y);
       if (t && t.terrain === 'stabiliser_pad') {
         t.stabilised = true;
         op.stabilisationProgress = Math.min(op.stabilisationTarget, op.stabilisationProgress + 1);
-        op.turnLog.push(`${u.name} mengukuhkan Pad Penstabilan (${op.stabilisationProgress}/${op.stabilisationTarget}).`);
+        op.turnLog.push(
+          `${u.name} mengukuhkan Pad Penstabilan (${op.stabilisationProgress}/${op.stabilisationTarget}).`
+        );
       }
     }
   } else {
     for (const civ of op.civilians) {
       if (civ.evacuated || civ.hp <= 0) continue;
       const curTile = getTacticalTile(op, civ.x, civ.y);
-      if (curTile && curTile.terrain === 'pickup_zone' && !curTile.swarm) {
+      if (curTile && curTile.terrain === 'pickup_zone' && !curTile.swarm && !curTile.flooded) {
         civ.evacuated = true;
         op.evacuatedCount++;
         op.turnLog.push(`${civ.label} selamat dipindahkan dari Titik Pengambilan!`);
@@ -1442,15 +2750,15 @@ export function endTacticalRound(op: TacticalOperationState): {
   const intactBuildings = buildingTiles.filter((t) => (t.buildingHp ?? 0) > 0).length;
   const activeUnits = op.units.filter((u) => u.hp > 0).length;
 
-  if (activeUnits === 0 || (op.operationId === 'op_tekanan_kangar' && intactBuildings === 0)) {
+  if (activeUnits === 0 || (ncdMode && intactBuildings === 0)) {
     finalizeOperationOutcome(op, 'defeat');
     return { ok: true, steps, message: op.resultSummary!.headline };
   }
 
-  // 4. End of final round (Round 6) evaluation
+  // 4. End of final round evaluation
   if (op.round >= op.maxRounds) {
-    if (op.operationId === 'op_tekanan_kangar') {
-      if (op.stabilisationProgress >= 3 && intactBuildings >= 3) {
+    if (ncdMode) {
+      if (op.stabilisationProgress >= op.stabilisationTarget - 1 && intactBuildings >= 3) {
         finalizeOperationOutcome(op, 'victory');
       } else if (op.stabilisationProgress >= 2 || intactBuildings >= 2) {
         finalizeOperationOutcome(op, 'partial');
@@ -1458,10 +2766,10 @@ export function endTacticalRound(op: TacticalOperationState): {
         finalizeOperationOutcome(op, 'defeat');
       }
     } else {
-      const activeSwarms = op.tiles.filter((t) => t.swarm).length;
-      if (op.evacuatedCount >= op.evacuationTarget && activeSwarms <= op.swarmTargetMax) {
+      const activeHazards = op.tiles.filter((t) => t.swarm || t.flooded).length;
+      if (op.evacuatedCount >= op.evacuationTarget && activeHazards <= op.swarmTargetMax) {
         finalizeOperationOutcome(op, 'victory');
-      } else if (op.evacuatedCount >= 2 || activeSwarms <= 3) {
+      } else if (op.evacuatedCount >= 2 || activeHazards <= 3) {
         finalizeOperationOutcome(op, 'partial');
       } else {
         finalizeOperationOutcome(op, 'defeat');
@@ -1470,10 +2778,12 @@ export function endTacticalRound(op: TacticalOperationState): {
     return { ok: true, steps, message: op.resultSummary!.headline };
   }
 
-  // 5. Advance to next round: reset unit move/action flags, rise kaiju pressure slightly, declare next intents
+  // 5. Advance to next round
   op.round++;
   op.kaiju.pressureGauge = Math.min(100, op.kaiju.pressureGauge + 12);
-  // Gently restore kaiju facing toward south on even rounds if previously redirected, keeping tactical puzzle fresh
+  if (op.kaiju.id === 'heart_failure') {
+    op.pumpPhase = op.pumpPhase === 'inward' ? 'outward' : 'inward';
+  }
   if (op.round % 2 === 0) {
     op.kaiju.facing = 'S';
   }

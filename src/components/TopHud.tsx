@@ -12,8 +12,15 @@ import {
   Droplets,
   X,
   Shield,
+  Award,
+  AlertTriangle,
 } from 'lucide-react';
-import { formatGameClock, TARGET_COMPLETED_VISITS } from '../sim/data';
+import {
+  computeCampaignScoreBreakdown,
+  formatDayClockFromMinuteOfDay,
+  getDayNameBm,
+} from '../bius/campaign';
+import { formatGameClock, TARGET_COMPLETED_VISITS, TICKS_PER_GAME_MINUTE } from '../sim/data';
 import { getCompletedCount, getWaitingCount } from '../sim/engine';
 import { normalizeMalayDisplayText } from '../sim/locale';
 import { SimSpeed, SimState } from '../sim/types';
@@ -31,6 +38,7 @@ interface TopHudProps {
   onFocusAlertTarget: (actionType?: string, targetId?: string) => void;
   onToggleAlertsDrawer: () => void;
   onOpenBiusDrawer: () => void;
+  onOpenCertificate?: () => void;
 }
 
 export const TopHud: React.FC<TopHudProps> = ({
@@ -46,6 +54,7 @@ export const TopHud: React.FC<TopHudProps> = ({
   onFocusAlertTarget,
   onToggleAlertsDrawer,
   onOpenBiusDrawer,
+  onOpenCertificate,
 }) => {
   const waitingCount = getWaitingCount(state);
   const completedCount = getCompletedCount(state);
@@ -53,6 +62,16 @@ export const TopHud: React.FC<TopHudProps> = ({
   const latestPa = state.paLog[state.paLog.length - 1];
   const isRaining = state.weather.rainIntensity > 0.1;
   const hasFloodedTiles = state.tiles.some((t) => t.flooded);
+
+  const camp = state.campaign?.active ? state.campaign : null;
+  const clockText = camp
+    ? formatDayClockFromMinuteOfDay(Math.floor(state.tick / TICKS_PER_GAME_MINUTE), camp.hours)
+    : formatGameClock(state.tick);
+  const activeCampaignWaves = camp
+    ? camp.incidents.filter((inc) => inc.status === 'alerted' || inc.status === 'escalated')
+    : [];
+  const hasEscalatedWave = activeCampaignWaves.some((inc) => inc.status === 'escalated');
+  const campaignScore = camp ? computeCampaignScoreBreakdown(state) : null;
 
   const speeds: Array<{ val: SimSpeed; label: string }> = [
     { val: 0, label: 'Jeda' },
@@ -64,10 +83,10 @@ export const TopHud: React.FC<TopHudProps> = ({
   return (
     <div className="pointer-events-none fixed top-0 inset-x-0 z-30 flex flex-col">
       {/* Main single-row HUD bar */}
-      <header className="pointer-events-auto h-14 px-4 bg-[#F7F5EF]/95 backdrop-blur-sm border-b border-[#D5D0C3] flex items-center justify-between gap-4">
-        {/* Left: Brand + Clock + Weather */}
-        <div className="flex items-center gap-4 shrink-0">
-          <div className="flex items-center gap-2.5">
+      <header className="pointer-events-auto h-14 px-4 bg-[#F7F5EF]/95 backdrop-blur-sm border-b border-[#D5D0C3] flex items-center justify-between gap-3">
+        {/* Left: Brand + Day + Clock + Weather + Speed */}
+        <div className="flex items-center gap-3 shrink-0">
+          <div className="flex items-center gap-2">
             <span className="font-display font-extrabold text-base tracking-tight text-[#143672] whitespace-nowrap">
               BUMBUNG BIRU
             </span>
@@ -75,28 +94,35 @@ export const TopHud: React.FC<TopHudProps> = ({
               <span className="hidden 2xl:inline">Klinik Kesihatan Bandar Kangar · </span>
               {state.sandboxMode
                 ? 'Mod Bebas'
-                : state.scenarioId === 'isnin_pagi_gabungan'
-                  ? 'Isnin Pagi: Kes Gabungan'
-                  : 'Isnin Pagi'}
+                : camp
+                  ? `Hari ${camp.currentDay}/${camp.totalDays} · ${getDayNameBm(camp.currentDay)}`
+                  : state.scenarioId === 'isnin_pagi_gabungan'
+                    ? 'Isnin Pagi: Kes Gabungan'
+                    : 'Isnin Pagi'}
             </span>
           </div>
 
           <div className="h-5 w-px bg-[#D5D0C3]" />
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2">
+            {camp && (
+              <span className="text-xs font-bold text-[#143672] xl:hidden whitespace-nowrap">
+                H{camp.currentDay}/5 {getDayNameBm(camp.currentDay)}
+              </span>
+            )}
             <span className="font-mono text-base font-semibold text-[#1A242B] tabular-nums whitespace-nowrap">
-              {formatGameClock(state.tick)}
+              {clockText}
             </span>
             <span className="inline-flex items-center gap-1 text-xs font-medium text-[#4A5A64] whitespace-nowrap">
               {isRaining ? (
                 <>
                   <CloudRain className="w-3.5 h-3.5 text-[#1D4E9E]" />
-                  <span className="text-[#1D4E9E] font-semibold">Hujan Lebat</span>
+                  <span className="text-[#1D4E9E] font-semibold hidden sm:inline">Hujan Lebat</span>
                 </>
               ) : (
                 <>
                   <Sun className="w-3.5 h-3.5 text-[#B87D1E]" />
-                  <span>Cerah</span>
+                  <span className="hidden sm:inline">Cerah</span>
                 </>
               )}
             </span>
@@ -110,7 +136,7 @@ export const TopHud: React.FC<TopHudProps> = ({
                 <button
                   key={sp.val}
                   onClick={() => onSetSpeed(sp.val)}
-                  className={`px-2.5 py-1 text-xs font-semibold rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1 ${
+                  className={`px-2 py-1 text-xs font-semibold rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1 ${
                     active
                       ? sp.val === 0
                         ? 'bg-[#B86512] text-white'
@@ -126,8 +152,8 @@ export const TopHud: React.FC<TopHudProps> = ({
           </div>
         </div>
 
-        {/* Center: Key Clinic Metrics (clean unboxed tabular numerals) */}
-        <div className="hidden md:flex items-center gap-5 text-xs">
+        {/* Center: Key Clinic & Campaign Metrics (clean unboxed tabular numerals) */}
+        <div className="hidden md:flex items-center gap-4 text-xs min-w-0">
           <div className="flex items-baseline gap-1.5 whitespace-nowrap">
             <span className="text-[#5E6E78]">Baki</span>
             <span
@@ -161,6 +187,27 @@ export const TopHud: React.FC<TopHudProps> = ({
             </span>
           </div>
 
+          {camp && (
+            <>
+              <span className="text-[#CFCAC0] hidden lg:inline" aria-hidden="true">·</span>
+              <div
+                title="Keadaan Daerah & Integriti Klinik"
+                className="hidden lg:flex items-baseline gap-1.5 whitespace-nowrap"
+              >
+                <span className="text-[#5E6E78]">Daerah/Klinik</span>
+                <span
+                  className={`font-mono text-sm font-semibold tabular-nums ${
+                    camp.clinicIntegrityPct < 45 || camp.districtConditionPct < 45
+                      ? 'text-[#C0392B]'
+                      : 'text-[#1A242B]'
+                  }`}
+                >
+                  {camp.districtConditionPct}%/{camp.clinicIntegrityPct}%
+                </span>
+              </div>
+            </>
+          )}
+
           <span className="text-[#CFCAC0] hidden xl:inline" aria-hidden="true">·</span>
 
           <button
@@ -193,14 +240,54 @@ export const TopHud: React.FC<TopHudProps> = ({
               </span>
             )}
           </button>
+
+          {campaignScore && (
+            <>
+              <span className="text-[#CFCAC0] hidden 2xl:inline" aria-hidden="true">·</span>
+              <div className="hidden 2xl:flex items-baseline gap-1 whitespace-nowrap">
+                <span className="text-[#5E6E78]">Skor</span>
+                <span className="font-mono text-sm font-semibold tabular-nums text-[#143672]">
+                  {campaignScore.totalScore}
+                </span>
+              </div>
+            </>
+          )}
         </div>
 
-        {/* Right: Alerts, Save, Mute, Title */}
+        {/* Right: Active Wave Alert, Certificate (sandbox), Alerts, Save, Mute, Title */}
         <div className="flex items-center gap-2 shrink-0">
           {saveToast && (
             <span className="text-xs font-medium text-[#1F6E61] whitespace-nowrap hidden sm:inline">
               {saveToast}
             </span>
+          )}
+
+          {activeCampaignWaves.length > 0 && (
+            <button
+              onClick={onOpenBiusDrawer}
+              title="Buka panel Unit Tindak Balas BIUS untuk gelombang aktif"
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-bold rounded-md border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                hasEscalatedWave
+                  ? 'bg-[#FDF1EE] border-[#DC2626] text-[#991B1B] hover:bg-[#FEE2E2]'
+                  : 'bg-[#EFF6FF] border-[#1D4E9E] text-[#143672] hover:bg-[#DBEAFE]'
+              }`}
+            >
+              <AlertTriangle className="w-3.5 h-3.5" />
+              <span>
+                {hasEscalatedWave ? 'Gelombang Meningkat' : 'Gelombang Aktif'} ({activeCampaignWaves.length})
+              </span>
+            </button>
+          )}
+
+          {state.sandboxMode && camp?.frozenResult && onOpenCertificate && (
+            <button
+              onClick={onOpenCertificate}
+              title="Lihat & Cetak Sijil Tamat Kempen (Rekod Dibekukan)"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold bg-[#EFF6FF] hover:bg-[#DBEAFE] text-[#143672] border border-[#93C5FD] rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Award className="w-3.5 h-3.5" />
+              <span>Sijil</span>
+            </button>
           )}
 
           <button
@@ -243,7 +330,7 @@ export const TopHud: React.FC<TopHudProps> = ({
         </div>
       </header>
 
-      {/* Visual PA System Announcement Strip (visual equivalent of PA audio chime) */}
+      {/* Visual PA System Announcement Strip */}
       {latestPa && (
         <div className="pointer-events-auto self-center mt-2 max-w-2xl mx-4 px-3.5 py-1.5 bg-[#1B2A38]/92 text-[#F5F2EA] rounded-md border border-[#2F4559] flex items-center gap-2.5 text-xs">
           <Megaphone className="w-3.5 h-3.5 text-[#8AB4F8] shrink-0" />
@@ -254,7 +341,7 @@ export const TopHud: React.FC<TopHudProps> = ({
         </div>
       )}
 
-      {/* Priority Active Alert Banner (e.g., Hujan Lebat flooded corridor with dispatch action) */}
+      {/* Priority Active Alert Banner */}
       {activeAlerts.length > 0 && (
         <div className="pointer-events-auto self-center mt-2 w-full max-w-xl px-4 space-y-1.5">
           {activeAlerts.slice(0, 2).map((alert) => {

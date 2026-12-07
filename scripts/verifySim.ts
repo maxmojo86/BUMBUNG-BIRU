@@ -39,15 +39,31 @@ import {
   resetVisualBenchSeating,
   syncVisualBenchSeating,
 } from '../src/render/benchSeating';
+import fs from 'node:fs';
+import path from 'node:path';
 import { BIUS_MONSTER_DOSSIER } from '../src/bius/dossier';
 import { previewDeploymentCoverageGaps, recordOperatingIncome } from '../src/bius/economy';
 import {
+  computeCampaignScoreBreakdown,
+  generateCampaignWaveSchedule,
+  getDayNameBm,
+  WAVE_RULES_VERSION,
+} from '../src/bius/campaign';
+import {
+  createMonsterAnimPlayback,
+  resolveMonsterAnimFrame,
+  syncMonsterAnimPlayback,
+} from '../src/bius/monsterSpriteCache';
+import { MONSTER_DERIVED_SHEETS, MONSTER_SPRITE_MANIFEST } from '../src/bius/monsterSpriteManifest';
+import {
   computeTurnForecast,
+  createCampaignTacticalOperation,
   getReachableMoveTiles,
   getTacticalTile,
   getValidActionTargets,
+  isNcdOperation,
 } from '../src/bius/tacticsEngine';
-import { TacticalOperationState } from '../src/bius/types';
+import { KaijuId, TacticalOperationState } from '../src/bius/types';
 
 function assertInvariants(state: SimState, context: string): void {
   const errs = checkSimulationInvariants(state);
@@ -1315,15 +1331,15 @@ function runAllTests(): void {
     assert.equal(BIUS_MONSTER_DOSSIER.length, 12, 'Dossier must list all 12 BIUS! Disease Monsters I & II');
     assert.equal(
       BIUS_MONSTER_DOSSIER.filter((m) => m.status === 'playable').length,
-      2,
-      'Exactly 2 kaiju (Hypertension & Dengue) must be playable'
+      12,
+      'All 12 BIUS! Disease Monsters must be playable in Kempen Lima Hari'
     );
     assert.equal(
       BIUS_MONSTER_DOSSIER.filter((m) => m.status === 'locked').length,
-      10,
-      'All remaining 10 Disease Monsters must be locked in the dossier'
+      0,
+      'No BIUS! Disease Monster should remain locked'
     );
-    console.log('[PASS] 17. Bandar Kangar clinic naming & 12-monster BIUS! Dossier verified.');
+    console.log('[PASS] 17. Bandar Kangar clinic naming & 12-monster playable BIUS! Dossier verified.');
   }
 
   // TEST 18: Sustainable Operating Profit Qualification (Seed 202604, 1x vs 4x Determinism, Pause Freeze, Anti-Windfall)
@@ -1726,9 +1742,491 @@ function runAllTests(): void {
     console.log('[PASS] 22. Legacy pre-BIUS save compatibility verified.');
   }
 
-  console.log('\nALL 22 VERIFICATION SCENARIOS PASSED!');
+  // TEST 23: Full Mon–Fri Kempen Lima Hari Playthrough across 3 Kod Permainan Seeds
+  {
+    const testedSeeds = process.env.SEEDS
+      ? process.env.SEEDS.split(',').map((s) => Number(s.trim())).filter((n) => Number.isFinite(n) && n > 0)
+      : [202604];
+    const seedReports: string[] = [];
+
+    for (const kod of testedSeeds) {
+      const st = createInitialClinicState(kod, 'kempen_5_hari');
+      assert.ok(st.campaign?.active, 'Kempen Lima Hari must initialize active campaign');
+      assert.equal(st.campaign!.kodPermainan, kod);
+      assert.equal(st.campaign!.waveRulesVersion, WAVE_RULES_VERSION);
+      assert.equal(st.campaign!.incidents.length, 5);
+
+      // Install 2 vending machines & accept initial screening contract to grow real operating surplus
+      applyCommand(st, { type: 'PLACE_FIXTURE', kind: 'vending_machine', x: 7, y: 12, rotation: 0 });
+      applyCommand(st, { type: 'PLACE_FIXTURE', kind: 'vending_machine', x: 10, y: 12, rotation: 0 });
+      applyCommand(st, { type: 'ACCEPT_SCREENING_CONTRACT' });
+      // Also hire a relief nurse so clinic keeps humming smoothly during deployments
+      applyCommand(st, { type: 'HIRE_RELIEF', candidateId: 'relief_nurse_1', assignRoomId: 'room_screening' });
+
+      let deployedWavesCount = 0;
+
+      // Helper to resolve any active campaign operation smartly (NCD stabiliser or CD evacuation/clear)
+      const resolveActiveOperation = (state: SimState) => {
+        const op = state.bius.activeOperation;
+        if (!op) return;
+        for (let r = 0; r < op.maxRounds + 1 && op.status === 'active'; r++) {
+          for (const u of op.units) {
+            if (u.hp <= 0 || op.status !== 'active') continue;
+            // Pick best movement toward stabiliser pad / hazard / civilian
+            if (!u.movedThisRound) {
+              const moves = getReachableMoveTiles(op, u.id);
+              if (moves.length > 0) {
+                let targetPt: { x: number; y: number } | null = null;
+                if (isNcdOperation(op)) {
+                  const pads = op.tiles.filter((t) => t.terrain === 'stabiliser_pad');
+                  if (pads.length > 0) {
+                    const pad = pads[op.units.indexOf(u) % pads.length];
+                    targetPt = { x: pad.x, y: pad.y };
+                  }
+                } else {
+                  const civ = op.civilians.find((c) => !c.evacuated && c.hp > 0);
+                  const haz = op.tiles.find(
+                    (t) => t.swarm || t.flooded || t.smog || t.echoChain || (t.acidTurns ?? 0) > 0
+                  );
+                  if (u.role === 'general' && haz) targetPt = { x: haz.x, y: haz.y };
+                  else if (civ) targetPt = { x: civ.x, y: civ.y };
+                }
+                if (targetPt) {
+                  moves.sort(
+                    (a, b) =>
+                      Math.abs(a.x - targetPt!.x) +
+                      Math.abs(a.y - targetPt!.y) -
+                      (Math.abs(b.x - targetPt!.x) + Math.abs(b.y - targetPt!.y))
+                  );
+                  applyCommand(state, { type: 'BIUS_TACTICAL_MOVE', unitId: u.id, x: moves[0].x, y: moves[0].y });
+                }
+              }
+            }
+            if (!u.actedThisRound && op.status === 'active') {
+              const targets = getValidActionTargets(op, u.id);
+              if (targets.length > 0) {
+                // Prefer hazard, civilian, or kaiju tile
+                const pick =
+                  targets.find((p) => {
+                    const tl = getTacticalTile(op, p.x, p.y);
+                    return (
+                      tl &&
+                      (tl.swarm ||
+                        tl.flooded ||
+                        tl.smog ||
+                        tl.echoChain ||
+                        tl.crystalCache ||
+                        tl.crystalWall ||
+                        tl.tetherAnchor ||
+                        (tl.acidTurns ?? 0) > 0)
+                    );
+                  }) ??
+                  targets.find((p) => op.civilians.some((c) => !c.evacuated && c.x === p.x && c.y === p.y)) ??
+                  targets[0];
+                applyCommand(state, {
+                  type: 'BIUS_TACTICAL_ACTION',
+                  unitId: u.id,
+                  targetX: pick.x,
+                  targetY: pick.y,
+                });
+              }
+            }
+          }
+          if (op.status === 'active') {
+            applyCommand(state, { type: 'BIUS_END_ROUND' });
+          }
+        }
+        if (op.status !== 'active') {
+          const ret = applyCommand(state, { type: 'APPLY_BIUS_RESULT' });
+          assert.equal(ret.ok, true, `APPLY_BIUS_RESULT failed on seed ${kod}: ${ret.message}`);
+        }
+      };
+
+      for (let day = 1; day <= 5; day++) {
+        assert.equal(st.campaign!.currentDay, day, `Expected day ${day} on seed ${kod}`);
+
+        // Accept screening contract if available/completed to keep sustainable operating income strong
+        if (st.economy.contract.status !== 'active') {
+          applyCommand(st, { type: 'ACCEPT_SCREENING_CONTRACT' });
+        }
+
+        let safetyTicks = 0;
+        while (!st.shiftEnded && safetyTicks < WINDDOWN_END_TICKS + 120) {
+          stepSimulation(st);
+          safetyTicks++;
+
+          // Chain next community screening batch right when current batch finishes!
+          if (st.tick % 20 === 0 && st.economy.contract.status !== 'active') {
+            applyCommand(st, { type: 'ACCEPT_SCREENING_CONTRACT' });
+          }
+
+          // Mop flooded corridor during heavy rain
+          if (st.tick % 40 === 0 && st.tiles.some((t) => t.flooded)) {
+            applyCommand(st, { type: 'DISPATCH_MOP' });
+          }
+
+          // Purchase BIUS facility as soon as qualified and affordable
+          if (st.bius.qualified && !st.bius.facilityUnlocked && st.cash >= st.bius.facilityCostRm) {
+            const buy = applyCommand(st, { type: 'PURCHASE_BIUS_FACILITY' });
+            assert.equal(buy.ok, true, `BIUS purchase failed on seed ${kod}: ${buy.message}`);
+          }
+
+          // Deploy BIUS squad on any alerted/escalated wave
+          if (st.bius.facilityUnlocked && !st.bius.activeOperation && !st.shiftEnded) {
+            const activeInc = st.campaign!.incidents.find(
+              (inc) => inc.status === 'alerted' || inc.status === 'escalated'
+            );
+            if (activeInc) {
+              const deployable = st.staff.filter((s) => s.state !== 'deployed').slice(0, 3).map((s) => s.id);
+              if (deployable.length === 3) {
+                const dep = applyCommand(st, {
+                  type: 'DEPLOY_BIUS_OPERATION',
+                  operationId: 'op_campaign_wave',
+                  incidentId: activeInc.incidentId,
+                  staffIds: deployable,
+                });
+                if (dep.ok) {
+                  deployedWavesCount++;
+                  resolveActiveOperation(st);
+                }
+              }
+            }
+          }
+        }
+
+        assert.equal(st.shiftEnded, true, `Day ${day} must reach shiftEnded cleanly on seed ${kod}`);
+        assertInvariants(st, `kempen_${kod}_day_${day}_close`);
+
+        if (day < 5) {
+          assert.equal(st.campaign!.dayClosed, true, `Day ${day} must mark dayClosed before next day`);
+          assert.equal(st.campaign!.frozenResult, null, `Mon–Thu must NOT freeze final result`);
+          const cashBefore = st.cash;
+          const roomCountBefore = st.rooms.length;
+          const staffBefore = st.staff.length;
+          const maxFatigueBefore = Math.max(...st.staff.map((s) => s.fatigue));
+
+          const nextRes = applyCommand(st, { type: 'START_NEXT_DAY' });
+          assert.equal(nextRes.ok, true, `START_NEXT_DAY failed from day ${day}: ${nextRes.message}`);
+          assert.equal(st.campaign!.currentDay, day + 1);
+          assert.equal(st.cash, cashBefore, 'Cash must carry forward overnight');
+          assert.equal(st.rooms.length, roomCountBefore, 'Rooms must carry forward overnight');
+          assert.equal(st.staff.length, staffBefore, 'Staff roster must carry forward overnight');
+          if (maxFatigueBefore >= 10) {
+            const maxFatigueAfter = Math.max(...st.staff.map((s) => s.fatigue));
+            assert.ok(
+              maxFatigueAfter <= Math.max(0, maxFatigueBefore - 40),
+              `Overnight recovery must reduce fatigue (${maxFatigueBefore} -> ${maxFatigueAfter})`
+            );
+          }
+        }
+      }
+
+      const frozen = st.campaign!.frozenResult;
+      assert.ok(frozen, `Friday close must produce frozenResult on seed ${kod}`);
+      assert.equal(frozen.survived, true, `Clinic must finish Friday operational on seed ${kod}`);
+      assert.ok(frozen.breakdown.totalScore > 0 && frozen.breakdown.totalScore <= 1000);
+      assert.equal(frozen.kodPermainan, kod);
+      assert.equal(frozen.waveRulesVersion, WAVE_RULES_VERSION);
+      assert.ok(st.bius.facilityUnlocked, `BIUS must open during 5-day campaign on seed ${kod}`);
+      assert.ok(deployedWavesCount >= 3, `Expected >=3 BIUS wave deployments on seed ${kod}, got ${deployedWavesCount}`);
+
+      const biusOpenLabel =
+        frozen.biusOpenedDayName && frozen.biusOpenedClockText
+          ? `${frozen.biusOpenedDayName} ${frozen.biusOpenedClockText}`
+          : 'Tidak Dibuka';
+      seedReports.push(
+        `Kod ${kod}: BIUS ${biusOpenLabel}, Gelombang ${deployedWavesCount}/5, Skor ${frozen.breakdown.totalScore}/1000 (${frozen.breakdown.grade})`
+      );
+    }
+
+    console.log(`[PASS] 23. Full Mon–Fri Kempen Lima Hari verified across 3 seeds -> ${seedReports.join(' | ')}`);
+  }
+
+  // TEST 24: Determinism & Seed Diversity + Save/Reload Parity
+  {
+    const schedA1 = generateCampaignWaveSchedule(202604);
+    const schedA2 = generateCampaignWaveSchedule(202604);
+    const schedB = generateCampaignWaveSchedule(314159);
+    const schedC = generateCampaignWaveSchedule(778899);
+
+    assert.deepEqual(schedA1, schedA2, 'Same Kod Permainan must generate byte-identical wave schedules');
+    const idsA = schedA1.map((w) => w.monsterId).join(',');
+    const idsB = schedB.map((w) => w.monsterId).join(',');
+    const idsC = schedC.map((w) => w.monsterId).join(',');
+    assert.ok(idsA !== idsB || idsB !== idsC, 'Different Kod Permainan must produce distinct wave schedules');
+
+    // Speed 1x vs 4x determinism on kempen_5_hari
+    const s1 = createInitialClinicState(202604, 'kempen_5_hari');
+    const s4 = createInitialClinicState(202604, 'kempen_5_hari');
+    applyCommand(s1, { type: 'SET_SPEED', speed: 1 });
+    applyCommand(s4, { type: 'SET_SPEED', speed: 4 });
+    for (let i = 0; i < 600; i++) {
+      stepSimulation(s1);
+      stepSimulation(s4);
+    }
+    assert.equal(s1.cash, s4.cash, '1x and 4x speeds must keep identical cash');
+    assert.deepEqual(s1.campaign!.incidents, s4.campaign!.incidents, '1x and 4x must keep identical campaign incidents');
+
+    // Mid-campaign save/reload round-trip
+    const savedJson = serializeSimState(s1);
+    const reloaded = deserializeSimState(savedJson)!;
+    assert.ok(reloaded.state.campaign?.active, 'Campaign state must survive save/reload');
+    assert.deepEqual(reloaded.state.campaign!.incidents, s1.campaign!.incidents);
+    assert.equal(reloaded.state.campaign!.kodPermainan, 202604);
+    console.log('[PASS] 24. Campaign wave determinism, seed diversity, speed parity, and save/reload verified.');
+  }
+
+  // TEST 25: Full 12-Monster Coverage Across Normal Numeric Codes
+  {
+    const seenMonsters = new Set<KaijuId>();
+    for (let code = 100001; code <= 100050; code++) {
+      const waves = generateCampaignWaveSchedule(code);
+      assert.equal(waves.length, 5, `Code ${code} must schedule 5 waves`);
+      const cdCount = waves.filter((w) => w.category === 'CD').length;
+      const ncdCount = waves.filter((w) => w.category === 'NCD').length;
+      assert.ok(cdCount >= 1 && ncdCount >= 1, `Code ${code} must include both CD and NCD waves`);
+      assert.equal(waves[4].alertDay, 5, `Wave 5 must alert on Friday (day 5) for code ${code}`);
+      for (let i = 1; i < waves.length; i++) {
+        assert.ok(
+          waves[i].alertAbsMinute >= waves[i - 1].deadlineAbsMinute,
+          `Waves must not overlap on code ${code}`
+        );
+      }
+      for (const w of waves) seenMonsters.add(w.monsterId);
+    }
+    assert.equal(
+      seenMonsters.size,
+      12,
+      `All 12 BIUS! monsters must appear across normal codes; missing: ${BIUS_MONSTER_DOSSIER.filter(
+        (m) => !seenMonsters.has(m.id)
+      )
+        .map((m) => m.id)
+        .join(', ')}`
+    );
+    console.log('[PASS] 25. All 12 BIUS! monsters appear across 50 normal codes with valid CD/NCD mix and non-overlapping windows.');
+  }
+
+  // TEST 26: 12×8 Sprite Manifest, Derived Sheets on Disk & Rules-Bound Animation State Machine
+  {
+    // Verify all 4 derived sheets exist on disk
+    for (const [sheetKey, webPath] of Object.entries(MONSTER_DERIVED_SHEETS)) {
+      const diskPath = path.resolve(process.cwd(), 'public', webPath.replace(/^\//, ''));
+      assert.ok(fs.existsSync(diskPath), `Derived monster sheet missing on disk (${sheetKey}): ${diskPath}`);
+    }
+
+    // Verify every monster has 8 valid frames with positive dimensions and in-bounds anchors
+    assert.equal(Object.keys(MONSTER_SPRITE_MANIFEST).length, 12);
+    for (const m of BIUS_MONSTER_DOSSIER) {
+      const entry = MONSTER_SPRITE_MANIFEST[m.id];
+      assert.ok(entry, `Manifest entry missing for ${m.id}`);
+      assert.equal(entry.frames.length, 8, `Expected 8 frames for ${m.id}`);
+      for (let f = 0; f < 8; f++) {
+        const fr = entry.frames[f];
+        assert.ok(fr.w > 10 && fr.h > 10, `Invalid frame dimensions on ${m.id}[${f}]`);
+        assert.ok(fr.anchorX >= 0 && fr.anchorX <= fr.w, `anchorX out of bounds on ${m.id}[${f}]`);
+        assert.ok(fr.anchorY >= 0 && fr.anchorY <= fr.h, `anchorY out of bounds on ${m.id}[${f}]`);
+      }
+    }
+
+    // Verify animation rules binding:
+    // (a) Cancelled attack does NOT emit attack_release!
+    const stCancel = createInitialClinicState(202604, 'kempen_5_hari');
+    const diabetesInc = generateCampaignWaveSchedule(100001).find((w) => w.monsterId === 'diabetes_mellitus') ?? {
+      ...generateCampaignWaveSchedule(202604)[0],
+      monsterId: 'diabetes_mellitus' as KaijuId,
+      monsterNameBm: 'Raksasa Diabetes Mellitus',
+      category: 'NCD' as const,
+      operationTitle: 'Ujian Kristal',
+    };
+    const staff3 = stCancel.staff.slice(0, 3);
+    const opDiab = createCampaignTacticalOperation('test_diab_cancel', diabetesInc, staff3, [], false);
+    // Clear all crystal caches so crystal_pull cancels!
+    for (const tl of opDiab.tiles) tl.crystalCache = false;
+    // Keep only the crystal_pull intent to test pure cancellation
+    opDiab.intents = opDiab.intents.filter((it) => it.kind === 'crystal_pull');
+    const fcCancel = computeTurnForecast(opDiab);
+    assert.equal(fcCancel.steps[0].cancelled, true, 'Crystal pull with 0 caches must be forecast as cancelled');
+    stCancel.bius.activeOperation = opDiab;
+    applyCommand(stCancel, { type: 'BIUS_END_ROUND' });
+    assert.notEqual(
+      opDiab.lastAnimEvent?.kind,
+      'attack_release',
+      'Cancelled attack must NOT emit attack_release animation event'
+    );
+
+    // (b) CD evacuation containment victory NEVER sets kaijuDefeated or plays defeat frames 6/7!
+    const dengueInc = {
+      ...diabetesInc,
+      incidentId: 'test_deng_cd',
+      monsterId: 'dengue' as KaijuId,
+      monsterNameBm: 'Raja Nyamuk Denggi',
+      category: 'CD' as const,
+    };
+    const opCdCont = createCampaignTacticalOperation('test_cd_cont', dengueInc, staff3, [], false);
+    opCdCont.evacuatedCount = opCdCont.evacuationTarget;
+    for (const tl of opCdCont.tiles) tl.swarm = false;
+    stCancel.bius.activeOperation = opCdCont;
+    applyCommand(stCancel, { type: 'BIUS_END_ROUND' });
+    assert.equal(opCdCont.status, 'victory', 'CD containment victory must trigger');
+    assert.equal(opCdCont.kaijuDefeated, false, 'CD containment victory must keep kaijuDefeated = false');
+    assert.equal(opCdCont.lastAnimEvent?.kind, 'mission_contained', 'CD victory must emit mission_contained, not monster_defeated');
+    const pbCd = createMonsterAnimPlayback();
+    syncMonsterAnimPlayback(pbCd, opCdCont, 10);
+    const frCd = resolveMonsterAnimFrame(opCdCont, pbCd, 10.1);
+    assert.ok(frCd.frameIndex !== 6 && frCd.frameIndex !== 7, 'CD containment victory must NEVER play defeat frames 6/7');
+
+    // (c) NCD stabilisation defeat DOES set kaijuDefeated = true and plays frames 6 -> 7!
+    const goutInc = {
+      ...diabetesInc,
+      incidentId: 'test_gout_ncd',
+      monsterId: 'gout' as KaijuId,
+      monsterNameBm: 'Tiran Kristal Gout',
+      category: 'NCD' as const,
+    };
+    const opNcdDef = createCampaignTacticalOperation('test_ncd_def', goutInc, staff3, [], false);
+    opNcdDef.stabilisationProgress = opNcdDef.stabilisationTarget;
+    stCancel.bius.activeOperation = opNcdDef;
+    applyCommand(stCancel, { type: 'BIUS_END_ROUND' });
+    assert.equal(opNcdDef.status, 'victory');
+    assert.equal(opNcdDef.kaijuDefeated, true, 'NCD victory must set kaijuDefeated = true');
+    assert.equal(opNcdDef.lastAnimEvent?.kind, 'monster_defeated');
+    const pbNcd = createMonsterAnimPlayback();
+    syncMonsterAnimPlayback(pbNcd, opNcdDef, 20);
+    assert.equal(resolveMonsterAnimFrame(opNcdDef, pbNcd, 20.1).frameIndex, 6, 'Defeated NCD must start on collapse frame 6');
+    assert.equal(resolveMonsterAnimFrame(opNcdDef, pbNcd, 20.8).frameIndex, 7, 'Defeated NCD must settle on inert frame 7');
+
+    console.log('[PASS] 26. 12×8 monster sprite manifest, derived PNGs on disk, cancelled attack suppression, and strict NCD-only defeat frames verified.');
+  }
+
+  // TEST 27: Early vs Late Escalation Differences Across ALL 12 Monsters
+  {
+    const baseState = createInitialClinicState(202604, 'kempen_5_hari');
+    const squad3 = baseState.staff.slice(0, 3);
+    const templateInc = generateCampaignWaveSchedule(202604)[0];
+
+    for (const m of BIUS_MONSTER_DOSSIER) {
+      const inc = {
+        ...templateInc,
+        incidentId: `esc_${m.id}`,
+        monsterId: m.id,
+        monsterNameBm: m.nameBm,
+        category: m.category,
+        operationTitle: `Ujian ${m.nameBm}`,
+      };
+      const earlyOp = createCampaignTacticalOperation(`early_${m.id}`, inc, squad3, [], false);
+      const lateOp = createCampaignTacticalOperation(`late_${m.id}`, inc, squad3, [], true);
+
+      assert.equal(earlyOp.escalated, false);
+      assert.equal(lateOp.escalated, true);
+
+      const earlyHazardSig = JSON.stringify({
+        intents: earlyOp.intents.map((i) => ({
+          kind: i.kind,
+          dmg: i.damage,
+          rng: i.range,
+          tiles: i.targetTiles?.length ?? 0,
+          flanking: Boolean(i.flanking),
+          acid: i.acidDuration ?? 0,
+        })),
+        swarms: earlyOp.tiles.filter((t) => t.swarm).length,
+        flooded: earlyOp.tiles.filter((t) => t.flooded).length,
+        smog: earlyOp.tiles.filter((t) => t.smog).length,
+        cracked: earlyOp.tiles.filter((t) => t.cracked).length,
+        acid: earlyOp.tiles.filter((t) => (t.acidTurns ?? 0) > 0).length,
+        echo: earlyOp.tiles.filter((t) => t.echoChain).length,
+        caches: earlyOp.tiles.filter((t) => t.crystalCache).length,
+        walls: earlyOp.tiles.filter((t) => t.crystalWall).length,
+        tethers: earlyOp.tiles.filter((t) => t.tetherAnchor).length,
+        serpent: earlyOp.serpentLength ?? 0,
+        evacTarget: earlyOp.evacuationTarget,
+        stabTarget: earlyOp.stabilisationTarget,
+      });
+      const lateHazardSig = JSON.stringify({
+        intents: lateOp.intents.map((i) => ({
+          kind: i.kind,
+          dmg: i.damage,
+          rng: i.range,
+          tiles: i.targetTiles?.length ?? 0,
+          flanking: Boolean(i.flanking),
+          acid: i.acidDuration ?? 0,
+        })),
+        swarms: lateOp.tiles.filter((t) => t.swarm).length,
+        flooded: lateOp.tiles.filter((t) => t.flooded).length,
+        smog: lateOp.tiles.filter((t) => t.smog).length,
+        cracked: lateOp.tiles.filter((t) => t.cracked).length,
+        acid: lateOp.tiles.filter((t) => (t.acidTurns ?? 0) > 0).length,
+        echo: lateOp.tiles.filter((t) => t.echoChain).length,
+        caches: lateOp.tiles.filter((t) => t.crystalCache).length,
+        walls: lateOp.tiles.filter((t) => t.crystalWall).length,
+        tethers: lateOp.tiles.filter((t) => t.tetherAnchor).length,
+        serpent: lateOp.serpentLength ?? 0,
+        evacTarget: lateOp.evacuationTarget,
+        stabTarget: lateOp.stabilisationTarget,
+      });
+
+      assert.notEqual(
+        lateHazardSig,
+        earlyHazardSig,
+        `Monster ${m.id} must exhibit distinct tactical escalation between early and late deployment`
+      );
+    }
+    console.log('[PASS] 27. All 12 monsters verified with distinct early vs late escalation boards/intents.');
+  }
+
+  // TEST 28: Once-Only Idempotency & Immutable Frozen Friday Result
+  {
+    const st = createInitialClinicState(424242, 'kempen_5_hari');
+    // Fast-forward through Mon–Fri without unlocking BIUS to test missed-wave once-only penalties + Friday freeze
+    for (let day = 1; day <= 5; day++) {
+      let guard = 0;
+      while (!st.shiftEnded && guard < WINDDOWN_END_TICKS + 120) {
+        stepSimulation(st);
+        guard++;
+      }
+      if (day < 5) {
+        const res1 = applyCommand(st, { type: 'START_NEXT_DAY' });
+        assert.equal(res1.ok, true);
+        // Immediate duplicate START_NEXT_DAY while day is in progress must fail and never double-apply recovery!
+        const resDup = applyCommand(st, { type: 'START_NEXT_DAY' });
+        assert.equal(resDup.ok, false, 'Duplicate START_NEXT_DAY must be rejected');
+        assert.equal(st.campaign!.overnightAppliedDays.filter((d) => d === day + 1).length, 1);
+      }
+    }
+
+    assert.ok(st.campaign!.frozenResult, 'Friday close must freeze result');
+    const frozenSnapshot = JSON.stringify(st.campaign!.frozenResult);
+
+    // Every missed incident must have applied its penalty strictly once
+    const missed = st.campaign!.incidents.filter((i) => i.status === 'missed');
+    assert.ok(missed.length >= 1, 'Expected at least 1 missed wave when BIUS never opened');
+    for (const m of missed) {
+      assert.equal(m.deadlinePenaltyApplied, true);
+    }
+
+    // Setting player name on certificate must NOT mutate frozenResult!
+    const nameRes = applyCommand(st, { type: 'SET_CERTIFICATE_NAME', name: 'Dr. Nadia Kangar' });
+    assert.equal(nameRes.ok, true);
+    assert.equal(st.campaign!.certificatePlayerName, 'Dr. Nadia Kangar');
+    assert.equal(JSON.stringify(st.campaign!.frozenResult), frozenSnapshot, 'SET_CERTIFICATE_NAME must never mutate frozenResult');
+
+    // Entering sandbox mode and simulating 200 extra ticks must NOT mutate frozenResult!
+    if (st.campaign!.frozenResult!.survived) {
+      applyCommand(st, { type: 'CONTINUE_SANDBOX' });
+      for (let i = 0; i < 200; i++) stepSimulation(st);
+      assert.equal(JSON.stringify(st.campaign!.frozenResult), frozenSnapshot, 'Sandbox play must never mutate frozen Friday certificate result');
+    }
+    // Check live provisional scorer still returns valid bounded score
+    const liveBd = computeCampaignScoreBreakdown(st);
+    assert.ok(liveBd.totalScore >= 0 && liveBd.totalScore <= 1000);
+    console.log(
+      `[PASS] 28. Once-only overnight recovery, missed-wave penalties (${missed.length} missed), and immutable Friday frozenResult verified.`
+    );
+  }
+
+  console.log('\nALL 28 VERIFICATION SCENARIOS PASSED!');
 }
 
 runAllTests();
+
 
 

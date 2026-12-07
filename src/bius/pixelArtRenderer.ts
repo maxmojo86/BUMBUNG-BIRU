@@ -1,7 +1,14 @@
 import { Direction, StaffRole } from '../sim/types';
 import {
+  getMonsterSpriteSheetImage,
+  MonsterAnimPlayback,
+  resolveMonsterAnimFrame,
+} from './monsterSpriteCache';
+import { MONSTER_SPRITE_MANIFEST, type MonsterFrameIndex } from './monsterSpriteManifest';
+import {
   getKaijuOccupiedTiles,
   getTacticalTile,
+  isNcdOperation,
   tileKey,
 } from './tacticsEngine';
 import {
@@ -29,6 +36,10 @@ export interface TacticalRenderOptions {
   forecast: TacticalForecast;
   animTime: number;
   reducedMotion?: boolean;
+  skipAnim?: boolean;
+  monsterPlayback?: MonsterAnimPlayback;
+  threatHighlighted?: boolean;
+  forcedMonsterFrame?: MonsterFrameIndex;
 }
 
 // ---------------------------------------------------------------------------
@@ -574,6 +585,96 @@ function drawTileBase(
     }
   }
 
+  // Low-ground basin rim (Pneumonia)
+  if (tile.lowGround && !tile.flooded) {
+    ctx.save();
+    ctx.strokeStyle = '#38BDF8';
+    ctx.lineWidth = 1.2;
+    ctx.setLineDash([3, 3]);
+    fillDiamond(ctx, pt.x, pt.y + 2, tileW * 0.88, tileH * 0.88, 'rgba(14, 116, 144, 0.14)');
+    ctx.restore();
+  }
+
+  // Flooded low-ground tile (Pneumonia)
+  if (tile.flooded) {
+    ctx.save();
+    fillDiamond(ctx, pt.x, pt.y + 1, tileW * 0.94, tileH * 0.94, 'rgba(14, 165, 233, 0.52)', '#0284C7', 1.4);
+    const wave = Math.sin(animTime * 4 + tile.x) * 3 * scale;
+    ctx.strokeStyle = '#BAE6FD';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(pt.x - 9 * scale + wave, pt.y + hh);
+    ctx.lineTo(pt.x + 9 * scale + wave, pt.y + hh);
+    ctx.stroke();
+    ctx.fillStyle = '#0C4A6E';
+    ctx.fillRect(pt.x - 10 * scale, pt.y + hh - 10 * scale, 20 * scale, 9 * scale);
+    ctx.fillStyle = '#E0F2FE';
+    ctx.font = `bold ${Math.max(7, Math.round(7.5 * scale))}px monospace`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('BJR', pt.x, pt.y + hh - 5.5 * scale);
+    ctx.restore();
+  }
+
+  // Cracked / Broken road tiles (Osteoarthritis)
+  if (tile.cracked) {
+    ctx.save();
+    ctx.strokeStyle = '#1C1917';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(pt.x - 11 * scale, pt.y + hh - 2 * scale);
+    ctx.lineTo(pt.x - 2 * scale, pt.y + hh + 3 * scale);
+    ctx.lineTo(pt.x + 5 * scale, pt.y + hh - 3 * scale);
+    ctx.lineTo(pt.x + 12 * scale, pt.y + hh + 2 * scale);
+    ctx.stroke();
+    ctx.fillStyle = '#78350F';
+    ctx.fillRect(pt.x - 10 * scale, pt.y + hh + 4 * scale, 20 * scale, 8 * scale);
+    ctx.fillStyle = '#FEF3C7';
+    ctx.font = `bold ${Math.max(7, Math.round(7 * scale))}px monospace`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('RTK', pt.x, pt.y + hh + 8 * scale);
+    ctx.restore();
+  } else if (tile.broken) {
+    ctx.save();
+    fillDiamond(ctx, pt.x, pt.y + 3 * scale, tileW * 0.86, tileH * 0.86, '#0F172A', '#475569', 1.6);
+    ctx.fillStyle = '#991B1B';
+    ctx.fillRect(pt.x - 10 * scale, pt.y + hh - 4 * scale, 20 * scale, 9 * scale);
+    ctx.fillStyle = '#FEE2E2';
+    ctx.font = `bold ${Math.max(7, Math.round(7.5 * scale))}px monospace`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('PCH', pt.x, pt.y + hh + 0.5 * scale);
+    ctx.restore();
+  }
+
+  // Corrosive acid puddle (GERD)
+  if ((tile.acidTurns ?? 0) > 0) {
+    ctx.save();
+    fillDiamond(ctx, pt.x, pt.y + 2, tileW * 0.84, tileH * 0.84, 'rgba(163, 230, 53, 0.45)', '#65A30D', 1.5);
+    ctx.fillStyle = '#365314';
+    ctx.fillRect(pt.x - 13 * scale, pt.y + hh - 4 * scale, 26 * scale, 9 * scale);
+    ctx.fillStyle = '#ECFCCB';
+    ctx.font = `bold ${Math.max(7, Math.round(7.2 * scale))}px monospace`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(`ASD·${tile.acidTurns}`, pt.x, pt.y + hh + 0.5 * scale);
+    ctx.restore();
+  }
+
+  // Echo corridor marker (Tuberculosis)
+  if (tile.echoChain) {
+    ctx.save();
+    ctx.strokeStyle = 'rgba(244, 114, 182, 0.55)';
+    ctx.lineWidth = 1.4;
+    ctx.setLineDash([2, 3]);
+    ctx.beginPath();
+    ctx.moveTo(pt.x - hw * 0.6, pt.y + hh);
+    ctx.lineTo(pt.x + hw * 0.6, pt.y + hh);
+    ctx.stroke();
+    ctx.restore();
+  }
+
   // Coordinated corridor stripes (Clerk Koordinasi)
   if (tile.coordinated) {
     ctx.save();
@@ -772,6 +873,123 @@ function drawTileStructure(
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText('SWM', pt.x, pt.y + hh + 2.5 * scale);
+    ctx.restore();
+  }
+
+  // Glucose Crystal Cache (Diabetes)
+  if (tile.crystalCache) {
+    ctx.save();
+    drawElevatedBox(
+      ctx,
+      pt.x,
+      pt.y + 1 * scale,
+      tileW * 0.52,
+      tileH * 0.52,
+      14 * scale,
+      '#FB7185',
+      '#BE123C',
+      '#881337',
+      '#1F1016'
+    );
+    ctx.fillStyle = '#4C0519';
+    ctx.fillRect(pt.x - 11 * scale, pt.y + hh - 16 * scale, 22 * scale, 9 * scale);
+    ctx.fillStyle = '#FFE4E6';
+    ctx.font = `bold ${Math.max(7, Math.round(7.2 * scale))}px monospace`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('KRS', pt.x, pt.y + hh - 11.5 * scale);
+    ctx.restore();
+  }
+
+  // Gout Crystal Wall (Gout)
+  if (tile.crystalWall) {
+    ctx.save();
+    drawElevatedBox(
+      ctx,
+      pt.x,
+      pt.y + 1 * scale,
+      tileW * 0.72,
+      tileH * 0.72,
+      16 * scale,
+      '#F87171',
+      '#B91C1C',
+      '#7F1D1D',
+      '#1A0E12'
+    );
+    ctx.fillStyle = '#450A0A';
+    ctx.fillRect(pt.x - 12 * scale, pt.y + hh - 18 * scale, 24 * scale, 9 * scale);
+    ctx.fillStyle = '#FEE2E2';
+    ctx.font = `bold ${Math.max(7, Math.round(7.2 * scale))}px monospace`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('GOUT', pt.x, pt.y + hh - 13.5 * scale);
+    ctx.restore();
+  }
+
+  // CKD Tether Anchor (Chronic Kidney Disease)
+  if (tile.tetherAnchor) {
+    ctx.save();
+    drawElevatedBox(
+      ctx,
+      pt.x,
+      pt.y + 1 * scale,
+      tileW * 0.48,
+      tileH * 0.48,
+      13 * scale,
+      '#FBBF24',
+      '#7C2D12',
+      '#451A03',
+      '#0F172A'
+    );
+    ctx.fillStyle = '#451A03';
+    ctx.fillRect(pt.x - 12 * scale, pt.y + hh - 16 * scale, 24 * scale, 9 * scale);
+    ctx.fillStyle = '#FEF3C7';
+    ctx.font = `bold ${Math.max(7, Math.round(7.2 * scale))}px monospace`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('TMB', pt.x, pt.y + hh - 11.5 * scale);
+    ctx.restore();
+  }
+
+  // Hyperlipidaemia Plaque Serpent Segment
+  if (tile.serpentSegment) {
+    ctx.save();
+    drawElevatedBox(
+      ctx,
+      pt.x,
+      pt.y + 2 * scale,
+      tileW * 0.72,
+      tileH * 0.72,
+      11 * scale,
+      '#FACC15',
+      '#B45309',
+      '#78350F',
+      '#1C1917'
+    );
+    ctx.fillStyle = '#451A03';
+    ctx.fillRect(pt.x - 11 * scale, pt.y + hh - 12 * scale, 22 * scale, 8.5 * scale);
+    ctx.fillStyle = '#FEF9C3';
+    ctx.font = `bold ${Math.max(7, Math.round(7 * scale))}px monospace`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('PLAK', pt.x, pt.y + hh - 7.8 * scale);
+    ctx.restore();
+  }
+
+  // Asthma Smog Cloud Band
+  if (tile.smog) {
+    ctx.save();
+    ctx.fillStyle = 'rgba(71, 85, 105, 0.56)';
+    ctx.beginPath();
+    ctx.ellipse(pt.x, pt.y + hh - 6 * scale, 18 * scale, 9 * scale, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#1E293B';
+    ctx.fillRect(pt.x - 10 * scale, pt.y + hh - 11 * scale, 20 * scale, 9 * scale);
+    ctx.fillStyle = '#E2E8F0';
+    ctx.font = `bold ${Math.max(7, Math.round(7.2 * scale))}px monospace`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('JRB', pt.x, pt.y + hh - 6.5 * scale);
     ctx.restore();
   }
 
@@ -1091,122 +1309,156 @@ function drawTacticalKaiju(
   ctx: CanvasRenderingContext2D,
   op: TacticalOperationState,
   m: TacticalBoardMetrics,
-  animTime: number,
-  reducedMotion: boolean
+  opts: TacticalRenderOptions
 ): void {
   const { kaiju } = op;
   const { scale, tileH } = m;
-  // Anchor center of 2x2 footprint
+  const reducedMotion = Boolean(opts.reducedMotion);
+  // Anchor center of logical 2x2 footprint — frame changes NEVER shift logical tile footprint!
   const center = tacticalGridToScreen(kaiju.x + 0.5, kaiju.y + 0.5, m);
-  const footY = center.y + tileH;
-  const pulse = reducedMotion ? 0 : Math.sin(animTime * 2.8) * 2.2 * scale;
+  const footY = center.y + tileH - 2 * scale;
+
+  // Draw visible pull / tether lines linking Diabetes caches or CKD anchors directly to the monster!
+  for (const tile of op.tiles) {
+    if (!tile.crystalCache && !tile.tetherAnchor) continue;
+    const tPt = tacticalGridToScreen(tile.x, tile.y, m);
+    ctx.save();
+    ctx.strokeStyle = tile.crystalCache ? 'rgba(251, 113, 133, 0.85)' : 'rgba(251, 191, 36, 0.85)';
+    ctx.lineWidth = 2.2;
+    ctx.setLineDash([5, 4]);
+    ctx.beginPath();
+    ctx.moveTo(tPt.x, tPt.y + tileH * 0.5 - 6 * scale);
+    ctx.lineTo(center.x, footY - 24 * scale);
+    ctx.stroke();
+    ctx.restore();
+  }
 
   // Heavy ground shadow spanning the 2x2 footprint
-  ctx.fillStyle = 'rgba(10, 14, 22, 0.5)';
+  ctx.fillStyle = op.kaijuDefeated ? 'rgba(10, 14, 22, 0.28)' : 'rgba(10, 14, 22, 0.5)';
   ctx.beginPath();
-  ctx.ellipse(center.x, footY - 4 * scale, 38 * scale, 18 * scale, 0, 0, Math.PI * 2);
+  ctx.ellipse(center.x, footY, 38 * scale, 18 * scale, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  if (kaiju.id === 'hypertension') {
-    const sprite = getCachedSprite(
-      'kaiju_pressure_brute',
-      PRESSURE_BRUTE_GRID,
-      PRESSURE_BRUTE_PALETTE
+  const playback = opts.monsterPlayback ?? {
+    lastHandledSeq: 0,
+    activeEventKind: null,
+    eventStartTime: 0,
+  };
+  const resolved = resolveMonsterAnimFrame(op, playback, opts.animTime, {
+    threatHighlighted: opts.threatHighlighted,
+    reducedMotion,
+    skipAnim: opts.skipAnim,
+    forcedFrameIndex: opts.forcedMonsterFrame,
+  });
+
+  const manifestEntry = MONSTER_SPRITE_MANIFEST[kaiju.id];
+  const sheetImg = getMonsterSpriteSheetImage(kaiju.id);
+  let labelTopY = footY - 108 * scale;
+
+  if (manifestEntry && sheetImg) {
+    const frame = manifestEntry.frames[resolved.frameIndex];
+    // Normalise draw scale from nominalHeight so all 12 monsters have commanding, balanced 2x2 stature!
+    const targetNominalPx = 114 * scale;
+    const spriteScale = targetNominalPx / Math.max(120, manifestEntry.nominalHeight);
+    const drawW = Math.round(frame.w * spriteScale);
+    const drawH = Math.round(frame.h * spriteScale);
+    const anchorScaledX = Math.round(frame.anchorX * spriteScale);
+    const anchorScaledY = Math.round(frame.anchorY * spriteScale);
+
+    // Subtle hover only for flying idle insects (zero shift during attack/hit/defeat!)
+    const isHovering =
+      (kaiju.id === 'dengue' || kaiju.id === 'asthma' || kaiju.id === 'tuberculosis') &&
+      resolved.phase === 'idle' &&
+      !reducedMotion;
+    const hoverOffset = isHovering ? Math.sin(opts.animTime * 3.6) * 2.5 * scale : 0;
+    const recoilX = resolved.recoilOffsetPx * scale;
+
+    // Mirror horizontally ONLY when facing W or N while preserving ground-anchor pivot!
+    const flipX = kaiju.facing === 'W' || kaiju.facing === 'N';
+
+    ctx.save();
+    ctx.imageSmoothingEnabled = false;
+    ctx.translate(Math.round(center.x + recoilX), Math.round(footY + hoverOffset));
+    if (flipX) {
+      ctx.scale(-1, 1);
+    }
+    ctx.drawImage(
+      sheetImg,
+      frame.x,
+      frame.y,
+      frame.w,
+      frame.h,
+      -anchorScaledX,
+      -anchorScaledY,
+      drawW,
+      drawH
     );
+    ctx.restore();
+
+    // Subtle crisp attack-release shock ring on ground when releasing an uncancelled attack!
+    if (resolved.phase === 'release' && resolved.releaseFlash > 0.05 && !reducedMotion) {
+      ctx.save();
+      ctx.strokeStyle = `rgba(249, 115, 22, ${resolved.releaseFlash * 0.85})`;
+      ctx.lineWidth = 2.5;
+      const rad = (24 + (1 - resolved.releaseFlash) * 28) * scale;
+      ctx.beginPath();
+      ctx.ellipse(center.x, footY, rad, rad * 0.48, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    labelTopY = footY - anchorScaledY - 12 * scale;
+  } else {
+    // Immediate pixel-art fallback while PNG sheet loads
+    const sprite =
+      kaiju.category === 'NCD'
+        ? getCachedSprite('kaiju_pressure_brute', PRESSURE_BRUTE_GRID, PRESSURE_BRUTE_PALETTE)
+        : getCachedSprite('kaiju_mosquito_king', MOSQUITO_KING_GRID, MOSQUITO_KING_PALETTE);
     const drawW = Math.round(sprite.width * 3.1 * scale);
     const drawH = Math.round(sprite.height * 3.1 * scale);
     const sx = Math.round(center.x - drawW * 0.5);
-    const sy = Math.round(footY - drawH + 8 * scale + pulse * 0.5);
-
+    const sy = Math.round(footY - drawH + 8 * scale);
     ctx.save();
     ctx.imageSmoothingEnabled = false;
     ctx.drawImage(sprite, sx, sy, drawW, drawH);
     ctx.restore();
-
-    // Live animated analog pressure gauge needle on top of The Pressure Brute!
-    const gaugeCx = center.x;
-    const gaugeCy = sy + 9 * scale;
-    const gaugeRadius = 7 * scale;
-    const ratio = Math.max(0, Math.min(1, kaiju.pressureGauge / 100));
-    const needleAngle = Math.PI * (0.85 + ratio * 1.3);
-    ctx.save();
-    ctx.strokeStyle = '#DC2626';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(gaugeCx, gaugeCy);
-    ctx.lineTo(
-      gaugeCx + Math.cos(needleAngle) * gaugeRadius,
-      gaugeCy + Math.sin(needleAngle) * gaugeRadius
-    );
-    ctx.stroke();
-
-    // Animated steam puffs venting from shoulder pipes
-    if (!reducedMotion) {
-      for (let s = 0; s < 3; s++) {
-        const t = ((animTime * 0.9 + s * 0.33) % 1);
-        const px = center.x + (s % 2 === 0 ? -24 : 24) * scale + Math.sin(animTime * 3 + s) * 3;
-        const py = sy + 18 * scale - t * 20 * scale;
-        ctx.fillStyle = `rgba(226, 232, 240, ${(1 - t) * 0.55})`;
-        ctx.fillRect(Math.round(px), Math.round(py), Math.round(6 * scale), Math.round(6 * scale));
-      }
-    }
-    ctx.restore();
-
-    // Facing indicator badge + live pressure readout
-    drawDirectionArrowIso(ctx, center.x, footY + 3 * scale, kaiju.facing, scale * 1.2, '#F97316');
-    ctx.fillStyle = '#111827';
-    ctx.fillRect(center.x - 42 * scale, sy - 16 * scale, 84 * scale, 13 * scale);
-    ctx.strokeStyle = '#F97316';
-    ctx.lineWidth = 1;
-    ctx.strokeRect(center.x - 42 * scale, sy - 16 * scale, 84 * scale, 13 * scale);
-    ctx.fillStyle = '#FEF3C7';
-    ctx.font = `bold ${Math.max(8, Math.round(8.5 * scale))}px monospace`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(`TEKANAN ${kaiju.pressureGauge}%`, center.x, sy - 9.5 * scale);
-  } else {
-    // Dengue Fever: The Mosquito King
-    const sprite = getCachedSprite(
-      'kaiju_mosquito_king',
-      MOSQUITO_KING_GRID,
-      MOSQUITO_KING_PALETTE
-    );
-    const drawW = Math.round(sprite.width * 3.15 * scale);
-    const drawH = Math.round(sprite.height * 3.15 * scale);
-    const hoverY = reducedMotion ? 0 : Math.sin(animTime * 4.5) * 4 * scale;
-    const sx = Math.round(center.x - drawW * 0.5);
-    const sy = Math.round(footY - drawH + 10 * scale + hoverY);
-
-    ctx.save();
-    ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(sprite, sx, sy, drawW, drawH);
-    ctx.restore();
-
-    // Orbiting pixel mosquitoes around tattered wings
-    if (!reducedMotion) {
-      for (let i = 0; i < 6; i++) {
-        const ang = animTime * 2.4 + (i * Math.PI * 2) / 6;
-        const ox = Math.cos(ang) * (34 + (i % 2) * 8) * scale;
-        const oy = Math.sin(ang) * 14 * scale;
-        ctx.fillStyle = '#111827';
-        ctx.fillRect(Math.round(center.x + ox), Math.round(sy + drawH * 0.36 + oy), 4, 2);
-        ctx.fillStyle = '#EF4444';
-        ctx.fillRect(Math.round(center.x + ox + 1), Math.round(sy + drawH * 0.36 + oy - 1), 2, 1);
-      }
-    }
-
-    drawDirectionArrowIso(ctx, center.x, footY + 3 * scale, kaiju.facing, scale * 1.2, '#EF4444');
-    ctx.fillStyle = '#111827';
-    ctx.fillRect(center.x - 42 * scale, sy - 16 * scale, 84 * scale, 13 * scale);
-    ctx.strokeStyle = '#EF4444';
-    ctx.lineWidth = 1;
-    ctx.strokeRect(center.x - 42 * scale, sy - 16 * scale, 84 * scale, 13 * scale);
-    ctx.fillStyle = '#FEE2E2';
-    ctx.font = `bold ${Math.max(8, Math.round(8.5 * scale))}px monospace`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('RAJA NYAMUK', center.x, sy - 9.5 * scale);
+    labelTopY = sy - 14 * scale;
   }
+
+  // Authoritative ground facing indicator (never mirrored!)
+  if (!op.kaijuDefeated) {
+    drawDirectionArrowIso(
+      ctx,
+      center.x,
+      footY + 6 * scale,
+      kaiju.facing,
+      scale * 1.15,
+      kaiju.category === 'CD' ? '#EF4444' : '#F97316'
+    );
+  }
+
+  // Crisp top nameplate readout
+  const shortTitle = kaiju.name.split('·')[0].trim().toUpperCase();
+  const badgeText = op.kaijuDefeated
+    ? `${shortTitle} · TEWAS`
+    : kaiju.category === 'NCD'
+      ? `${shortTitle} · ${kaiju.pressureGauge}%`
+      : shortTitle;
+  ctx.save();
+  ctx.font = `bold ${Math.max(8, Math.round(8.2 * scale))}px monospace`;
+  const boxW = Math.max(88 * scale, ctx.measureText(badgeText).width + 14 * scale);
+  const boxH = 13 * scale;
+  const by = Math.max(12, labelTopY);
+  ctx.fillStyle = '#0F172A';
+  ctx.fillRect(center.x - boxW * 0.5, by, boxW, boxH);
+  ctx.strokeStyle = op.kaijuDefeated ? '#34D399' : kaiju.category === 'CD' ? '#EF4444' : '#F97316';
+  ctx.lineWidth = 1.2;
+  ctx.strokeRect(center.x - boxW * 0.5, by, boxW, boxH);
+  ctx.fillStyle = op.kaijuDefeated ? '#A7F3D0' : '#FEF3C7';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(badgeText, center.x, by + boxH * 0.52);
+  ctx.restore();
 }
 
 // ---------------------------------------------------------------------------
@@ -1347,7 +1599,12 @@ export function renderTacticalBoard(
         tile.barrierHp > 0 ||
         tile.debris ||
         tile.swarm ||
-        tile.shielded
+        tile.shielded ||
+        tile.crystalCache ||
+        tile.crystalWall ||
+        tile.tetherAnchor ||
+        tile.serpentSegment ||
+        tile.smog
       ) {
         drawables.push({
           depth: x + y + 0.15,
@@ -1386,7 +1643,7 @@ export function renderTacticalBoard(
   // Kaiju depth centered on the front-most tile of its 2x2 footprint
   drawables.push({
     depth: op.kaiju.x + op.kaiju.w - 1 + (op.kaiju.y + op.kaiju.h - 1) + 0.55,
-    draw: () => drawTacticalKaiju(ctx, op, m, opts.animTime, Boolean(opts.reducedMotion)),
+    draw: () => drawTacticalKaiju(ctx, op, m, opts),
   });
 
   drawables.sort((a, b) => a.depth - b.depth);
@@ -1398,7 +1655,7 @@ export function renderTacticalBoard(
   ctx.save();
   ctx.font = `bold ${Math.max(9, Math.round(9.5 * scale))}px system-ui, sans-serif`;
   ctx.textAlign = 'center';
-  if (op.operationId === 'op_tekanan_kangar') {
+  if (isNcdOperation(op)) {
     const kPos = tacticalGridToScreen(1.5, 6, m);
     const dPos = tacticalGridToScreen(6.5, 6, m);
     drawMapLabel(ctx, kPos.x, kPos.y + tileH + 14 * scale, 'KLINIK KESIHATAN BANDAR KANGAR');

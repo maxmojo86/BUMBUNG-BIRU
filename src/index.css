@@ -43,3 +43,49 @@
 ::-webkit-scrollbar-thumb:hover {
   background: rgba(26, 36, 43, 0.32);
 }
+
+/* Printable One-Page A4 Landscape Sijil Tamat Kempen */
+@media print {
+  @page {
+    size: A4 landscape;
+    margin: 9mm;
+  }
+
+  html,
+  body {
+    width: 100% !important;
+    height: auto !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+    color: #141c24 !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  body * {
+    visibility: hidden !important;
+  }
+
+  #sijil-tamat-kempen-print-root,
+  #sijil-tamat-kempen-print-root * {
+    visibility: visible !important;
+  }
+
+  #sijil-tamat-kempen-print-root {
+    position: fixed !important;
+    inset: 0 !important;
+    width: 100% !important;
+    max-width: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    box-shadow: none !important;
+    border-radius: 0 !important;
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+}
+

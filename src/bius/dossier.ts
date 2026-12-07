@@ -2,8 +2,8 @@ import { BiusOperationId, KaijuId } from './types';
 
 export interface BiusMonsterDossierEntry {
   number: number;
-  id: string;
-  playableKaijuId?: KaijuId;
+  id: KaijuId;
+  playableKaijuId: KaijuId;
   operationId?: BiusOperationId;
   series: 'I' | 'II';
   category: 'NCD' | 'CD';
@@ -12,6 +12,8 @@ export interface BiusMonsterDossierEntry {
   nameBm: string;
   summaryBm: string;
   tacticalTraitBm: string;
+  basePatternBm: string;
+  escalationPatternBm: string;
   status: 'playable' | 'locked';
   sheetImage: string;
 }
@@ -23,7 +25,7 @@ export const BIUS_MONSTER_DOSSIER: readonly BiusMonsterDossierEntry[] = [
   // BIUS! Disease Monsters I
   {
     number: 1,
-    id: 'dengue_fever',
+    id: 'dengue',
     playableKaijuId: 'dengue',
     operationId: 'op_bayang_nyamuk',
     series: 'I',
@@ -33,22 +35,27 @@ export const BIUS_MONSTER_DOSSIER: readonly BiusMonsterDossierEntry[] = [
     nameBm: 'Demam Denggi · Raja Nyamuk',
     summaryBm:
       'Gergasi berbadan belang dan bersayap koyak yang menyebarkan penanda kawanan nyamuk di sekitar pasar dan perumahan Bandar Kangar.',
-    tacticalTraitBm: 'Menghalang laluan pemindahan & mengancam titik pengambilan selamat.',
+    tacticalTraitBm: 'Menandakan zon pengambilan dengan simbol kawanan nyamuk.',
+    basePatternBm: 'Menandakan petak pengambilan dengan simbol kawanan. Bersihkan tanda atau alihkan laluan penduduk sebelum selesai.',
+    escalationPatternBm: 'Eskalasi Lewat: Satu titik pengambilan tambahan bermula dalam keadaan bertanda kawanan.',
     status: 'playable',
     sheetImage: BIUS_POSTER_SHEET_1,
   },
   {
     number: 2,
     id: 'diabetes_mellitus',
+    playableKaijuId: 'diabetes_mellitus',
     series: 'I',
     category: 'NCD',
     nameEn: 'Diabetes Mellitus',
     titleEn: 'The Sugar Hoarder',
     nameBm: 'Diabetes Melitus · Penimbun Gula',
     summaryBm:
-      'Entiti berat berkristal merah dengan saluran insulin berselirat yang memerangkap petak bekalan.',
-    tacticalTraitBm: 'Bakal hadir — perangkap kristal & saliran perlahan.',
-    status: 'locked',
+      'Entiti berat berkristal merah dengan saluran insulin berselirat yang menarik simpanan kristal ke arahnya di sepanjang garisan pautan.',
+    tacticalTraitBm: 'Menarik simpanan kristal terpaut ke arah kaiju.',
+    basePatternBm: 'Menarik simpanan kristal terpaut sepanjang garisan kelihatan. Musnahkan simpanan atau putuskan pautannya sebelum tiba.',
+    escalationPatternBm: 'Eskalasi Lewat: Satu simpanan kristal terpaut bermula lebih dekat dengan kaiju.',
+    status: 'playable',
     sheetImage: BIUS_POSTER_SHEET_1,
   },
   {
@@ -62,51 +69,62 @@ export const BIUS_MONSTER_DOSSIER: readonly BiusMonsterDossierEntry[] = [
     titleEn: 'The Pressure Brute',
     nameBm: 'Hipertensi · Gergasi Tekanan',
     summaryBm:
-      'Gergasi berperisai besi dengan tolok tekanan yang sentiasa meningkat dan tiub salur darah berdenyut di sekitar Klinik Kesihatan Bandar Kangar.',
-    tacticalTraitBm: 'Tolok tekanan menaik menandakan gelombang kejutan berarah yang boleh disekat penghalang.',
+      'Gergasi berperisai besi dengan tolok tekanan menaik dan tiub salur darah berdenyut di sekitar Klinik Kesihatan Bandar Kangar.',
+    tacticalTraitBm: 'Gelombang kejutan lurus mengikut arah kaiju.',
+    basePatternBm: 'Tolok tekanan menandakan gelombang kejutan lurus. Pesongkan arah kaiju atau lindungi lorong dengan perisai/penghalang.',
+    escalationPatternBm: 'Eskalasi Lewat: Gelombang kejutan turut mengancam petak sisi bersebelahan lorong utama.',
     status: 'playable',
     sheetImage: BIUS_POSTER_SHEET_1,
   },
   {
     number: 4,
     id: 'asthma',
+    playableKaijuId: 'asthma',
     series: 'I',
     category: 'NCD',
     nameEn: 'Asthma',
     titleEn: 'The Smog Wraith',
     nameBm: 'Asma · Hantu Jerebu',
     summaryBm:
-      'Susuk berkabus bertopeng penyedut yang menyelubungi lorong sempit dan menjejaskan jarak penglihatan.',
-    tacticalTraitBm: 'Bakal hadir — kepulan asap menyekat lorong.',
-    status: 'locked',
+      'Susuk berkabus bertopeng penyedut yang menyapu jalur jerebu bergerak merentasi jalan Bandar Kangar.',
+    tacticalTraitBm: 'Menyapu jalur jerebu bergerak merentasi papan.',
+    basePatternBm: 'Menyapu jalur jerebu bergerak merentasi papan. Selaraskan lintasan atau berlindung di laluan kaki lima berbumbung.',
+    escalationPatternBm: 'Eskalasi Lewat: Dua jalur jerebu menyapu mengikut urutan yang diisytiharkan.',
+    status: 'playable',
     sheetImage: BIUS_POSTER_SHEET_1,
   },
   {
     number: 5,
     id: 'chronic_kidney_disease',
+    playableKaijuId: 'chronic_kidney_disease',
     series: 'I',
     category: 'NCD',
     nameEn: 'Chronic Kidney Disease',
     titleEn: 'The Filtered',
     nameBm: 'Penyakit Buah Pinggang Kronik · Sang Penapis',
     summaryBm:
-      'Entiti lembap dengan tangki dan tiub dialisis yang mengumpul cecair berat di saluran longkang.',
-    tacticalTraitBm: 'Bakal hadir — limpahan saliran berperingkat.',
-    status: 'locked',
+      'Entiti lembap dengan tangki dan tiub dialisis yang menambat dirinya pada sauh laluan merentasi lorong utama.',
+    tacticalTraitBm: 'Menambat dua sauh saluran yang memotong laluan.',
+    basePatternBm: 'Menambat diri pada dua sauh merentasi laluan. Lepaskan satu sauh untuk membuka semula laluan skuad.',
+    escalationPatternBm: 'Eskalasi Lewat: Tambatan ketiga bermula aktif dan memisahkan sebahagian skuad.',
+    status: 'playable',
     sheetImage: BIUS_POSTER_SHEET_1,
   },
   {
     number: 6,
     id: 'hyperlipidaemia',
+    playableKaijuId: 'hyperlipidaemia',
     series: 'I',
     category: 'NCD',
     nameEn: 'Hyperlipidaemia',
     titleEn: 'The Plaque Serpent',
     nameBm: 'Hiperlipidemia · Ular Plak',
     summaryBm:
-      'Makhluk menjalar berlapis plak kuning berlilin yang menyempitkan laluan utama sedikit demi sedikit.',
-    tacticalTraitBm: 'Bakal hadir — penyempitan laluan & halangan berlilin.',
-    status: 'locked',
+      'Makhluk menjalar berlapis plak kuning berlilin yang melingkar di sepanjang laluan bertanda dan menyempitkan ruang gerak.',
+    tacticalTraitBm: 'Badan berpetak bergerak di laluan bertanda.',
+    basePatternBm: 'Badan berpetaknya mengikut laluan bertanda. Bergerak melalui ruang kosong sebaik ekornya melintasi petak.',
+    escalationPatternBm: 'Eskalasi Lewat: Badan yang lebih panjang meninggalkan ruang laluan selamat yang lebih sempit.',
+    status: 'playable',
     sheetImage: BIUS_POSTER_SHEET_1,
   },
 
@@ -114,88 +132,110 @@ export const BIUS_MONSTER_DOSSIER: readonly BiusMonsterDossierEntry[] = [
   {
     number: 7,
     id: 'pneumonia',
+    playableKaijuId: 'pneumonia',
     series: 'II',
     category: 'CD',
     nameEn: 'Pneumonia',
     titleEn: 'The Lung Flood',
     nameBm: 'Pneumonia · Banjir Paru-paru',
     summaryBm:
-      'Sosok berat bertopeng pernafasan lusuh yang membanjiri zon rendah dengan takungan berkabus.',
-    tacticalTraitBm: 'Bakal hadir — petak banjir yang memperlahankan pergerakan.',
-    status: 'locked',
+      'Sosok berat bertopeng pernafasan lusuh yang membanjiri petak rendah dengan takungan air sementara.',
+    tacticalTraitBm: 'Banjir sementara pada petak rendah (CD berjangkit).',
+    basePatternBm: 'Air menenggelami petak rendah bertanda buat sementara. Gunakan laluan tinggi & jambatan untuk membawa penduduk keluar.',
+    escalationPatternBm: 'Eskalasi Lewat: Satu laluan rendah utama bermula dalam keadaan banjir.',
+    status: 'playable',
     sheetImage: BIUS_POSTER_SHEET_2,
   },
   {
     number: 8,
     id: 'heart_failure',
+    playableKaijuId: 'heart_failure',
     series: 'II',
     category: 'NCD',
     nameEn: 'Heart Failure',
     titleEn: 'The Drowned Pump',
     nameBm: 'Kegagalan Jantung · Pam Tenggelam',
     summaryBm:
-      'Gergasi bengkak dengan teras merah berdenyut dan tangki cecair tekanan rendah di bahu.',
-    tacticalTraitBm: 'Bakal hadir — denyutan berfasa & zon limpahan.',
-    status: 'locked',
+      'Gergasi bengkak dengan teras merah berdenyut yang memancarkan nadi tarikan ke dalam dan tolakan ke luar secara berselang-seli.',
+    tacticalTraitBm: 'Denyutan tarikan dalaman & tolakan luaran berselang-seli.',
+    basePatternBm: 'Berselang-seli antara denyutan tarikan ke dalam dan tolakan ke luar. Semak petak pendaratan dalam ramalan.',
+    escalationPatternBm: 'Eskalasi Lewat: Denyutan luaran mencapai satu petak objektif tambahan.',
+    status: 'playable',
     sheetImage: BIUS_POSTER_SHEET_2,
   },
   {
     number: 9,
     id: 'gout',
+    playableKaijuId: 'gout',
     series: 'II',
     category: 'NCD',
     nameEn: 'Gout',
     titleEn: 'The Crystal Tyrant',
     nameBm: 'Gout · Tiran Kristal',
     summaryBm:
-      'Penguasa bermahkota bertongkat kristal asid urik merah tajam yang memecahkan jalan konkrit.',
-    tacticalTraitBm: 'Bakal hadir — letusan kristal di persimpangan.',
-    status: 'locked',
+      'Penguasa bermahkota bertongkat kristal asid urik merah tajam yang menumbuhkan bongkah kristal pepejal di persimpangan.',
+    tacticalTraitBm: 'Menumbuhkan kristal pepejal di persimpangan bertanda.',
+    basePatternBm: 'Menaikkan kristal pepejal di persimpangan bertanda. Bersihkan kristal dengan Pekerja Am atau pilih laluan alternatif.',
+    escalationPatternBm: 'Eskalasi Lewat: Gugusan kristal bermula sedia terpasang di persimpangan utama.',
+    status: 'playable',
     sheetImage: BIUS_POSTER_SHEET_2,
   },
   {
     number: 10,
     id: 'osteoarthritis',
+    playableKaijuId: 'osteoarthritis',
     series: 'II',
     category: 'NCD',
     nameEn: 'Osteoarthritis',
     titleEn: 'The Grinding Elder',
     nameBm: 'Osteoartritis · Tua Pengisar',
     summaryBm:
-      'Susuk bertongkat tulang haus yang menghentak bumi dan menyekat laluan dengan serpihan batu.',
-    tacticalTraitBm: 'Bakal hadir — runtuhan serpihan berperingkat.',
-    status: 'locked',
+      'Susuk bertongkat tulang haus yang meretakkan petak jalan lalu memecahkannya pada hentakan berat berikutnya.',
+    tacticalTraitBm: 'Meretakkan jalan sebelum memecahkannya pada pusingan berikutnya.',
+    basePatternBm: 'Meretakkan petak jalan, kemudian memecahkannya pada langkah berat seterusnya. Kukuhkan lintasan atau pindahkan melalui laluan lain.',
+    escalationPatternBm: 'Eskalasi Lewat: Satu lintasan kritikal bermula retak dengan tempoh pembaikan yang lebih singkat.',
+    status: 'playable',
     sheetImage: BIUS_POSTER_SHEET_2,
   },
   {
     number: 11,
     id: 'gerd',
+    playableKaijuId: 'gerd',
     series: 'II',
     category: 'NCD',
     nameEn: 'GERD',
     titleEn: 'The Acid Maw',
     nameBm: 'GERD · Rahang Asid',
     summaryBm:
-      'Pemangsa membongkok yang memuntahkan aliran asid kuning menyala di lorong kaki lima.',
-    tacticalTraitBm: 'Bakal hadir — petak asid sementara yang membahayakan laluan.',
-    status: 'locked',
+      'Pemangsa membongkok yang melengkungkan percikan asid ke petak pendaratan bertanda dan meninggalkan lopak sementara.',
+    tacticalTraitBm: 'Percikan asid melengkung meninggalkan lopak sementara.',
+    basePatternBm: 'Melengkungkan percikan ke petak pendaratan bertanda, meninggalkan lopak jangka pendek. Rancang lintasan melalui ruang kering.',
+    escalationPatternBm: 'Eskalasi Lewat: Lopak asid kekal satu pusingan tambahan.',
+    status: 'playable',
     sheetImage: BIUS_POSTER_SHEET_2,
   },
   {
     number: 12,
     id: 'tuberculosis',
+    playableKaijuId: 'tuberculosis',
     series: 'II',
     category: 'CD',
     nameEn: 'Tuberculosis',
     titleEn: 'The Cavern Wraith',
     nameBm: 'Tuberkulosis · Jelmaan Rongga',
     summaryBm:
-      'Bayangan kurus berjubah koyak yang melepaskan awan zarah udara merentasi blok berjiran.',
-    tacticalTraitBm: 'Bakal hadir — zon aerosol bawaan udara.',
-    status: 'locked',
+      'Bayangan berjubah koyak yang memancarkan gema fiksyen melalui rantaian koridor berbumbung di pekan.',
+    tacticalTraitBm: 'Gema melalui rantaian koridor berbumbung bertanda.',
+    basePatternBm: 'Menghantar gema melalui rantaian koridor berbumbung bertanda. Putuskan rantaian dengan penghalang/perisai atau pindah melalui jalan terbuka.',
+    escalationPatternBm: 'Eskalasi Lewat: Gema kedua bermula dari satu lagi pintu keluar bertanda dan selesai selepas gema pertama.',
+    status: 'playable',
     sheetImage: BIUS_POSTER_SHEET_2,
   },
 ];
+
+export const MONSTER_DOSSIER_BY_ID: Record<KaijuId, BiusMonsterDossierEntry> = Object.fromEntries(
+  BIUS_MONSTER_DOSSIER.map((entry) => [entry.id, entry])
+) as Record<KaijuId, BiusMonsterDossierEntry>;
 
 export interface OperationBriefingMeta {
   id: BiusOperationId;
