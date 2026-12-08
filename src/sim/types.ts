@@ -376,6 +376,7 @@ export interface EconomyState {
 export interface SimState {
   version: number;
   scenarioId: ScenarioId;
+  tutorialMode?: boolean;
   seed: number;
   rngState: number;
   tick: number;

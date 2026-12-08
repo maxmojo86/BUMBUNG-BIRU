@@ -27,6 +27,7 @@ import {
 import { getUpgradeEntry } from '../sim/upgrades';
 import { tryDrawPatientSprite, tryDrawStaffSprite } from './characterSprites';
 import { isPatientSuccessfullyRecovered, resolvePatientAppearance } from './cosmetics';
+import { tryDrawClinicPropSprite } from './propSpriteCache';
 
 export const TILE_W = 68;
 export const TILE_H = 34;
@@ -336,7 +337,21 @@ function drawFixture(
   const z = cam.zoom;
   const hasStock = fixture.maxStock === undefined || (fixture.stock ?? 0) > 0;
 
-  switch (kind) {
+  // Prefer verified front/rear clinic prop sprite when an explicit manifest binding exists
+  // (benches stay on split-layer drawBenchParts for seated-patient depth interleaving;
+  //  specialist & combination units stay on color-coded procedural forms for instant visual distinction)
+  const tileFoot = gridToScreen(x + 1, y + 1, cam);
+  const drewSprite = tryDrawClinicPropSprite(
+    ctx,
+    fixture,
+    tileFoot.x,
+    tileFoot.y,
+    z,
+    alpha,
+    hasStock
+  );
+
+  if (!drewSprite) switch (kind) {
     case 'registration_desk': {
       drawIsoBox(ctx, x, y, 0.84, 0.84, 15, cam, '#D8C39E', '#B39870', '#967D58', 0.08, 0.08);
       drawIsoBox(ctx, x, y, 0.14, 0.72, 24, cam, '#9CC6E8', '#7FAFD8', '#5E92C0', 0.72, 0.14);
@@ -832,6 +847,11 @@ function drawCharacter(
   }
 }
 
+export interface ClinicTutorialOverlay {
+  highlightRoomId: string | null;
+  highlightFloodedTiles: boolean;
+}
+
 export function renderClinicCanvas(
   ctx: CanvasRenderingContext2D,
   width: number,
@@ -841,7 +861,8 @@ export function renderClinicCanvas(
   tool: ToolMode,
   hover: HoverState,
   selection: SelectionState,
-  animTime: number
+  animTime: number,
+  tutorialOverlay?: ClinicTutorialOverlay | null
 ): void {
   ctx.clearRect(0, 0, width, height);
 
@@ -890,9 +911,19 @@ export function renderClinicCanvas(
         drawIsoDiamond(ctx, x, y, cam, 'rgba(29, 78, 158, 0.11)');
       }
 
+      // Guided Classic tutorial room highlight
+      if (tutorialOverlay?.highlightRoomId && tile.roomId === tutorialOverlay.highlightRoomId) {
+        const pulse = 0.22 + 0.14 * Math.sin(animTime * 4.5);
+        drawIsoDiamond(ctx, x, y, cam, `rgba(245, 158, 11, ${pulse})`, 'rgba(217, 119, 6, 0.85)', 1.8);
+      }
+
       // Flooded rainwater puddle rendering!
       if (tile.flooded) {
         drawIsoDiamond(ctx, x, y, cam, 'rgba(38, 104, 174, 0.48)', 'rgba(24, 72, 128, 0.65)', 1.5);
+        if (tutorialOverlay?.highlightFloodedTiles) {
+          const pulse = 0.24 + 0.18 * Math.sin(animTime * 5.2);
+          drawIsoDiamond(ctx, x, y, cam, `rgba(251, 191, 36, ${pulse})`, '#F59E0B', 2.2);
+        }
         const c = gridToScreen(x + 0.5, y + 0.5, cam);
         // Animated ripple ring
         const phase = (animTime * 1.4 + x * 0.7 + y * 0.5) % 1;

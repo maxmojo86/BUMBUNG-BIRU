@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { X, Wrench, TrendingUp, PackagePlus, CheckCircle2, Clock, Sparkles } from 'lucide-react';
+import { X, TrendingUp, PackagePlus, CheckCircle2, Clock, Sparkles } from 'lucide-react';
 import { formatGameClock } from '../sim/data';
 import { computeProjectedPkdGrant } from '../sim/engine';
 import { computeArrivalForecast, getRoomFixtureStatus } from '../sim/mapBuilder';
@@ -12,8 +12,11 @@ import {
   VENDING_SELL_PRICE_RM,
 } from '../sim/upgrades';
 import { FOLLOWUP_SCREENING_BATCHES } from '../bius/economy';
+import { THEME_PALETTE, VisualTheme } from '../ui/theme';
+import { AtlasButton, AtlasIcon, AtlasProgressBar } from './SkinnedUi';
 
 interface UpgradesAndProgramsDrawerProps {
+  theme: VisualTheme;
   mode: 'upgrades' | 'programs';
   state: SimState;
   onClose: () => void;
@@ -29,6 +32,7 @@ const UPGRADE_TABS: Array<{ id: UpgradeCategory; label: string }> = [
 ];
 
 export const UpgradesAndProgramsDrawer: React.FC<UpgradesAndProgramsDrawerProps> = ({
+  theme,
   mode,
   state,
   onClose,
@@ -36,43 +40,49 @@ export const UpgradesAndProgramsDrawer: React.FC<UpgradesAndProgramsDrawerProps>
   onCommand,
 }) => {
   const [tab, setTab] = useState<UpgradeCategory>('room_upgrade');
+  const pal = THEME_PALETTE[theme];
+  const isBius = pal.isBius;
 
   if (mode === 'upgrades') {
     const items = UPGRADE_CATALOGUE.filter((entry) => entry.category === tab);
 
     return (
       <>
-        <div className="px-4 py-3 border-b border-[#DED9CC] flex items-center justify-between">
+        <div className={`px-4 py-3 border-b flex items-center justify-between ${pal.borderSubtle}`}>
           <div>
-            <h2 className="font-display font-bold text-sm text-[#143672] flex items-center gap-1.5">
-              <Wrench className="w-4 h-4 text-[#1D4E9E]" />
+            <h2 className={`font-display font-bold text-sm flex items-center gap-1.5 ${pal.titleText}`}>
+              <AtlasIcon theme={theme} name="wrench" size={16} />
               Naik Taraf &amp; Peralatan
             </h2>
-            <div className="text-[11px] text-[#5E6E78] font-mono tabular-nums">
+            <div className={`text-[11px] font-mono tabular-nums ${pal.mutedText}`}>
               Baki semasa: RM {state.cash.toLocaleString('en-MY')}
             </div>
           </div>
           <button
+            type="button"
             onClick={onClose}
             aria-label="Tutup katalog naik taraf"
-            className="p-1 text-[#5E6E78] hover:text-[#1A242B] rounded cursor-pointer"
+            className={`p-1 rounded cursor-pointer ${pal.mutedText} hover:opacity-100`}
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
         {/* Category Tabs */}
-        <div className="px-3 pt-2.5 pb-2 border-b border-[#DED9CC] grid grid-cols-4 gap-1 bg-[#F2EFE7]">
+        <div
+          className={`px-3 pt-2.5 pb-2 border-b grid grid-cols-4 gap-1 ${pal.borderSubtle} ${
+            isBius ? 'bg-[#091523]' : 'bg-[#F2EFE7]'
+          }`}
+        >
           {UPGRADE_TABS.map((t) => {
             const active = tab === t.id;
             return (
               <button
                 key={t.id}
+                type="button"
                 onClick={() => setTab(t.id)}
-                className={`py-1.5 px-1 text-[11px] font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
-                  active
-                    ? 'bg-[#1D4E9E] text-white'
-                    : 'bg-white border border-[#D8D3C5] text-[#2F3E47] hover:bg-[#EAE5D8]'
+                className={`py-1.5 px-1 text-[11px] font-semibold rounded-md border transition-colors cursor-pointer whitespace-nowrap ${
+                  active ? pal.tabActive : pal.tabInactive
                 }`}
               >
                 {t.label}
@@ -90,23 +100,23 @@ export const UpgradesAndProgramsDrawer: React.FC<UpgradesAndProgramsDrawerProps>
             return (
               <div
                 key={item.kind}
-                className="p-3 bg-white border border-[#DED9CC] rounded-lg space-y-2"
+                className={`p-3 border rounded-lg space-y-2 ${pal.cardSurface}`}
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <div className="font-bold text-[#1A242B] leading-snug">{item.label}</div>
-                    <div className="text-[11px] text-[#5E6E78]">
+                    <div className="font-bold leading-snug">{item.label}</div>
+                    <div className={`text-[11px] ${pal.mutedText}`}>
                       {EFFECT_TYPE_LABELS[item.effectType]}
                       {owned.length > 0 ? ` · Dipasang (${owned.length})` : ''}
                     </div>
                   </div>
                   <div className="text-right shrink-0">
-                    <div className="font-mono font-bold text-[#143672] tabular-nums">
+                    <div className={`font-mono font-bold tabular-nums ${pal.titleText}`}>
                       RM {item.priceRm}
                     </div>
                     <div
                       className={`font-mono text-[10px] tabular-nums ${
-                        canAfford ? 'text-[#5E6E78]' : 'text-[#C0392B] font-semibold'
+                        canAfford ? pal.mutedText : `${pal.dangerText} font-semibold`
                       }`}
                     >
                       Baki: RM {afterPurchaseCash.toLocaleString('en-MY')}
@@ -114,24 +124,24 @@ export const UpgradesAndProgramsDrawer: React.FC<UpgradesAndProgramsDrawerProps>
                   </div>
                 </div>
 
-                <div className="text-[11px] text-[#1F6E61] font-medium leading-snug">
+                <div className={`text-[11px] font-medium leading-snug ${pal.positiveText}`}>
                   {item.effectSummary}
                 </div>
 
-                <div className="text-[11px] text-[#4A5A64] leading-snug space-y-0.5">
+                <div className={`text-[11px] leading-snug space-y-0.5 ${pal.bodyText}`}>
                   <div>
-                    <span className="font-semibold text-[#2A3842]">Kelayakan: </span>
+                    <span className="font-semibold">Kelayakan: </span>
                     {item.eligibilityText}
                   </div>
                   <div>
-                    <span className="font-semibold text-[#2A3842]">Kos operasi: </span>
+                    <span className="font-semibold">Kos operasi: </span>
                     {item.operatingCostText}
                   </div>
                 </div>
 
                 {/* Owned stock status & restock buttons */}
                 {owned.length > 0 && item.maxStock && item.restockCostRm && (
-                  <div className="pt-1.5 border-t border-[#EAE5D8] space-y-1.5">
+                  <div className={`pt-1.5 border-t space-y-1.5 ${pal.borderSubtle}`}>
                     {owned.map((fx, idx) => {
                       const st = getRoomFixtureStatus(state, fx);
                       const curStock = fx.stock ?? 0;
@@ -143,12 +153,13 @@ export const UpgradesAndProgramsDrawer: React.FC<UpgradesAndProgramsDrawerProps>
                           key={fx.id}
                           className="flex items-center justify-between gap-2 text-[11px]"
                         >
-                          <span className="text-[#3A4A54] truncate">
+                          <span className={`truncate ${pal.bodyText}`}>
                             Unit #{idx + 1}: <span className="font-mono tabular-nums">{curStock}/{maxStock}</span>{' '}
                             · {st.label}
                           </span>
                           {needsRestock && (
                             <button
+                              type="button"
                               disabled={afterRestock < 0}
                               onClick={() =>
                                 onCommand({ type: 'RESTOCK_FIXTURE', fixtureId: fx.id })
@@ -156,7 +167,7 @@ export const UpgradesAndProgramsDrawer: React.FC<UpgradesAndProgramsDrawerProps>
                               className={`inline-flex items-center gap-1 px-2 py-1 text-[10px] font-semibold rounded whitespace-nowrap shrink-0 cursor-pointer ${
                                 afterRestock >= 0
                                   ? 'bg-[#1F6E61] hover:bg-[#17554B] text-white'
-                                  : 'bg-[#E5E0D3] text-[#8E9AA2] cursor-not-allowed'
+                                  : 'bg-[#CBD5E1]/30 text-[#8E9AA2] cursor-not-allowed'
                               }`}
                             >
                               <PackagePlus className="w-3 h-3" />
@@ -170,19 +181,17 @@ export const UpgradesAndProgramsDrawer: React.FC<UpgradesAndProgramsDrawerProps>
                 )}
 
                 <div className="pt-1 flex items-center justify-between gap-2">
-                  <button
+                  <AtlasButton
+                    theme={theme}
+                    skin="primary"
                     disabled={!canAfford}
                     onClick={() => onSelectFixtureToPlace(item.kind)}
-                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
-                      canAfford
-                        ? 'bg-[#1D4E9E] hover:bg-[#163D7D] text-white'
-                        : 'bg-[#E5E0D3] text-[#8E9AA2] cursor-not-allowed'
-                    }`}
+                    className="!min-h-[32px] !py-1"
                   >
                     Pasang di Peta
-                  </button>
+                  </AtlasButton>
                   {owned.length > 0 && (
-                    <span className="text-[11px] font-mono tabular-nums text-[#5E6E78]">
+                    <span className={`text-[11px] font-mono tabular-nums ${pal.mutedText}`}>
                       Diguna {owned.reduce((acc, f) => acc + (f.totalUses ?? 0), 0)}×
                     </span>
                   )}
@@ -209,20 +218,21 @@ export const UpgradesAndProgramsDrawer: React.FC<UpgradesAndProgramsDrawerProps>
 
   return (
     <>
-      <div className="px-4 py-3 border-b border-[#DED9CC] flex items-center justify-between">
+      <div className={`px-4 py-3 border-b flex items-center justify-between ${pal.borderSubtle}`}>
         <div>
-          <h2 className="font-display font-bold text-sm text-[#143672] flex items-center gap-1.5">
-            <TrendingUp className="w-4 h-4 text-[#1F6E61]" />
+          <h2 className={`font-display font-bold text-sm flex items-center gap-1.5 ${pal.titleText}`}>
+            <TrendingUp className={`w-4 h-4 ${pal.positiveText}`} />
             Program &amp; Hasil Klinik
           </h2>
-          <div className="text-[11px] text-[#5E6E78]">
+          <div className={`text-[11px] ${pal.mutedText}`}>
             Geran PKD, kontrak saringan &amp; ramalan ketibaan
           </div>
         </div>
         <button
+          type="button"
           onClick={onClose}
           aria-label="Tutup panel program dan hasil"
-          className="p-1 text-[#5E6E78] hover:text-[#1A242B] rounded cursor-pointer"
+          className={`p-1 rounded cursor-pointer ${pal.mutedText} hover:opacity-100`}
         >
           <X className="w-4 h-4" />
         </button>
@@ -230,69 +240,66 @@ export const UpgradesAndProgramsDrawer: React.FC<UpgradesAndProgramsDrawerProps>
 
       <div className="flex-1 overflow-y-auto p-3.5 space-y-4 text-xs">
         {/* Cash vs Pending Income Summary */}
-        <div className="grid grid-cols-2 gap-2.5 p-3 bg-white border border-[#DED9CC] rounded-lg">
+        <div className={`grid grid-cols-2 gap-2.5 p-3 border rounded-lg ${pal.cardSurface}`}>
           <div>
-            <div className="text-[11px] text-[#5E6E78]">Tunai Semasa</div>
+            <div className={`text-[11px] ${pal.mutedText}`}>Tunai Semasa</div>
             <div
               className={`font-mono text-base font-bold tabular-nums ${
-                state.cash < 0 ? 'text-[#C0392B]' : 'text-[#143672]'
+                state.cash < 0 ? pal.dangerText : pal.titleText
               }`}
             >
               RM {state.cash.toLocaleString('en-MY')}
             </div>
-            <div className="text-[10px] text-[#6E7E88]">Boleh dibelanja sekarang</div>
+            <div className={`text-[10px] ${pal.mutedText}`}>Boleh dibelanja sekarang</div>
           </div>
-          <div className="border-l border-[#EAE5D8] pl-2.5">
-            <div className="text-[11px] text-[#5E6E78]">Hasil Belum Diterima</div>
-            <div className="font-mono text-base font-bold tabular-nums text-[#1F6E61]">
+          <div className={`border-l pl-2.5 ${pal.borderSubtle}`}>
+            <div className={`text-[11px] ${pal.mutedText}`}>Hasil Belum Diterima</div>
+            <div className={`font-mono text-base font-bold tabular-nums ${pal.positiveText}`}>
               +RM {totalPendingRm.toLocaleString('en-MY')}
             </div>
-            <div className="text-[10px] text-[#6E7E88]">Anggaran geran &amp; kontrak</div>
+            <div className={`text-[10px] ${pal.mutedText}`}>Anggaran geran &amp; kontrak</div>
           </div>
         </div>
 
-        {/* Arrival Mix Forecast (so player can plan specialist & combo equipment before buying) */}
-        <section className="p-3 bg-white border border-[#DED9CC] rounded-lg space-y-2">
+        {/* Arrival Mix Forecast */}
+        <section className={`p-3 border rounded-lg space-y-2 ${pal.cardSurface}`}>
           <div className="flex items-center justify-between">
-            <div className="font-bold text-[#1A242B] flex items-center gap-1.5">
-              <Sparkles className="w-3.5 h-3.5 text-[#1D4E9E]" />
+            <div className="font-bold flex items-center gap-1.5">
+              <Sparkles className={`w-3.5 h-3.5 ${pal.accentText}`} />
               Ramalan Ketibaan Syif
             </div>
-            <span className="font-mono text-[11px] text-[#5E6E78] tabular-nums">
+            <span className={`font-mono text-[11px] tabular-nums ${pal.mutedText}`}>
               {forecast.totalRemaining} lagi
             </span>
           </div>
 
           {forecast.totalRemaining === 0 ? (
-            <p className="text-[11px] text-[#6E7E88]">
+            <p className={`text-[11px] ${pal.mutedText}`}>
               Semua ketibaan berjadual telah tiba di klinik.
             </p>
           ) : (
             <div className="space-y-2 text-[11px]">
-              <div className="text-[#3A4A54]">
+              <div className={pal.bodyText}>
                 Baki ketibaan:{' '}
                 <span className="font-mono font-semibold tabular-nums">{forecast.singleCount}</span>{' '}
                 kes tunggal ·{' '}
-                <span className="font-mono font-semibold tabular-nums text-[#1D4E9E]">
+                <span className={`font-mono font-semibold tabular-nums ${pal.accentText}`}>
                   {forecast.combinedCount}
                 </span>{' '}
                 Kes Gabungan
               </div>
 
               {forecast.combinedPairs.length > 0 && (
-                <div className="space-y-1 pt-1 border-t border-[#EAE5D8]">
-                  <div className="text-[10px] font-semibold text-[#5E6E78]">
+                <div className={`space-y-1 pt-1 border-t ${pal.borderSubtle}`}>
+                  <div className={`text-[10px] font-semibold ${pal.mutedText}`}>
                     Pasangan Kes Gabungan Dijangka
                   </div>
                   {forecast.combinedPairs.map((pair) => (
-                    <div
-                      key={pair.pairKey}
-                      className="flex items-center justify-between gap-2 text-[#1A242B]"
-                    >
+                    <div key={pair.pairKey} className="flex items-center justify-between gap-2">
                       <span className="truncate">
                         {MALADY_SHORT_NAMES[pair.maladies[0]]} + {MALADY_SHORT_NAMES[pair.maladies[1]]}
                       </span>
-                      <span className="font-mono font-semibold text-[#1D4E9E] tabular-nums shrink-0">
+                      <span className={`font-mono font-semibold tabular-nums shrink-0 ${pal.accentText}`}>
                         {pair.count}×
                       </span>
                     </div>
@@ -301,15 +308,12 @@ export const UpgradesAndProgramsDrawer: React.FC<UpgradesAndProgramsDrawerProps>
               )}
 
               {forecast.singleCounts.length > 0 && (
-                <div className="space-y-1 pt-1 border-t border-[#EAE5D8]">
-                  <div className="text-[10px] font-semibold text-[#5E6E78]">
+                <div className={`space-y-1 pt-1 border-t ${pal.borderSubtle}`}>
+                  <div className={`text-[10px] font-semibold ${pal.mutedText}`}>
                     Gejala Tunggal Paling Kerap
                   </div>
                   {forecast.singleCounts.slice(0, 4).map((sc) => (
-                    <div
-                      key={sc.malady}
-                      className="flex items-center justify-between text-[#3A4A54]"
-                    >
+                    <div key={sc.malady} className={`flex items-center justify-between ${pal.bodyText}`}>
                       <span>{MALADY_SHORT_NAMES[sc.malady]}</span>
                       <span className="font-mono tabular-nums font-semibold">{sc.count}×</span>
                     </div>
@@ -321,41 +325,37 @@ export const UpgradesAndProgramsDrawer: React.FC<UpgradesAndProgramsDrawerProps>
         </section>
 
         {/* Geran Prestasi PKD */}
-        <section className="p-3 bg-white border border-[#DED9CC] rounded-lg space-y-2">
+        <section className={`p-3 border rounded-lg space-y-2 ${pal.cardSurface}`}>
           <div className="flex items-center justify-between gap-2">
-            <div className="font-bold text-[#1A242B]">Geran Prestasi PKD</div>
-            <span
-              className={`text-[10px] font-semibold ${
-                grant.paid ? 'text-[#1F6E61]' : 'text-[#1D4E9E]'
-              }`}
-            >
+            <div className="font-bold">Geran Prestasi PKD</div>
+            <span className={`text-[10px] font-semibold ${grant.paid ? pal.positiveText : pal.accentText}`}>
               {grant.paid ? 'Telah Dibayar' : 'Dibayar Tamat Syif'}
             </span>
           </div>
-          <p className="text-[11px] text-[#4A5A64] leading-snug">
+          <p className={`text-[11px] leading-snug ${pal.bodyText}`}>
             RM {state.economy.grantPerVisitRm} bagi setiap lawatan selesai, ditambah bonus RM{' '}
             {state.economy.grantWaitBonusRm} jika &ge; 10 lawatan selesai dan median menunggu &lt; 25 minit.
           </p>
-          <div className="space-y-1 pt-1 border-t border-[#EAE5D8] text-[11px]">
+          <div className={`space-y-1 pt-1 border-t text-[11px] ${pal.borderSubtle}`}>
             <div className="flex justify-between">
-              <span className="text-[#5E6E78]">
+              <span className={pal.mutedText}>
                 Lawatan selesai ({grant.completedVisits} × RM {state.economy.grantPerVisitRm})
               </span>
               <span className="font-mono font-semibold tabular-nums">RM {grant.perVisitRm}</span>
             </div>
             <div className="flex justify-between">
-              <span className="text-[#5E6E78]">
+              <span className={pal.mutedText}>
                 Bonus masa tunggu (median {grant.medianWaitMinutes} min)
               </span>
               <span
                 className={`font-mono font-semibold tabular-nums ${
-                  grant.waitBonusEligible ? 'text-[#1F6E61]' : 'text-[#7B8A94]'
+                  grant.waitBonusEligible ? pal.positiveText : pal.mutedText
                 }`}
               >
                 {grant.waitBonusEligible ? `+RM ${grant.waitBonusRm}` : 'RM 0'}
               </span>
             </div>
-            <div className="flex justify-between pt-1 border-t border-[#EAE5D8] font-semibold text-[#143672]">
+            <div className={`flex justify-between pt-1 border-t font-semibold ${pal.borderSubtle} ${pal.titleText}`}>
               <span>{grant.paid ? 'Jumlah Diterima' : 'Anggaran Geran'}</span>
               <span className="font-mono tabular-nums">RM {grant.totalProjectedRm}</span>
             </div>
@@ -363,47 +363,45 @@ export const UpgradesAndProgramsDrawer: React.FC<UpgradesAndProgramsDrawerProps>
         </section>
 
         {/* Program Saringan Komuniti */}
-        <section className="p-3 bg-white border border-[#DED9CC] rounded-lg space-y-2">
+        <section className={`p-3 border rounded-lg space-y-2 ${pal.cardSurface}`}>
           <div className="flex items-center justify-between gap-2">
-            <div className="font-bold text-[#1A242B]">{contract.label}</div>
-            <span className="font-mono font-bold text-[#1F6E61] tabular-nums">
+            <div className="font-bold">{contract.label}</div>
+            <span className={`font-mono font-bold tabular-nums ${pal.positiveText}`}>
               RM {contract.payoutRm}
             </span>
           </div>
 
           {contract.status === 'available' && (
             <>
-              <div className="text-[11px] text-[#4A5A64] leading-snug space-y-1">
+              <div className={`text-[11px] leading-snug space-y-1 ${pal.bodyText}`}>
                 <div>
-                  <span className="font-semibold text-[#2A3842]">Kedatangan: </span>
+                  <span className="font-semibold">Kedatangan: </span>
                   {contract.targetCount} peserta saringan berjadual (Daftar &rarr; Saringan).
                 </div>
                 <div>
-                  <span className="font-semibold text-[#2A3842]">Kapasiti diperlukan: </span>
+                  <span className="font-semibold">Kapasiti diperlukan: </span>
                   Kaunter Daftar &amp; Bilik Saringan yang beroperasi.
                 </div>
                 <div>
-                  <span className="font-semibold text-[#2A3842]">Tempoh siap: </span>
+                  <span className="font-semibold">Tempoh siap: </span>
                   {contract.deadlineMinutes} minit selepas program diterima.
                 </div>
               </div>
-              <button
+              <AtlasButton
+                theme={theme}
+                skin="primary"
                 disabled={state.intakeClosed || state.shiftEnded}
                 onClick={() => onCommand({ type: 'ACCEPT_SCREENING_CONTRACT' })}
-                className={`w-full py-2 px-3 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
-                  state.intakeClosed || state.shiftEnded
-                    ? 'bg-[#E5E0D3] text-[#8E9AA2] cursor-not-allowed'
-                    : 'bg-[#1F6E61] hover:bg-[#17554B] text-white'
-                }`}
+                className="w-full"
               >
                 Terima Program (+RM {contract.payoutRm} apabila siap)
-              </button>
+              </AtlasButton>
             </>
           )}
 
           {contract.status === 'active' && (
             <div className="space-y-2 text-[11px]">
-              <div className="flex items-center justify-between text-[#1D4E9E] font-semibold">
+              <div className={`flex items-center justify-between font-semibold ${pal.accentText}`}>
                 <span className="inline-flex items-center gap-1">
                   <Clock className="w-3.5 h-3.5" />
                   Sedang Berjalan
@@ -412,19 +410,15 @@ export const UpgradesAndProgramsDrawer: React.FC<UpgradesAndProgramsDrawerProps>
                   {contract.completedCount}/{contract.targetCount} selesai
                 </span>
               </div>
-              <div className="h-2 w-full bg-[#E5E0D3] rounded-full overflow-hidden">
-                <div
-                  className="h-full bg-[#1F6E61]"
-                  style={{
-                    width: `${Math.min(
-                      100,
-                      (contract.completedCount / Math.max(1, contract.targetCount)) * 100
-                    )}%`,
-                  }}
-                />
-              </div>
+              <AtlasProgressBar
+                theme={theme}
+                percent={(contract.completedCount / Math.max(1, contract.targetCount)) * 100}
+                tone="positive"
+                heightPx={13}
+                ariaLabel="Kemajuan Program Saringan Komuniti"
+              />
               {contract.deadlineTick !== null && (
-                <div className="text-[#5E6E78] font-mono tabular-nums">
+                <div className={`font-mono tabular-nums ${pal.mutedText}`}>
                   Tarikh akhir: {formatGameClock(contract.deadlineTick)}
                 </div>
               )}
@@ -433,46 +427,48 @@ export const UpgradesAndProgramsDrawer: React.FC<UpgradesAndProgramsDrawerProps>
 
           {contract.status === 'completed' && (
             <div className="space-y-2">
-              <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#1F6E61]">
+              <div className={`flex items-center gap-1.5 text-[11px] font-semibold ${pal.positiveText}`}>
                 <CheckCircle2 className="w-4 h-4 shrink-0" />
                 Selesai ({contract.completedCount}/{contract.targetCount}) · +RM {contract.payoutRm} dibayar.
               </div>
               {state.bius.screeningBatchIndex < FOLLOWUP_SCREENING_BATCHES.length &&
                 !state.intakeClosed &&
                 !state.shiftEnded && (
-                  <button
+                  <AtlasButton
+                    theme={theme}
+                    skin="primary"
                     onClick={() => onCommand({ type: 'ACCEPT_SCREENING_CONTRACT' })}
-                    className="w-full py-1.5 px-3 text-xs font-semibold rounded-md bg-[#1D4E9E] hover:bg-[#163D7D] text-white transition-colors cursor-pointer"
+                    className="w-full"
                   >
                     Terima Kumpulan Seterusnya: {FOLLOWUP_SCREENING_BATCHES[state.bius.screeningBatchIndex].label} (+RM{' '}
                     {FOLLOWUP_SCREENING_BATCHES[state.bius.screeningBatchIndex].payoutRm})
-                  </button>
+                  </AtlasButton>
                 )}
             </div>
           )}
 
           {contract.status === 'expired' && (
-            <div className="text-[11px] font-semibold text-[#C0392B]">
+            <div className={`text-[11px] font-semibold ${pal.dangerText}`}>
               Tamat tempoh ({contract.completedCount}/{contract.targetCount}) · Tiada bayaran diterima.
             </div>
           )}
         </section>
 
         {/* Mesin Layan Diri */}
-        <section className="p-3 bg-white border border-[#DED9CC] rounded-lg space-y-2">
+        <section className={`p-3 border rounded-lg space-y-2 ${pal.cardSurface}`}>
           <div className="flex items-center justify-between gap-2">
-            <div className="font-bold text-[#1A242B]">Mesin Layan Diri</div>
-            <span className="font-mono text-[11px] font-semibold text-[#1F6E61] tabular-nums">
+            <div className="font-bold">Mesin Layan Diri</div>
+            <span className={`font-mono text-[11px] font-semibold tabular-nums ${pal.positiveText}`}>
               +RM {state.economy.vendingEarnedRm} ({state.economy.vendingSalesCount} jualan)
             </span>
           </div>
-          <p className="text-[11px] text-[#4A5A64] leading-snug">
+          <p className={`text-[11px] leading-snug ${pal.bodyText}`}>
             Jualan minuman &amp; snek sukarela di ruang menunggu (RM {VENDING_SELL_PRICE_RM}/unit, stok
             +10 berharga RM {vendingEntry.restockCostRm}). Tidak diperlukan untuk rawatan asas.
           </p>
 
           {vendingMachines.length > 0 && (
-            <div className="space-y-1.5 pt-1 border-t border-[#EAE5D8]">
+            <div className={`space-y-1.5 pt-1 border-t ${pal.borderSubtle}`}>
               {vendingMachines.map((vm, idx) => {
                 const cur = vm.stock ?? 0;
                 const max = vm.maxStock ?? 10;
@@ -483,7 +479,7 @@ export const UpgradesAndProgramsDrawer: React.FC<UpgradesAndProgramsDrawerProps>
                     key={vm.id}
                     className="flex items-center justify-between gap-2 text-[11px]"
                   >
-                    <span className="text-[#2A3842]">
+                    <span className={pal.bodyText}>
                       Mesin #{idx + 1} · Stok{' '}
                       <span className="font-mono font-semibold tabular-nums">
                         {cur}/{max}
@@ -491,19 +487,20 @@ export const UpgradesAndProgramsDrawer: React.FC<UpgradesAndProgramsDrawerProps>
                     </span>
                     {cur < max ? (
                       <button
+                        type="button"
                         disabled={afterRestock < 0}
                         onClick={() => onCommand({ type: 'RESTOCK_FIXTURE', fixtureId: vm.id })}
                         className={`inline-flex items-center gap-1 px-2 py-1 text-[10px] font-semibold rounded cursor-pointer whitespace-nowrap ${
                           afterRestock >= 0
                             ? 'bg-[#1F6E61] hover:bg-[#17554B] text-white'
-                            : 'bg-[#E5E0D3] text-[#8E9AA2] cursor-not-allowed'
+                            : 'bg-[#CBD5E1]/30 text-[#8E9AA2] cursor-not-allowed'
                         }`}
                       >
                         <PackagePlus className="w-3 h-3" />
                         Stok +10 (RM {restockCost})
                       </button>
                     ) : (
-                      <span className="text-[10px] font-semibold text-[#1F6E61]">Penuh</span>
+                      <span className={`text-[10px] font-semibold ${pal.positiveText}`}>Penuh</span>
                     )}
                   </div>
                 );
@@ -512,22 +509,16 @@ export const UpgradesAndProgramsDrawer: React.FC<UpgradesAndProgramsDrawerProps>
           )}
 
           <div className="pt-1 flex items-center justify-between gap-2">
-            <button
+            <AtlasButton
+              theme={theme}
+              skin="primary"
               disabled={afterVendingBuy < 0}
               onClick={() => onSelectFixtureToPlace('vending_machine')}
-              className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
-                afterVendingBuy >= 0
-                  ? 'bg-[#1D4E9E] hover:bg-[#163D7D] text-white'
-                  : 'bg-[#E5E0D3] text-[#8E9AA2] cursor-not-allowed'
-              }`}
+              className="!min-h-[32px] !py-1"
             >
               Pasang Mesin (RM {vendingEntry.priceRm})
-            </button>
-            <span
-              className={`font-mono text-[10px] tabular-nums ${
-                afterVendingBuy >= 0 ? 'text-[#5E6E78]' : 'text-[#C0392B]'
-              }`}
-            >
+            </AtlasButton>
+            <span className={`font-mono text-[10px] tabular-nums ${afterVendingBuy >= 0 ? pal.mutedText : pal.dangerText}`}>
               Baki: RM {afterVendingBuy.toLocaleString('en-MY')}
             </span>
           </div>

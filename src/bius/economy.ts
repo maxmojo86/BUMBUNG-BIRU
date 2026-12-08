@@ -86,6 +86,7 @@ export function createDefaultBiusState(scenarioId: ScenarioId = 'isnin_pagi'): B
     completedOperationIds: [],
     appliedOperationIds: [],
     operationCounter: 0,
+    deploymentCount: 0,
     activeOperation: null,
     districtBenefits: [],
     lastReturnDebrief: null,

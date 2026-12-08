@@ -1,3 +1,4 @@
+import { getBiusMusicSetForDeploymentOrder } from '../audio/musicRouting';
 import {
   buildFrozenCampaignResult,
   formatDayClockFromMinuteOfDay,
@@ -2865,14 +2866,25 @@ export function applyCommand(state: SimState, cmd: SimCommand): CommandResult {
         inc.deployedAtAbsMinute = absMin;
         inc.deployedEscalated = escalated;
 
+        // Assign BIUS music set strictly by order of actual deployments (1,3,5 -> main; 2,4 -> alt)
+        // and retain the same set if this incident is ever retried.
+        if (!inc.musicSet) {
+          bius.deploymentCount = (bius.deploymentCount ?? 0) + 1;
+          inc.musicSet = getBiusMusicSetForDeploymentOrder(bius.deploymentCount);
+        }
+        const deploymentOrder = Math.max(1, bius.deploymentCount ?? bius.operationCounter);
+
         const instanceId = `bius_op_${bius.operationCounter}_${inc.incidentId}`;
-        bius.activeOperation = createCampaignTacticalOperation(
+        const createdOp = createCampaignTacticalOperation(
           instanceId,
           inc,
           deployedStaff,
           coverageLostRooms,
           escalated
         );
+        createdOp.musicSet = inc.musicSet;
+        createdOp.deploymentOrder = deploymentOrder;
+        bius.activeOperation = createdOp;
         emitSoundCue(state, 'bius_deploy', `Skuad BIUS dikerah menangani ${inc.monsterNameBm}!`);
         return {
           ok: true,
@@ -2881,13 +2893,20 @@ export function applyCommand(state: SimState, cmd: SimCommand): CommandResult {
         };
       }
 
+      bius.deploymentCount = (bius.deploymentCount ?? 0) + 1;
+      const deploymentOrder = bius.deploymentCount;
+      const assignedMusicSet = getBiusMusicSetForDeploymentOrder(deploymentOrder);
+
       const instanceId = `bius_op_${bius.operationCounter}_${cmd.operationId}`;
-      bius.activeOperation = createTacticalOperation(
+      const createdOp = createTacticalOperation(
         instanceId,
         cmd.operationId,
         deployedStaff,
         coverageLostRooms
       );
+      createdOp.musicSet = assignedMusicSet;
+      createdOp.deploymentOrder = deploymentOrder;
+      bius.activeOperation = createdOp;
       emitSoundCue(state, 'bius_deploy', 'Skuad BIUS dikerah ke Bandar Kangar!');
       return {
         ok: true,

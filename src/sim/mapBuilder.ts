@@ -848,7 +848,12 @@ function generateKesGabunganSchedule(seed: number): ScheduledArrival[] {
 
 export const KES_GABUNGAN_STARTING_ALLOCATION_RM = 3600;
 
-export function createInitialClinicState(seed = 202604, scenarioId: ScenarioId = 'isnin_pagi'): SimState {
+export function createInitialClinicState(
+  seed = 202604,
+  scenarioId: ScenarioId = 'isnin_pagi',
+  options?: { tutorialMode?: boolean }
+): SimState {
+  const isTutorial = Boolean(options?.tutorialMode);
   const rng = createRng(seed);
   const tiles: Tile[] = [];
 
@@ -1116,11 +1121,16 @@ export function createInitialClinicState(seed = 202604, scenarioId: ScenarioId =
   const isGabungan = scenarioId === 'isnin_pagi_gabungan';
   const isFiveDay = scenarioId === 'kempen_5_hari';
   const arrivals = isGabungan ? generateKesGabunganSchedule(seed) : generateArrivalSchedule(seed);
-  const startCash = isGabungan ? KES_GABUNGAN_STARTING_ALLOCATION_RM : STARTING_ALLOCATION_RM;
+  const startCash = isTutorial
+    ? 5200
+    : isGabungan
+      ? KES_GABUNGAN_STARTING_ALLOCATION_RM
+      : STARTING_ALLOCATION_RM;
 
   return {
     version: 1,
     scenarioId,
+    tutorialMode: isTutorial || undefined,
     seed,
     rngState: rng.getState(),
     tick: 0,
@@ -1147,11 +1157,13 @@ export function createInitialClinicState(seed = 202604, scenarioId: ScenarioId =
         id: 'led_1',
         tick: 0,
         category: 'overhead',
-        label: isFiveDay
-          ? 'Peruntukan Operasi Kempen Lima Hari (Hari 1: Isnin)'
-          : isGabungan
-            ? 'Peruntukan Operasi Syif Isnin Pagi: Kes Gabungan'
-            : 'Peruntukan Operasi Syif Isnin Pagi',
+        label: isTutorial
+          ? 'Peruntukan Latihan Classic (Tutorial Isnin)'
+          : isFiveDay
+            ? 'Peruntukan Operasi Kempen Lima Hari (Hari 1: Isnin)'
+            : isGabungan
+              ? 'Peruntukan Operasi Syif Isnin Pagi: Kes Gabungan'
+              : 'Peruntukan Operasi Syif Isnin Pagi',
         amount: startCash,
       },
     ],
@@ -1170,11 +1182,13 @@ export function createInitialClinicState(seed = 202604, scenarioId: ScenarioId =
       {
         id: 'pa_1',
         tick: 0,
-        text: isFiveDay
-          ? 'Selamat pagi. Kempen Lima Hari di Klinik Kesihatan Bandar Kangar bermula hari Isnin! Bina lebihan operasi mampan untuk membuka Unit Tindak Balas BIUS sebelum gelombang pertama.'
-          : isGabungan
-            ? 'Selamat pagi. Klinik Kesihatan Bandar Kangar dibuka untuk syif Isnin Pagi: Kes Gabungan. Semak ramalan ketibaan dan pilih peralatan dengan bijak.'
-            : 'Selamat pagi. Klinik Kesihatan Bandar Kangar dibuka untuk syif Isnin Pagi. Sila ambil nombor giliran di Kaunter Daftar.',
+        text: isTutorial
+          ? 'Selamat datang ke Classic — Tutorial Isnin di Klinik Kesihatan Bandar Kangar! Ikuti panduan langkah demi langkah di sebelah kiri untuk membuka tutorial BIUS!.'
+          : isFiveDay
+            ? 'Selamat pagi. Kempen Lima Hari di Klinik Kesihatan Bandar Kangar bermula hari Isnin! Bina lebihan operasi mampan untuk membuka Unit Tindak Balas BIUS sebelum gelombang pertama.'
+            : isGabungan
+              ? 'Selamat pagi. Klinik Kesihatan Bandar Kangar dibuka untuk syif Isnin Pagi: Kes Gabungan. Semak ramalan ketibaan dan pilih peralatan dengan bijak.'
+              : 'Selamat pagi. Klinik Kesihatan Bandar Kangar dibuka untuk syif Isnin Pagi. Sila ambil nombor giliran di Kaunter Daftar.',
         tone: 'routine',
       },
     ],

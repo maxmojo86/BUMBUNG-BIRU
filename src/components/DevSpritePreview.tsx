@@ -27,12 +27,19 @@ import {
   StaffSpriteRowId,
 } from '../render/spriteManifest';
 
+import {
+  getPropSpriteSheetImage,
+  onPropSpritesLoaded,
+  preloadPropSpriteSheets,
+} from '../render/propSpriteCache';
+import { CLINIC_PROP_MANIFEST, type ClinicPropSpriteId } from '../render/propSpriteManifest';
+
 interface DevSpritePreviewProps {
   onClose: () => void;
 }
 
 type PreviewPoseMode = 'stand' | 'stride' | 'half' | 'seated';
-type PreviewTab = 'clinic' | 'monsters';
+type PreviewTab = 'clinic' | 'monsters' | 'props';
 type MonsterAnimPreviewMode = 'idle' | 'windup' | 'release' | 'hit' | 'defeat';
 
 const DIRECTIONS: readonly { dir: Direction; label: string }[] = [
@@ -304,22 +311,94 @@ export const DevSpritePreview: React.FC<DevSpritePreviewProps> = ({ onClose }) =
   const [recoveredFrame, setRecoveredFrame] = useState(6);
   const [atlasVersion, setAtlasVersion] = useState(0);
   const [monsterAtlasVersion, setMonsterAtlasVersion] = useState(0);
+  const [propAtlasVersion, setPropAtlasVersion] = useState(0);
   const [animTime, setAnimTime] = useState(1.2);
   const pipiSendiBenchCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const collarStripCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const staffCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const singleCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const propsCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
   useEffect(() => {
     const onReady = () => setAtlasVersion((v) => v + 1);
     spriteAtlasCache.loadAll(onReady);
+    preloadPropSpriteSheets();
+    const unsubProps = onPropSpritesLoaded(() => setPropAtlasVersion((v) => v + 1));
     preloadMonsterSpriteSheets();
     const unsubMonsters = onMonsterSpritesLoaded(() => setMonsterAtlasVersion((v) => v + 1));
     return () => {
       spriteAtlasCache.unsubscribe(onReady);
+      unsubProps();
       unsubMonsters();
     };
   }, []);
+
+  // Draw all 20 front & 20 rear cropped clinic props with ground anchor verification
+  useEffect(() => {
+    if (tab !== 'props') return;
+    const canvas = propsCanvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const w = canvas.width;
+    const h = canvas.height;
+    ctx.fillStyle = darkBg ? '#131F2C' : '#EFECE4';
+    ctx.fillRect(0, 0, w, h);
+
+    const frontImg = getPropSpriteSheetImage('front');
+    const rearImg = getPropSpriteSheetImage('rear');
+    if (!frontImg || !rearImg) {
+      ctx.fillStyle = darkBg ? '#94A3B8' : '#52626D';
+      ctx.font = '600 12px ui-monospace, monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText('Memuatkan atlas perabot klinik...', w * 0.5, h * 0.5);
+      return;
+    }
+
+    const ids = Object.keys(CLINIC_PROP_MANIFEST) as ClinicPropSpriteId[];
+    const cols = 4;
+    const cellW = w / cols;
+    const cellH = 128;
+
+    ids.forEach((id, idx) => {
+      const col = idx % cols;
+      const row = Math.floor(idx / cols);
+      const x0 = col * cellW;
+      const y0 = row * cellH;
+      const entry = CLINIC_PROP_MANIFEST[id];
+
+      ctx.strokeStyle = darkBg ? 'rgba(255,255,255,0.08)' : 'rgba(26,36,43,0.08)';
+      ctx.strokeRect(x0 + 4, y0 + 4, cellW - 8, cellH - 8);
+
+      (['front', 'rear'] as const).forEach((view, vi) => {
+        const img = view === 'front' ? frontImg : rearImg;
+        const crop = entry[view];
+        const cx = x0 + (vi === 0 ? cellW * 0.28 : cellW * 0.72);
+        const footY = y0 + cellH - 28;
+        const scale = Math.min(82 / Math.max(1, crop.w), 78 / Math.max(1, crop.h));
+        const dx = cx - crop.anchorX * scale;
+        const dy = footY - crop.anchorY * scale;
+        ctx.drawImage(img, crop.x, crop.y, crop.w, crop.h, dx, dy, crop.w * scale, crop.h * scale);
+
+        if (showAnchors) {
+          ctx.strokeStyle = vi === 0 ? '#38BDF8' : '#FBBF24';
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(cx - 8, footY);
+          ctx.lineTo(cx + 8, footY);
+          ctx.moveTo(cx, footY - 6);
+          ctx.lineTo(cx, footY + 6);
+          ctx.stroke();
+        }
+      });
+
+      ctx.fillStyle = darkBg ? '#DCE6F0' : '#1A242B';
+      ctx.font = '600 10px ui-monospace, monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(id, x0 + cellW * 0.5, y0 + cellH - 10);
+    });
+  }, [tab, darkBg, showAnchors, propAtlasVersion]);
 
   useEffect(() => {
     if (!animateWalk && tab !== 'monsters') return;
@@ -587,6 +666,16 @@ export const DevSpritePreview: React.FC<DevSpritePreviewProps> = ({ onClose }) =
               Staf &amp; Pesakit Klinik
             </button>
             <button
+              onClick={() => setTab('props')}
+              className={`px-3 py-1.5 text-xs font-bold rounded-lg cursor-pointer ${
+                tab === 'props'
+                  ? 'bg-[#1D4E9E] text-white'
+                  : 'bg-[#F5F2EA] border border-[#CFCAC0] text-[#2A3842]'
+              }`}
+            >
+              Perabot Klinik (Depan/Belakang)
+            </button>
+            <button
               onClick={onClose}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-[#1A242B] text-white rounded-lg hover:bg-[#2C3A45] cursor-pointer"
             >
@@ -596,7 +685,39 @@ export const DevSpritePreview: React.FC<DevSpritePreviewProps> = ({ onClose }) =
           </div>
         </div>
 
-        {tab === 'monsters' ? (
+        {tab === 'props' ? (
+          <>
+            <div className="px-5 py-3 border-b border-[#DED9CC] bg-[#F5F2EA] flex flex-wrap items-center gap-2.5 text-xs">
+              <button
+                onClick={() => setDarkBg((v) => !v)}
+                className={`px-2.5 py-1 rounded font-semibold cursor-pointer ${
+                  darkBg ? 'bg-[#18222C] text-white' : 'bg-white border border-[#CFCAC0] text-[#2A3842]'
+                }`}
+              >
+                Latar: {darkBg ? 'Gelap (Uji Matte)' : 'Terang (Klinik)'}
+              </button>
+              <button
+                onClick={() => setShowAnchors((v) => !v)}
+                className={`px-2.5 py-1 rounded font-semibold cursor-pointer ${
+                  showAnchors ? 'bg-[#1F6E61] text-white' : 'bg-white border border-[#CFCAC0] text-[#2A3842]'
+                }`}
+              >
+                Titik Sauh Tanah: {showAnchors ? 'Aktif' : 'Padam'}
+              </button>
+              <span className="text-[#5A6A74]">
+                Kiri setiap petak: Hadapan (biru) · Kanan setiap petak: Belakang (kuning)
+              </span>
+            </div>
+            <div className="p-5">
+              <canvas
+                ref={propsCanvasRef}
+                width={1080}
+                height={640}
+                className="w-full h-auto rounded-xl border border-black/10 block"
+              />
+            </div>
+          </>
+        ) : tab === 'monsters' ? (
           <>
             <div className="px-5 py-3 border-b border-[#DED9CC] bg-[#F5F2EA] flex flex-wrap items-center gap-2.5 text-xs">
               <button

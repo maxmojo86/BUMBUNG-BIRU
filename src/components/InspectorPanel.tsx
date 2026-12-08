@@ -21,17 +21,21 @@ import {
   getRoomFixtureStatus,
 } from '../sim/mapBuilder';
 import { normalizeMalayDisplayText } from '../sim/locale';
+import { getPatientWaitingReasonBm } from '../sim/classicTutorial';
 import { getTile } from '../sim/pathfinding';
 import { isPatientSuccessfullyRecovered, resolvePatientAppearance } from '../render/cosmetics';
 import { MALADY_META } from '../render/spriteManifest';
 import { SelectionState } from '../render/isoRenderer';
 import { FixtureKind, LedgerCategory, SimCommand, SimState } from '../sim/types';
 import { EFFECT_TYPE_LABELS, getUpgradeEntry, MALADY_SHORT_NAMES } from '../sim/upgrades';
+import { THEME_PALETTE, VisualTheme } from '../ui/theme';
 import { DrawerMode } from './BuildToolbar';
 import { BiusCommandDrawer } from './BiusCommandDrawer';
+import { AtlasButton, AtlasProgressBar } from './SkinnedUi';
 import { UpgradesAndProgramsDrawer } from './UpgradesAndProgramsDrawer';
 
 interface InspectorPanelProps {
+  theme: VisualTheme;
   state: SimState;
   drawer: DrawerMode;
   selection: SelectionState;
@@ -73,6 +77,7 @@ const STAFF_STATE_LABELS: Record<string, string> = {
 };
 
 export const InspectorPanel: React.FC<InspectorPanelProps> = ({
+  theme,
   state,
   drawer,
   selection,
@@ -82,6 +87,8 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   onOpenStaffDrawer,
   onCommand,
 }) => {
+  const pal = THEME_PALETTE[theme];
+  const isBius = pal.isBius;
   const showDrawer = drawer !== 'none';
   const hasTileFlood =
     selection.kind === 'tile' &&
@@ -98,10 +105,14 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   if (!showDrawer && !showSelection) return null;
 
   return (
-    <aside className="pointer-events-auto fixed right-4 top-20 bottom-24 z-20 w-80 bg-[#F7F5EF]/96 backdrop-blur-sm border border-[#CFCAC0] rounded-xl shadow-sm flex flex-col overflow-hidden">
+    <aside
+      data-ui-theme={theme}
+      className={`pointer-events-auto fixed right-3 sm:right-4 top-20 bottom-24 z-20 w-80 max-w-[calc(100vw-1.5rem)] backdrop-blur-sm border rounded-xl shadow-sm flex flex-col overflow-hidden ui-theme-transition ${pal.panelSurface}`}
+    >
       {/* Upgrades Catalogue & Clinic Funding Programs Drawers */}
       {(drawer === 'upgrades' || drawer === 'programs') && (
         <UpgradesAndProgramsDrawer
+          theme={theme}
           mode={drawer}
           state={state}
           onClose={onClose}
@@ -113,6 +124,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
       {/* Unit Tindak Balas BIUS Command Drawer */}
       {drawer === 'bius' && (
         <BiusCommandDrawer
+          theme={theme}
           state={state}
           onClose={onClose}
           onOpenStaffDrawer={onOpenStaffDrawer}
@@ -123,19 +135,20 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
       {/* Staff & Relief Roster Drawer */}
       {drawer === 'staff' && (
         <>
-          <div className="px-4 py-3 border-b border-[#DED9CC] flex items-center justify-between">
-            <h2 className="font-display font-bold text-sm text-[#143672]">Staf &amp; Gantian</h2>
+          <div className={`px-4 py-3 border-b flex items-center justify-between ${pal.borderSubtle}`}>
+            <h2 className={`font-display font-bold text-sm ${pal.titleText}`}>Staf &amp; Gantian</h2>
             <button
+              type="button"
               onClick={onClose}
               aria-label="Tutup panel staf"
-              className="p-1 text-[#5E6E78] hover:text-[#1A242B] rounded cursor-pointer"
+              className={`p-1 rounded cursor-pointer ${pal.mutedText} hover:opacity-100`}
             >
               <X className="w-4 h-4" />
             </button>
           </div>
           <div className="flex-1 overflow-y-auto p-4 space-y-5">
             <section className="space-y-2.5">
-              <div className="text-xs font-semibold text-[#5A6A74]">
+              <div className={`text-xs font-semibold ${pal.mutedText}`}>
                 Pasukan Bertugas ({state.staff.length})
               </div>
               {state.staff.map((st) => {
@@ -148,37 +161,38 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 return (
                   <div
                     key={st.id}
-                    className="p-3 bg-white border border-[#DED9CC] rounded-lg space-y-2"
+                    className={`p-3 border rounded-lg space-y-2 ${pal.cardSurface}`}
                   >
                     <div className="flex items-start justify-between gap-2">
                       <button
+                        type="button"
                         onClick={() => onSelect({ kind: 'staff', id: st.id })}
                         className="text-left cursor-pointer hover:underline"
                       >
-                        <div className="text-xs font-bold text-[#1A242B]">{st.name}</div>
-                        <div className="text-[11px] text-[#5E6E78]">
+                        <div className="text-xs font-bold">{st.name}</div>
+                        <div className={`text-[11px] ${pal.mutedText}`}>
                           {ROLE_SHORT_LABELS[st.role]} · {STAFF_STATE_LABELS[st.state]}
                         </div>
                       </button>
                       <span
                         className={`font-mono text-[11px] font-semibold tabular-nums ${
-                          st.fatigue >= 75 ? 'text-[#C0392B]' : 'text-[#4A5A64]'
+                          st.fatigue >= 75 ? pal.dangerText : pal.mutedText
                         }`}
                       >
                         Lesu {Math.round(st.fatigue)}%
                       </span>
                     </div>
 
-                    <div className="text-[11px] text-[#4A5A64]">
+                    <div className={`text-[11px] ${pal.bodyText}`}>
                       {room ? `Stesen: ${room.name}` : st.role === 'general' ? 'Rondaan & kebersihan' : 'Belum ditugaskan'}
                       {' · '}
-                      <span className="font-medium text-[#1D4E9E]">
+                      <span className={`font-medium ${pal.accentText}`}>
                         {getStaffAvailabilityText(state, st)}
                       </span>
                     </div>
 
                     {st.pendingAssignedRoomId && (
-                      <div className="text-[11px] text-[#1D4E9E] font-medium">
+                      <div className={`text-[11px] font-medium ${pal.accentText}`}>
                         Pertukaran stesen dijadualkan selepas rawatan tamat.
                       </div>
                     )}
@@ -195,7 +209,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                               roomId: e.target.value === '' ? null : e.target.value,
                             })
                           }
-                          className="flex-1 text-[11px] px-2 py-1 bg-[#F7F5EF] border border-[#CFCAC0] rounded text-[#1A242B]"
+                          className={`flex-1 text-[11px] px-2 py-1 border rounded ${pal.inputBg}`}
                         >
                           <option value="">Tiada Stesen</option>
                           {eligibleRooms.map((r) => (
@@ -208,6 +222,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
 
                       {st.onBreak ? (
                         <button
+                          type="button"
                           onClick={() => onCommand({ type: 'END_STAFF_BREAK', staffId: st.id })}
                           className="px-2 py-1 text-[11px] font-semibold bg-[#1F6E61] text-white rounded hover:bg-[#17554B] whitespace-nowrap cursor-pointer"
                         >
@@ -215,8 +230,9 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                         </button>
                       ) : (
                         <button
+                          type="button"
                           onClick={() => onCommand({ type: 'SEND_STAFF_BREAK', staffId: st.id })}
-                          className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold bg-[#ECE8DD] hover:bg-[#DFD9C9] text-[#2A3842] rounded whitespace-nowrap cursor-pointer"
+                          className={`inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold rounded border whitespace-nowrap cursor-pointer ${pal.tabInactive}`}
                         >
                           <Coffee className="w-3 h-3" />
                           Rehat
@@ -229,8 +245,8 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
             </section>
 
             {/* Relief Hire Roster */}
-            <section className="space-y-2.5 pt-2 border-t border-[#DED9CC]">
-              <div className="text-xs font-semibold text-[#5A6A74]">
+            <section className={`space-y-2.5 pt-2 border-t ${pal.borderSubtle}`}>
+              <div className={`text-xs font-semibold ${pal.mutedText}`}>
                 Senarai Staf Gantian (Bayaran bagi Satu Syif)
               </div>
               {state.reliefRoster.map((cand) => {
@@ -239,35 +255,33 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                   <div
                     key={cand.id}
                     className={`p-3 border rounded-lg space-y-1.5 ${
-                      cand.hired ? 'bg-[#EFECE4] border-[#DCD7CA] opacity-70' : 'bg-white border-[#DED9CC]'
+                      cand.hired ? `${pal.cardMutedSurface} opacity-75` : pal.cardSurface
                     }`}
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div>
-                        <div className="text-xs font-bold text-[#1A242B]">{cand.name}</div>
-                        <div className="text-[11px] text-[#5E6E78]">{ROLE_LABELS[cand.role]}</div>
+                        <div className="text-xs font-bold">{cand.name}</div>
+                        <div className={`text-[11px] ${pal.mutedText}`}>{ROLE_LABELS[cand.role]}</div>
                       </div>
-                      <span className="font-mono text-xs font-semibold text-[#1D4E9E] tabular-nums whitespace-nowrap">
+                      <span className={`font-mono text-xs font-semibold tabular-nums whitespace-nowrap ${pal.accentText}`}>
                         RM {cand.hireCost}
                       </span>
                     </div>
-                    <p className="text-[11px] text-[#4A5A64] leading-snug">{cand.trait}</p>
+                    <p className={`text-[11px] leading-snug ${pal.bodyText}`}>{cand.trait}</p>
                     <div className="pt-1">
                       {cand.hired ? (
-                        <span className="text-[11px] font-semibold text-[#1F6E61]">Sudah Dilantik</span>
+                        <span className={`text-[11px] font-semibold ${pal.positiveText}`}>Sudah Dilantik</span>
                       ) : (
-                        <button
+                        <AtlasButton
+                          theme={theme}
+                          skin="primary"
                           disabled={!canAfford}
                           onClick={() => onCommand({ type: 'HIRE_RELIEF', candidateId: cand.id })}
-                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded transition-colors cursor-pointer ${
-                            canAfford
-                              ? 'bg-[#1D4E9E] hover:bg-[#163D7D] text-white'
-                              : 'bg-[#DFD9C9] text-[#7D8A94] cursor-not-allowed'
-                          }`}
+                          className="!min-h-[32px] !py-1"
                         >
                           <UserPlus className="w-3.5 h-3.5" />
                           Lantik Gantian
-                        </button>
+                        </AtlasButton>
                       )}
                     </div>
                   </div>
@@ -281,12 +295,13 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
       {/* Ledger Drawer */}
       {drawer === 'ledger' && (
         <>
-          <div className="px-4 py-3 border-b border-[#DED9CC] flex items-center justify-between">
-            <h2 className="font-display font-bold text-sm text-[#143672]">Lejar Peruntukan (RM)</h2>
+          <div className={`px-4 py-3 border-b flex items-center justify-between ${pal.borderSubtle}`}>
+            <h2 className={`font-display font-bold text-sm ${pal.titleText}`}>Lejar Peruntukan (RM)</h2>
             <button
+              type="button"
               onClick={onClose}
               aria-label="Tutup lejar"
-              className="p-1 text-[#5E6E78] hover:text-[#1A242B] rounded cursor-pointer"
+              className={`p-1 rounded cursor-pointer ${pal.mutedText} hover:opacity-100`}
             >
               <X className="w-4 h-4" />
             </button>
@@ -305,32 +320,32 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 .reduce((a, b) => a - b.amount, 0);
               return (
                 <>
-                  <div className="grid grid-cols-2 gap-3 pb-3 border-b border-[#DED9CC]">
+                  <div className={`grid grid-cols-2 gap-3 pb-3 border-b ${pal.borderSubtle}`}>
                     <div>
-                      <div className="text-[11px] text-[#5E6E78]">Tunai Semasa</div>
+                      <div className={`text-[11px] ${pal.mutedText}`}>Tunai Semasa</div>
                       <div
                         className={`font-mono text-base font-bold tabular-nums ${
-                          state.cash < 0 ? 'text-[#C0392B]' : 'text-[#143672]'
+                          state.cash < 0 ? pal.dangerText : pal.titleText
                         }`}
                       >
                         RM {state.cash.toLocaleString('en-MY')}
                       </div>
                     </div>
                     <div>
-                      <div className="text-[11px] text-[#5E6E78]">Hasil Belum Diterima</div>
-                      <div className="font-mono text-base font-bold tabular-nums text-[#1F6E61]">
+                      <div className={`text-[11px] ${pal.mutedText}`}>Hasil Belum Diterima</div>
+                      <div className={`font-mono text-base font-bold tabular-nums ${pal.positiveText}`}>
                         +RM {pendingRm.toLocaleString('en-MY')}
                       </div>
                     </div>
                     <div>
-                      <div className="text-[11px] text-[#5E6E78]">Jumlah Dibelanja</div>
-                      <div className="font-mono text-xs font-semibold tabular-nums text-[#8E251B]">
+                      <div className={`text-[11px] ${pal.mutedText}`}>Jumlah Dibelanja</div>
+                      <div className={`font-mono text-xs font-semibold tabular-nums ${pal.dangerText}`}>
                         -RM {totalSpent.toLocaleString('en-MY')}
                       </div>
                     </div>
                     <div>
-                      <div className="text-[11px] text-[#5E6E78]">Hasil Diterima</div>
-                      <div className="font-mono text-xs font-semibold tabular-nums text-[#1F6E61]">
+                      <div className={`text-[11px] ${pal.mutedText}`}>Hasil Diterima</div>
+                      <div className={`font-mono text-xs font-semibold tabular-nums ${pal.positiveText}`}>
                         +RM {totalIncomeReceived.toLocaleString('en-MY')}
                       </div>
                     </div>
@@ -346,8 +361,8 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                         .reduce((a, b) => a - b.amount, 0);
                       return (
                         <div key={cat} className="flex items-center justify-between">
-                          <span className="text-[#4A5A64]">{CATEGORY_LABELS[cat]}</span>
-                          <span className="font-mono font-semibold tabular-nums text-[#1A242B]">
+                          <span className={pal.bodyText}>{CATEGORY_LABELS[cat]}</span>
+                          <span className="font-mono font-semibold tabular-nums">
                             RM {spent.toLocaleString('en-MY')}
                           </span>
                         </div>
@@ -358,25 +373,23 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
               );
             })()}
 
-            <div className="border-t border-[#DED9CC] pt-3 space-y-2">
-              <div className="text-xs font-semibold text-[#5A6A74]">Rekod Transaksi</div>
+            <div className={`border-t pt-3 space-y-2 ${pal.borderSubtle}`}>
+              <div className={`text-xs font-semibold ${pal.mutedText}`}>Rekod Transaksi</div>
               <div className="space-y-1.5">
                 {[...state.ledger].reverse().map((entry) => (
                   <div
                     key={entry.id}
-                    className="flex items-start justify-between gap-2 text-[11px] py-1 border-b border-[#EAE5D8] last:border-0"
+                    className={`flex items-start justify-between gap-2 text-[11px] py-1 border-b last:border-0 ${pal.borderSubtle}`}
                   >
                     <div className="min-w-0">
-                      <div className="text-[#1A242B] truncate">
-                        {normalizeMalayDisplayText(entry.label)}
-                      </div>
-                      <div className="font-mono text-[10px] text-[#6E7E88] tabular-nums">
+                      <div className="truncate">{normalizeMalayDisplayText(entry.label)}</div>
+                      <div className={`font-mono text-[10px] tabular-nums ${pal.mutedText}`}>
                         {formatGameClock(entry.tick)}
                       </div>
                     </div>
                     <span
                       className={`font-mono font-semibold tabular-nums whitespace-nowrap ${
-                        entry.amount >= 0 ? 'text-[#1F6E61]' : 'text-[#8E251B]'
+                        entry.amount >= 0 ? pal.positiveText : pal.dangerText
                       }`}
                     >
                       {entry.amount >= 0 ? `+RM ${entry.amount}` : `-RM ${Math.abs(entry.amount)}`}
@@ -392,36 +405,35 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
       {/* Alerts & PA Log Drawer */}
       {drawer === 'alerts' && (
         <>
-          <div className="px-4 py-3 border-b border-[#DED9CC] flex items-center justify-between">
-            <h2 className="font-display font-bold text-sm text-[#143672]">Amaran &amp; Pengumuman PA</h2>
+          <div className={`px-4 py-3 border-b flex items-center justify-between ${pal.borderSubtle}`}>
+            <h2 className={`font-display font-bold text-sm ${pal.titleText}`}>Amaran &amp; Pengumuman PA</h2>
             <button
+              type="button"
               onClick={onClose}
               aria-label="Tutup amaran"
-              className="p-1 text-[#5E6E78] hover:text-[#1A242B] rounded cursor-pointer"
+              className={`p-1 rounded cursor-pointer ${pal.mutedText} hover:opacity-100`}
             >
               <X className="w-4 h-4" />
             </button>
           </div>
           <div className="flex-1 overflow-y-auto p-4 space-y-4">
             <div className="space-y-2">
-              <div className="text-xs font-semibold text-[#5A6A74]">Amaran Operasi</div>
+              <div className={`text-xs font-semibold ${pal.mutedText}`}>Amaran Operasi</div>
               {state.alerts.length === 0 ? (
-                <p className="text-xs text-[#6B7A84]">Tiada amaran setakat ini.</p>
+                <p className={`text-xs ${pal.mutedText}`}>Tiada amaran setakat ini.</p>
               ) : (
                 state.alerts.map((al) => (
                   <div
                     key={al.id}
-                    className="p-2.5 bg-white border border-[#DED9CC] rounded-lg text-xs space-y-1"
+                    className={`p-2.5 border rounded-lg text-xs space-y-1 ${pal.cardSurface}`}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-semibold text-[#1A242B]">
-                        {normalizeMalayDisplayText(al.title)}
-                      </span>
-                      <span className="font-mono text-[10px] text-[#6E7E88] tabular-nums">
+                      <span className="font-semibold">{normalizeMalayDisplayText(al.title)}</span>
+                      <span className={`font-mono text-[10px] tabular-nums ${pal.mutedText}`}>
                         {formatGameClock(al.tick)}
                       </span>
                     </div>
-                    <p className="text-[11px] text-[#4A5A64] leading-snug">
+                    <p className={`text-[11px] leading-snug ${pal.bodyText}`}>
                       {normalizeMalayDisplayText(al.detail)}
                     </p>
                   </div>
@@ -429,14 +441,14 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
               )}
             </div>
 
-            <div className="space-y-2 border-t border-[#DED9CC] pt-3">
-              <div className="text-xs font-semibold text-[#5A6A74]">Log Sistem PA</div>
+            <div className={`space-y-2 border-t pt-3 ${pal.borderSubtle}`}>
+              <div className={`text-xs font-semibold ${pal.mutedText}`}>Log Sistem PA</div>
               {[...state.paLog].reverse().map((pa) => (
-                <div key={pa.id} className="text-[11px] py-1.5 border-b border-[#EAE5D8] last:border-0">
-                  <span className="font-mono text-[10px] text-[#1D4E9E] mr-2 tabular-nums">
+                <div key={pa.id} className={`text-[11px] py-1.5 border-b last:border-0 ${pal.borderSubtle}`}>
+                  <span className={`font-mono text-[10px] mr-2 tabular-nums ${pal.accentText}`}>
                     {formatGameClock(pa.tick)}
                   </span>
-                  <span className="text-[#2A3842]">{normalizeMalayDisplayText(pa.text)}</span>
+                  <span className={pal.bodyText}>{normalizeMalayDisplayText(pa.text)}</span>
                 </div>
               ))}
             </div>
@@ -470,19 +482,29 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
           ? state.patients.find((p) => p.id === room.secondaryPatientId)
           : null;
 
+        const primaryPct =
+          room.serviceDurationTicks > 0
+            ? Math.min(100, (room.serviceProgressTicks / room.serviceDurationTicks) * 100)
+            : 0;
+        const secondaryPct =
+          room.secondaryDurationTicks > 0
+            ? Math.min(100, (room.secondaryProgressTicks / room.secondaryDurationTicks) * 100)
+            : 0;
+
         return (
           <>
-            <div className="px-4 py-3 border-b border-[#DED9CC] flex items-center justify-between">
+            <div className={`px-4 py-3 border-b flex items-center justify-between ${pal.borderSubtle}`}>
               <div>
-                <h2 className="font-display font-bold text-sm text-[#143672]">{room.name}</h2>
-                <div className="text-[11px] text-[#5E6E78]">
+                <h2 className={`font-display font-bold text-sm ${pal.titleText}`}>{room.name}</h2>
+                <div className={`text-[11px] ${pal.mutedText}`}>
                   {def.fullLabel} · {room.w}×{room.h} petak
                 </div>
               </div>
               <button
+                type="button"
                 onClick={onClose}
                 aria-label="Tutup pemeriksa bilik"
-                className="p-1 text-[#5E6E78] hover:text-[#1A242B] rounded cursor-pointer"
+                className={`p-1 rounded cursor-pointer ${pal.mutedText} hover:opacity-100`}
               >
                 <X className="w-4 h-4" />
               </button>
@@ -490,38 +512,34 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
 
             <div className="flex-1 overflow-y-auto p-4 space-y-4 text-xs">
               {/* Status & Bottleneck Classification */}
-              <div className="p-3 bg-white border border-[#DED9CC] rounded-lg space-y-1.5">
+              <div className={`p-3 border rounded-lg space-y-1.5 ${pal.cardSurface}`}>
                 <div className="flex items-center justify-between">
-                  <span className="text-[#5E6E78]">Status Bilik</span>
-                  <span
-                    className={`font-semibold ${
-                      rd.operational ? 'text-[#1F6E61]' : 'text-[#C0392B]'
-                    }`}
-                  >
+                  <span className={pal.mutedText}>Status Bilik</span>
+                  <span className={`font-semibold ${rd.operational ? pal.positiveText : pal.dangerText}`}>
                     {rd.operational ? 'Beroperasi' : 'Belum Sedia'}
                   </span>
                 </div>
                 <div className="flex items-center justify-between text-[11px]">
-                  <span className="text-[#5E6E78]">Punca Kesesakan</span>
+                  <span className={pal.mutedText}>Punca Kesesakan</span>
                   <span
                     className={`font-semibold ${
                       bottleneck.category === 'ok'
-                        ? 'text-[#1F6E61]'
+                        ? pal.positiveText
                         : bottleneck.category === 'staff'
-                          ? 'text-[#C0392B]'
+                          ? pal.dangerText
                           : bottleneck.category === 'equipment'
-                            ? 'text-[#B86512]'
-                            : 'text-[#1D4E9E]'
+                            ? pal.warnText
+                            : pal.accentText
                     }`}
                   >
                     {bottleneck.label}
                   </span>
                 </div>
-                <div className="text-[11px] text-[#2A3842] leading-snug">
+                <div className={`text-[11px] leading-snug ${pal.bodyText}`}>
                   {bottleneck.detail}
                 </div>
                 {rd.missingFixtures.length > 0 && (
-                  <div className="text-[11px] text-[#B84A24] pt-1">
+                  <div className={`text-[11px] pt-1 ${pal.warnText}`}>
                     Perabot wajib diperlukan:{' '}
                     {rd.missingFixtures.map((k) => FIXTURE_DEFS[k].label).join(', ')}
                   </div>
@@ -531,7 +549,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
               {/* Installed Room Upgrades & Specialist/Combo Equipment */}
               {roomUpgrades.length > 0 && (
                 <div className="space-y-2">
-                  <div className="font-semibold text-[#4A5A64]">
+                  <div className={`font-semibold ${pal.mutedText}`}>
                     Naik Taraf &amp; Peralatan ({roomUpgrades.length})
                   </div>
                   {roomUpgrades.map((fx) => {
@@ -544,41 +562,40 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                     return (
                       <div
                         key={fx.id}
-                        className="p-2.5 bg-white border border-[#DED9CC] rounded-lg space-y-1 text-[11px]"
+                        className={`p-2.5 border rounded-lg space-y-1 text-[11px] ${pal.cardSurface}`}
                       >
                         <div className="flex items-start justify-between gap-2">
-                          <span className="font-semibold text-[#1A242B] leading-snug">
-                            {upg.label}
-                          </span>
+                          <span className="font-semibold leading-snug">{upg.label}</span>
                           <span
                             className={`font-semibold whitespace-nowrap shrink-0 ${
                               fStatus.code === 'in_use' || fStatus.code === 'active'
-                                ? 'text-[#1F6E61]'
+                                ? pal.positiveText
                                 : fStatus.code === 'out_of_stock'
-                                  ? 'text-[#B86512]'
-                                  : 'text-[#C0392B]'
+                                  ? pal.warnText
+                                  : pal.dangerText
                             }`}
                           >
                             {fStatus.label}
                           </span>
                         </div>
-                        <div className="text-[#4A5A64]">
+                        <div className={pal.bodyText}>
                           {EFFECT_TYPE_LABELS[upg.effectType]} · {upg.effectSummary}
                         </div>
-                        <div className="text-[#5E6E78]">{upg.eligibilityText}</div>
+                        <div className={pal.mutedText}>{upg.eligibilityText}</div>
                         {hasStockTrack && (
-                          <div className="pt-1 flex items-center justify-between gap-2 border-t border-[#EAE5D8]">
-                            <span className="font-mono tabular-nums text-[#2A3842]">
+                          <div className={`pt-1 flex items-center justify-between gap-2 border-t ${pal.borderSubtle}`}>
+                            <span className="font-mono tabular-nums">
                               Stok: {curStock}/{maxStock}
                             </span>
                             {curStock < maxStock && (
                               <button
+                                type="button"
                                 disabled={afterRestock < 0}
                                 onClick={() => onCommand({ type: 'RESTOCK_FIXTURE', fixtureId: fx.id })}
                                 className={`inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-semibold rounded cursor-pointer ${
                                   afterRestock >= 0
                                     ? 'bg-[#1F6E61] hover:bg-[#17554B] text-white'
-                                    : 'bg-[#E5E0D3] text-[#8E9AA2] cursor-not-allowed'
+                                    : 'bg-[#CBD5E1]/30 text-[#8E9AA2] cursor-not-allowed'
                                 }`}
                               >
                                 <PackagePlus className="w-3 h-3" />
@@ -596,21 +613,22 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
               {/* Staff assignment */}
               {room.kind !== 'staff_rest' && (
                 <div className="space-y-2">
-                  <div className="font-semibold text-[#4A5A64]">Staf Ditugaskan</div>
+                  <div className={`font-semibold ${pal.mutedText}`}>Staf Ditugaskan</div>
                   {assignedStaff.length === 0 ? (
-                    <div className="text-[11px] text-[#B84A24]">Tiada staf ditugaskan.</div>
+                    <div className={`text-[11px] ${pal.warnText}`}>Tiada staf ditugaskan.</div>
                   ) : (
                     assignedStaff.map((st) => (
                       <div
                         key={st.id}
-                        className="p-2.5 bg-white border border-[#DED9CC] rounded-lg flex items-center justify-between gap-2"
+                        className={`p-2.5 border rounded-lg flex items-center justify-between gap-2 ${pal.cardSurface}`}
                       >
                         <button
+                          type="button"
                           onClick={() => onSelect({ kind: 'staff', id: st.id })}
                           className="text-left hover:underline cursor-pointer"
                         >
-                          <div className="font-semibold text-[#1A242B]">{st.name}</div>
-                          <div className="text-[11px] text-[#5E6E78]">
+                          <div className="font-semibold">{st.name}</div>
+                          <div className={`text-[11px] ${pal.mutedText}`}>
                             Lesu {Math.round(st.fatigue)}% · {getStaffAvailabilityText(state, st)}
                           </div>
                         </button>
@@ -620,7 +638,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
 
                   {eligibleStaff.length > 0 && (
                     <div className="pt-1">
-                      <label className="block text-[11px] text-[#5E6E78] mb-1">
+                      <label className={`block text-[11px] mb-1 ${pal.mutedText}`}>
                         Tugaskan / Pindah Staf Berkelayakan
                       </label>
                       <select
@@ -634,7 +652,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                             });
                           }
                         }}
-                        className="w-full px-2.5 py-1.5 text-xs bg-white border border-[#CFCAC0] rounded-md text-[#1A242B]"
+                        className={`w-full px-2.5 py-1.5 text-xs border rounded-md ${pal.inputBg}`}
                       >
                         <option value="">-- Pilih staf --</option>
                         {eligibleStaff.map((s) => (
@@ -651,77 +669,63 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
               {/* Active Patient(s) */}
               {room.kind !== 'staff_rest' && (
                 <div className="space-y-1.5">
-                  <div className="font-semibold text-[#4A5A64]">
+                  <div className={`font-semibold ${pal.mutedText}`}>
                     {room.kind === 'observation' && secondaryPatient
                       ? 'Pesakit Dipantau (2 Tempat)'
                       : 'Pesakit Semasa'}
                   </div>
                   {activePatient ? (
                     <button
+                      type="button"
                       onClick={() => onSelect({ kind: 'patient', id: activePatient.id })}
-                      className="w-full text-left p-2.5 bg-white border border-[#DED9CC] hover:border-[#1D4E9E] rounded-lg space-y-1.5 cursor-pointer"
+                      className={`w-full text-left p-2.5 border rounded-lg space-y-1.5 cursor-pointer hover:border-[#38BDF8] ${pal.cardSurface}`}
                     >
                       <div className="flex items-center justify-between">
-                        <span className="font-semibold text-[#1A242B]">
+                        <span className="font-semibold">
                           #{activePatient.queueNumber} {activePatient.name}
                         </span>
-                        <span className="font-mono text-[11px] text-[#1F6E61] tabular-nums">
-                          {room.serviceDurationTicks > 0
-                            ? Math.round((room.serviceProgressTicks / room.serviceDurationTicks) * 100)
-                            : 0}
-                          %
+                        <span className={`font-mono text-[11px] tabular-nums ${pal.positiveText}`}>
+                          {Math.round(primaryPct)}%
                         </span>
                       </div>
                       {activePatient.treatmentNotice && (
-                        <div className="text-[10px] font-medium text-[#1D4E9E]">
+                        <div className={`text-[10px] font-medium ${pal.accentText}`}>
                           {activePatient.treatmentNotice}
                         </div>
                       )}
-                      <div className="h-1.5 w-full bg-[#E6E1D5] rounded-full overflow-hidden">
-                        <div
-                          className={room.activeUsedCombined ? 'h-full bg-[#7B4FA3]' : 'h-full bg-[#1F6E61]'}
-                          style={{
-                            width: `${
-                              room.serviceDurationTicks > 0
-                                ? Math.min(100, (room.serviceProgressTicks / room.serviceDurationTicks) * 100)
-                                : 0
-                            }%`,
-                          }}
-                        />
-                      </div>
+                      <AtlasProgressBar
+                        theme={theme}
+                        percent={primaryPct}
+                        tone={room.activeUsedCombined ? 'purple' : 'positive'}
+                        heightPx={12}
+                        ariaLabel="Kemajuan rawatan pesakit semasa"
+                      />
                     </button>
                   ) : !secondaryPatient ? (
-                    <div className="text-[11px] text-[#6E7E88]">Kosong</div>
+                    <div className={`text-[11px] ${pal.mutedText}`}>Kosong</div>
                   ) : null}
 
                   {secondaryPatient && (
                     <button
+                      type="button"
                       onClick={() => onSelect({ kind: 'patient', id: secondaryPatient.id })}
-                      className="w-full text-left p-2.5 bg-white border border-[#C6D8EB] hover:border-[#1D4E9E] rounded-lg space-y-1.5 cursor-pointer"
+                      className={`w-full text-left p-2.5 border rounded-lg space-y-1.5 cursor-pointer ${pal.cardSurface}`}
                     >
                       <div className="flex items-center justify-between">
-                        <span className="font-semibold text-[#1A242B]">
+                        <span className="font-semibold">
                           #{secondaryPatient.queueNumber} {secondaryPatient.name} (Kerusi 2)
                         </span>
-                        <span className="font-mono text-[11px] text-[#1D4E9E] tabular-nums">
-                          {room.secondaryDurationTicks > 0
-                            ? Math.round((room.secondaryProgressTicks / room.secondaryDurationTicks) * 100)
-                            : 0}
-                          %
+                        <span className={`font-mono text-[11px] tabular-nums ${pal.accentText}`}>
+                          {Math.round(secondaryPct)}%
                         </span>
                       </div>
-                      <div className="h-1.5 w-full bg-[#E6E1D5] rounded-full overflow-hidden">
-                        <div
-                          className="h-full bg-[#2B6CB0]"
-                          style={{
-                            width: `${
-                              room.secondaryDurationTicks > 0
-                                ? Math.min(100, (room.secondaryProgressTicks / room.secondaryDurationTicks) * 100)
-                                : 0
-                            }%`,
-                          }}
-                        />
-                      </div>
+                      <AtlasProgressBar
+                        theme={theme}
+                        percent={secondaryPct}
+                        tone="accent"
+                        heightPx={12}
+                        ariaLabel="Kemajuan pemerhatian kerusi kedua"
+                      />
                     </button>
                   )}
                 </div>
@@ -729,20 +733,21 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
 
               {/* Waiting & Inbound Queues */}
               {room.kind !== 'staff_rest' && (
-                <div className="grid grid-cols-2 gap-3 pt-1 border-t border-[#DED9CC]">
+                <div className={`grid grid-cols-2 gap-3 pt-1 border-t ${pal.borderSubtle}`}>
                   <div className="space-y-1.5">
-                    <div className="text-[11px] font-semibold text-[#4A5A64]">
+                    <div className={`text-[11px] font-semibold ${pal.mutedText}`}>
                       Menunggu ({queuedPatients.length})
                     </div>
                     {queuedPatients.length === 0 ? (
-                      <div className="text-[11px] text-[#7B8A94]">Tiada</div>
+                      <div className={`text-[11px] ${pal.mutedText}`}>Tiada</div>
                     ) : (
                       queuedPatients.map((p) =>
                         p ? (
                           <button
                             key={p.id}
+                            type="button"
                             onClick={() => onSelect({ kind: 'patient', id: p.id })}
-                            className="block w-full text-left text-[11px] text-[#1D4E9E] hover:underline truncate cursor-pointer"
+                            className={`block w-full text-left text-[11px] hover:underline truncate cursor-pointer ${pal.accentText}`}
                           >
                             #{p.queueNumber} {p.name}
                             {p.priority > 0 ? ' (SEGERA)' : ''}
@@ -753,18 +758,19 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                   </div>
 
                   <div className="space-y-1.5">
-                    <div className="text-[11px] font-semibold text-[#4A5A64]">
+                    <div className={`text-[11px] font-semibold ${pal.mutedText}`}>
                       Dalam Perjalanan ({inboundPatients.length})
                     </div>
                     {inboundPatients.length === 0 ? (
-                      <div className="text-[11px] text-[#7B8A94]">Tiada</div>
+                      <div className={`text-[11px] ${pal.mutedText}`}>Tiada</div>
                     ) : (
                       inboundPatients.map((p) =>
                         p ? (
                           <button
                             key={p.id}
+                            type="button"
                             onClick={() => onSelect({ kind: 'patient', id: p.id })}
-                            className="block w-full text-left text-[11px] text-[#4A5A64] hover:underline truncate cursor-pointer"
+                            className={`block w-full text-left text-[11px] hover:underline truncate cursor-pointer ${pal.bodyText}`}
                           >
                             #{p.queueNumber} {p.name}
                           </button>
@@ -777,8 +783,14 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
 
               {/* Deferred Furniture Edits */}
               {room.deferredEdits.length > 0 && (
-                <div className="p-2.5 bg-[#FEF8EC] border border-[#E0BE7E] rounded-lg space-y-1.5">
-                  <div className="text-[11px] font-semibold text-[#7A4B0A]">
+                <div
+                  className={`p-2.5 border rounded-lg space-y-1.5 ${
+                    isBius
+                      ? 'bg-[#2B200C] border-[#B45309] text-[#FDE68A]'
+                      : 'bg-[#FEF8EC] border-[#E0BE7E] text-[#7A4B0A]'
+                  }`}
+                >
+                  <div className="text-[11px] font-semibold">
                     Suntingan Tertangguh ({room.deferredEdits.length})
                   </div>
                   {room.deferredEdits.map((ed) => (
@@ -787,10 +799,11 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                         {FIXTURE_DEFS[ed.kind].shortLabel} (RM {ed.cost})
                       </span>
                       <button
+                        type="button"
                         onClick={() =>
                           onCommand({ type: 'CANCEL_DEFERRED_EDIT', roomId: room.id, editId: ed.id })
                         }
-                        className="text-[#8E251B] hover:underline inline-flex items-center gap-0.5 cursor-pointer"
+                        className={`hover:underline inline-flex items-center gap-0.5 cursor-pointer ${pal.dangerText}`}
                       >
                         <Trash2 className="w-3 h-3" />
                         Batal
@@ -802,17 +815,19 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
 
               {/* Room Close / Reopen Toggle */}
               {room.kind !== 'registration' && (
-                <div className="pt-2 border-t border-[#DED9CC] flex items-center justify-between">
-                  <span className="text-[11px] text-[#5E6E78] font-mono tabular-nums">
+                <div className={`pt-2 border-t flex items-center justify-between ${pal.borderSubtle}`}>
+                  <span className={`text-[11px] font-mono tabular-nums ${pal.mutedText}`}>
                     Diselesaikan: {room.totalServed}
                   </span>
-                  <button
+                  <AtlasButton
+                    theme={theme}
+                    skin="secondary"
                     onClick={() => onCommand({ type: 'TOGGLE_ROOM_CLOSED', roomId: room.id })}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-white hover:bg-[#ECE8DD] border border-[#CFCAC0] rounded-md text-[#1A242B] cursor-pointer"
+                    className="!min-h-[32px] !py-1"
                   >
                     {room.closed ? <Unlock className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
                     {room.closed ? 'Buka Semula' : 'Tutup Sementara'}
-                  </button>
+                  </AtlasButton>
                 </div>
               )}
             </div>
@@ -828,71 +843,92 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
         const nextService = p.route[p.routeIndex];
         const appearance = resolvePatientAppearance(state.seed, p.id, p.maladies);
         const recovered = isPatientSuccessfullyRecovered(p);
+        const patienceRatio = p.patience / Math.max(1, p.maxPatience);
         return (
           <>
-            <div className="px-4 py-3 border-b border-[#DED9CC] flex items-center justify-between">
+            <div className={`px-4 py-3 border-b flex items-center justify-between ${pal.borderSubtle}`}>
               <div>
-                <h2 className="font-display font-bold text-sm text-[#143672]">
+                <h2 className={`font-display font-bold text-sm ${pal.titleText}`}>
                   #{p.queueNumber} · {p.name}
                 </h2>
-                <div className="text-[11px] text-[#5E6E78] flex items-center gap-1.5">
+                <div className={`text-[11px] flex items-center gap-1.5 ${pal.mutedText}`}>
                   <span>Aliran {STREAM_LABELS[p.stream]}</span>
                   <span aria-hidden="true">·</span>
                   <span>{recovered ? 'Pulih & Discaj' : PATIENT_STATE_LABELS[p.state]}</span>
                   {p.stream === 'urgent' && (
                     <>
                       <span aria-hidden="true">·</span>
-                      <span className="font-bold text-[#C0392B]">SEGERA</span>
+                      <span className={`font-bold ${pal.dangerText}`}>SEGERA</span>
                     </>
                   )}
                 </div>
               </div>
               <button
+                type="button"
                 onClick={onClose}
                 aria-label="Tutup pemeriksa pesakit"
-                className="p-1 text-[#5E6E78] hover:text-[#1A242B] rounded cursor-pointer"
+                className={`p-1 rounded cursor-pointer ${pal.mutedText} hover:opacity-100`}
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
             <div className="flex-1 overflow-y-auto p-4 space-y-4 text-xs">
+              {/* Clear Patient Waiting & Current Station Readout */}
+              {(() => {
+                const waitInfo = getPatientWaitingReasonBm(state, p.id);
+                return (
+                  <div
+                    className={`p-3 border rounded-lg space-y-1 ${
+                      isBius
+                        ? 'bg-[#10273F] border-[#296394] text-[#E6F4FF]'
+                        : 'bg-[#EEF5FC] border-[#BCD2EB] text-[#143672]'
+                    }`}
+                  >
+                    <div className="text-[11px] font-bold">{waitInfo.headline}</div>
+                    {waitInfo.detail && (
+                      <div className={`text-[11px] leading-snug ${isBius ? 'text-[#B8D6EE]' : 'text-[#314A63]'}`}>
+                        {waitInfo.detail}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+
               {/* Fictional Malady / Kes Gabungan Treatment Requirements & Progress */}
-              <div className="p-3 bg-white border border-[#DED9CC] rounded-lg space-y-2">
+              <div className={`p-3 border rounded-lg space-y-2 ${pal.cardSurface}`}>
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] text-[#5E6E78]">
+                  <span className={`text-[11px] ${pal.mutedText}`}>
                     {appearance.isCombined ? 'Kes Gabungan' : 'Simptom Fiksyen'}
                   </span>
                   {recovered ? (
-                    <span className="text-[11px] font-semibold text-[#1F6E61]">
+                    <span className={`text-[11px] font-semibold ${pal.positiveText}`}>
                       Pulih ({MALADY_META[appearance.recoveredId].name})
                     </span>
                   ) : appearance.isCombined ? (
-                    <span className="text-[11px] font-semibold text-[#1D4E9E]">
+                    <span className={`text-[11px] font-semibold ${pal.accentText}`}>
                       {p.treatmentRouteMode === 'combined'
                         ? 'Rawatan Gabungan'
                         : 'Rawatan berperingkat'}
                     </span>
                   ) : null}
                 </div>
-                <div className="font-semibold text-[#1A242B]">
-                  {appearance.maladyNames.join(' + ')}
-                </div>
-                <div className="space-y-1 pt-1 border-t border-[#EAE5D8] text-[11px]">
+                <div className="font-semibold">{appearance.maladyNames.join(' + ')}</div>
+                <div className={`space-y-1 pt-1 border-t text-[11px] ${pal.borderSubtle}`}>
                   {p.treatmentReqs.map((req) => {
                     const isActiveNow = p.activeTreatmentMaladies.includes(req.malady);
                     return (
                       <div key={req.malady} className="flex items-center justify-between gap-2">
-                        <span className="text-[#2A3842] truncate">
+                        <span className={`truncate ${pal.bodyText}`}>
                           {MALADY_SHORT_NAMES[req.malady]}
                         </span>
                         <span
                           className={`inline-flex items-center gap-1 font-semibold shrink-0 ${
                             req.completed
-                              ? 'text-[#1F6E61]'
+                              ? pal.positiveText
                               : isActiveNow
-                                ? 'text-[#1D4E9E]'
-                                : 'text-[#6E7E88]'
+                                ? pal.accentText
+                                : pal.mutedText
                           }`}
                         >
                           {req.completed && <CheckCircle2 className="w-3 h-3" />}
@@ -903,52 +939,53 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                   })}
                 </div>
                 {p.treatmentNotice && (
-                  <div className="text-[11px] text-[#1D4E9E] font-medium pt-0.5">
+                  <div className={`text-[11px] font-medium pt-0.5 ${pal.accentText}`}>
                     Nota: {p.treatmentNotice}
                   </div>
                 )}
               </div>
 
-              <div className="grid grid-cols-2 gap-3 p-3 bg-white border border-[#DED9CC] rounded-lg">
+              <div className={`grid grid-cols-2 gap-3 p-3 border rounded-lg ${pal.cardSurface}`}>
                 <div>
-                  <div className="text-[11px] text-[#5E6E78]">Hentian Seterusnya</div>
-                  <div className="font-semibold text-[#1A242B] mt-0.5">
+                  <div className={`text-[11px] ${pal.mutedText}`}>Hentian Seterusnya</div>
+                  <div className="font-semibold mt-0.5">
                     {nextService ? SERVICE_LABELS[nextService] : 'Pintu Keluar'}
                   </div>
                 </div>
                 <div>
-                  <div className="text-[11px] text-[#5E6E78]">Masa Menunggu</div>
-                  <div className="font-mono font-semibold text-[#1A242B] tabular-nums mt-0.5">
+                  <div className={`text-[11px] ${pal.mutedText}`}>Masa Menunggu</div>
+                  <div className="font-mono font-semibold tabular-nums mt-0.5">
                     {waitMins} minit
                   </div>
                 </div>
               </div>
 
-              {/* Patience Bar */}
-              <div className="space-y-1">
+              {/* Patience Bar — Live AtlasProgressBar */}
+              <div className="space-y-1.5">
                 <div className="flex justify-between text-[11px]">
-                  <span className="text-[#5E6E78]">Kesabaran</span>
+                  <span className={pal.mutedText}>Kesabaran</span>
                   <span className="font-mono tabular-nums font-semibold">
-                    {Math.round((p.patience / p.maxPatience) * 100)}%
+                    {Math.round(patienceRatio * 100)}%
                   </span>
                 </div>
-                <div className="h-2 w-full bg-[#E5E0D3] rounded-full overflow-hidden">
-                  <div
-                    className={`h-full ${
-                      p.patience / p.maxPatience < 0.3
-                        ? 'bg-[#C0392B]'
-                        : p.patience / p.maxPatience < 0.6
-                        ? 'bg-[#D98218]'
-                        : 'bg-[#1F6E61]'
-                    }`}
-                    style={{ width: `${Math.max(0, (p.patience / p.maxPatience) * 100)}%` }}
-                  />
-                </div>
+                <AtlasProgressBar
+                  theme={theme}
+                  percent={patienceRatio * 100}
+                  tone={patienceRatio < 0.3 ? 'danger' : patienceRatio < 0.6 ? 'warning' : 'positive'}
+                  heightPx={13}
+                  ariaLabel="Tahap kesabaran pesakit"
+                />
               </div>
 
               {/* Delay Reason */}
               {p.delayReason && (
-                <div className="p-3 bg-[#FEF8EC] border border-[#E0BE7E] rounded-lg text-[11px] text-[#6E4409]">
+                <div
+                  className={`p-3 border rounded-lg text-[11px] ${
+                    isBius
+                      ? 'bg-[#2B200C] border-[#B45309] text-[#FDE68A]'
+                      : 'bg-[#FEF8EC] border-[#E0BE7E] text-[#6E4409]'
+                  }`}
+                >
                   <span className="font-semibold">Sebab Kelewatan: </span>
                   {p.delayReason}
                 </div>
@@ -956,7 +993,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
 
               {/* Route Checklist */}
               <div className="space-y-2">
-                <div className="font-semibold text-[#4A5A64]">Laluan Perkhidmatan</div>
+                <div className={`font-semibold ${pal.mutedText}`}>Laluan Perkhidmatan</div>
                 <ol className="space-y-1.5">
                   {p.route.map((step, idx) => {
                     const done = idx < p.routeIndex;
@@ -966,10 +1003,14 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                         key={`${step}_${idx}`}
                         className={`flex items-center justify-between px-2.5 py-1.5 rounded border text-[11px] ${
                           done
-                            ? 'bg-[#EAF3F0] border-[#BBDAD0] text-[#1F6E61]'
+                            ? isBius
+                              ? 'bg-[#0E2D28] border-[#1F7566] text-[#34D399]'
+                              : 'bg-[#EAF3F0] border-[#BBDAD0] text-[#1F6E61]'
                             : current
-                            ? 'bg-white border-[#1D4E9E] text-[#143672] font-semibold'
-                            : 'bg-[#F5F2EA] border-[#E0DBD0] text-[#6E7E88]'
+                              ? isBius
+                                ? 'bg-[#123354] border-[#38BDF8] text-white font-semibold'
+                                : 'bg-white border-[#1D4E9E] text-[#143672] font-semibold'
+                              : `${pal.cardMutedSurface} ${pal.mutedText}`
                         }`}
                       >
                         <span>
@@ -996,51 +1037,52 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
         const hasFlood = state.tiles.some((t) => t.flooded);
         return (
           <>
-            <div className="px-4 py-3 border-b border-[#DED9CC] flex items-center justify-between">
+            <div className={`px-4 py-3 border-b flex items-center justify-between ${pal.borderSubtle}`}>
               <div>
-                <h2 className="font-display font-bold text-sm text-[#143672]">{st.name}</h2>
-                <div className="text-[11px] text-[#5E6E78]">
+                <h2 className={`font-display font-bold text-sm ${pal.titleText}`}>{st.name}</h2>
+                <div className={`text-[11px] ${pal.mutedText}`}>
                   {ROLE_LABELS[st.role]} {st.isRelief ? '· Gantian' : '· Tetap'}
                 </div>
               </div>
               <button
+                type="button"
                 onClick={onClose}
                 aria-label="Tutup pemeriksa staf"
-                className="p-1 text-[#5E6E78] hover:text-[#1A242B] rounded cursor-pointer"
+                className={`p-1 rounded cursor-pointer ${pal.mutedText} hover:opacity-100`}
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
             <div className="flex-1 overflow-y-auto p-4 space-y-4 text-xs">
-              <p className="text-[11px] text-[#4A5A64]">{st.trait}</p>
+              <p className={`text-[11px] ${pal.bodyText}`}>{st.trait}</p>
 
-              <div className="p-3 bg-white border border-[#DED9CC] rounded-lg space-y-2">
+              <div className={`p-3 border rounded-lg space-y-2 ${pal.cardSurface}`}>
                 <div className="flex justify-between">
-                  <span className="text-[#5E6E78]">Aktiviti</span>
-                  <span className="font-semibold text-[#1A242B]">{STAFF_STATE_LABELS[st.state]}</span>
+                  <span className={pal.mutedText}>Aktiviti</span>
+                  <span className="font-semibold">{STAFF_STATE_LABELS[st.state]}</span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-[#5E6E78]">Ketersediaan</span>
-                  <span className="font-semibold text-[#1D4E9E]">
+                  <span className={pal.mutedText}>Ketersediaan</span>
+                  <span className={`font-semibold ${pal.accentText}`}>
                     {getStaffAvailabilityText(state, st)}
                   </span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-[#5E6E78]">Kelesuan</span>
+                  <span className={pal.mutedText}>Kelesuan</span>
                   <span className="font-mono font-semibold tabular-nums">
                     {Math.round(st.fatigue)}%
                   </span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-[#5E6E78]">Selesai Dilayan</span>
+                  <span className={pal.mutedText}>Selesai Dilayan</span>
                   <span className="font-mono font-semibold tabular-nums">{st.servedCount}</span>
                 </div>
               </div>
 
               {st.role !== 'general' && (
                 <div className="space-y-1.5">
-                  <label className="block font-semibold text-[#4A5A64]">Stesen Bertugas</label>
+                  <label className={`block font-semibold ${pal.mutedText}`}>Stesen Bertugas</label>
                   <select
                     value={st.assignedRoomId ?? ''}
                     onChange={(e) =>
@@ -1050,7 +1092,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                         roomId: e.target.value === '' ? null : e.target.value,
                       })
                     }
-                    className="w-full px-2.5 py-1.5 text-xs bg-white border border-[#CFCAC0] rounded-md"
+                    className={`w-full px-2.5 py-1.5 text-xs border rounded-md ${pal.inputBg}`}
                   >
                     <option value="">Tiada Stesen</option>
                     {eligibleRooms.map((r) => (
@@ -1060,7 +1102,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                     ))}
                   </select>
                   {st.state === 'serving' && (
-                    <p className="text-[11px] text-[#5E6E78]">
+                    <p className={`text-[11px] ${pal.mutedText}`}>
                       Pertukaran stesen akan bermula selepas rawatan semasa selesai.
                     </p>
                   )}
@@ -1069,30 +1111,33 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
 
               <div className="flex flex-wrap gap-2 pt-1">
                 {st.onBreak ? (
-                  <button
+                  <AtlasButton
+                    theme={theme}
+                    skin="primary"
                     onClick={() => onCommand({ type: 'END_STAFF_BREAK', staffId: st.id })}
-                    className="px-3 py-1.5 bg-[#1F6E61] text-white font-semibold rounded-md cursor-pointer"
                   >
                     Tamat Rehat
-                  </button>
+                  </AtlasButton>
                 ) : (
-                  <button
+                  <AtlasButton
+                    theme={theme}
+                    skin="secondary"
                     onClick={() => onCommand({ type: 'SEND_STAFF_BREAK', staffId: st.id })}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#ECE8DD] hover:bg-[#DFD9C9] text-[#1A242B] font-semibold rounded-md cursor-pointer"
                   >
                     <Coffee className="w-3.5 h-3.5" />
                     Hantar Rehat
-                  </button>
+                  </AtlasButton>
                 )}
 
                 {st.role === 'general' && hasFlood && (
-                  <button
+                  <AtlasButton
+                    theme={theme}
+                    skin="primary"
                     onClick={() => onCommand({ type: 'DISPATCH_MOP', staffId: st.id })}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#1D4E9E] hover:bg-[#163D7D] text-white font-semibold rounded-md cursor-pointer"
                   >
                     <Droplets className="w-3.5 h-3.5" />
                     Mop Laluan Banjir
-                  </button>
+                  </AtlasButton>
                 )}
               </div>
             </div>
@@ -1105,32 +1150,43 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
         const tile = getTile(state, selection.tile.x, selection.tile.y)!;
         return (
           <>
-            <div className="px-4 py-3 border-b border-[#DED9CC] flex items-center justify-between">
-              <h2 className="font-display font-bold text-sm text-[#143672]">
+            <div className={`px-4 py-3 border-b flex items-center justify-between ${pal.borderSubtle}`}>
+              <h2 className={`font-display font-bold text-sm ${pal.titleText}`}>
                 Laluan Bertakung ({tile.x}, {tile.y})
               </h2>
               <button
+                type="button"
                 onClick={onClose}
                 aria-label="Tutup"
-                className="p-1 text-[#5E6E78] hover:text-[#1A242B] rounded cursor-pointer"
+                className={`p-1 rounded cursor-pointer ${pal.mutedText} hover:opacity-100`}
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
             <div className="p-4 space-y-3 text-xs">
-              <p className="text-[#3A4A54] leading-relaxed">
+              <p className={`leading-relaxed ${pal.bodyText}`}>
                 Air hujan lebat menakung di laluan berbumbung. Pesakit terpaksa melencong melalui koridor timur sehingga dibersihkan.
               </p>
-              <div className="font-mono text-[11px] tabular-nums text-[#1D4E9E]">
-                Kemajuan mop: {Math.round(tile.mopProgress)}%
+              <div className="space-y-1">
+                <div className={`font-mono text-[11px] tabular-nums ${pal.accentText}`}>
+                  Kemajuan mop: {Math.round(tile.mopProgress)}%
+                </div>
+                <AtlasProgressBar
+                  theme={theme}
+                  percent={tile.mopProgress}
+                  tone="accent"
+                  heightPx={12}
+                  ariaLabel="Kemajuan membersihkan laluan banjir"
+                />
               </div>
-              <button
+              <AtlasButton
+                theme={theme}
+                skin="primary"
                 onClick={() => onCommand({ type: 'DISPATCH_MOP', tile: { x: tile.x, y: tile.y } })}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#1D4E9E] hover:bg-[#163D7D] text-white font-semibold rounded-md cursor-pointer"
               >
                 <Droplets className="w-4 h-4" />
                 Hantar Pekerja Am (Mop)
-              </button>
+              </AtlasButton>
             </div>
           </>
         );

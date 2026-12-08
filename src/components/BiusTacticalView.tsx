@@ -12,6 +12,8 @@ import {
   ArrowLeft,
   Clock,
   FastForward,
+  RotateCcw,
+  Home,
 } from 'lucide-react';
 import { ROLE_SHORT_LABELS } from '../sim/data';
 import { SimCommand } from '../sim/types';
@@ -33,15 +35,28 @@ import {
   tileKey,
 } from '../bius/tacticsEngine';
 import { TacticalOperationState } from '../bius/types';
+import { MusicVolumeControl } from './MusicVolumeControl';
 
 interface BiusTacticalViewProps {
   operation: TacticalOperationState;
   onCommand: (cmd: SimCommand) => { ok: boolean; message: string };
+  onReplayTutorial?: () => void;
+  onReturnTitle?: () => void;
+  muted: boolean;
+  musicVolume: number;
+  onToggleMute: () => void;
+  onChangeMusicVolume: (volume: number) => void;
 }
 
 export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
   operation,
   onCommand,
+  onReplayTutorial,
+  onReturnTitle,
+  muted,
+  musicVolume,
+  onToggleMute,
+  onChangeMusicVolume,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const monsterPlaybackRef = useRef(createMonsterAnimPlayback());
@@ -255,8 +270,24 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
   const buildingTiles = operation.tiles.filter((t) => t.buildingMaxHp && t.buildingMaxHp > 0);
   const intactBuildings = buildingTiles.filter((t) => (t.buildingHp ?? 0) > 0).length;
 
+  const isTutorial = operation.operationId === 'op_tutorial_bius';
+  const clinicProtectedNow = useMemo(() => {
+    const hasClinicShield = operation.tiles.some(
+      (t) => t.terrain === 'clinic_roof' && t.shielded
+    );
+    const hasFrontBarrier = operation.tiles.some((t) => t.barrierHp > 0);
+    const shockwaveDeflected = operation.kaiju.facing !== 'S';
+    return hasClinicShield || hasFrontBarrier || shockwaveDeflected;
+  }, [operation]);
+  const debrisTile = getTacticalTile(operation, 7, 6);
+  const routeCleared = Boolean(debrisTile && !debrisTile.debris);
+  const civEvacuated = operation.evacuatedCount >= operation.evacuationTarget;
+
   return (
-    <div className="fixed inset-0 z-40 bg-[#0F1B29] text-[#F1F5F9] flex flex-col overflow-hidden">
+    <div
+      data-ui-theme="bius"
+      className="fixed inset-0 z-40 bg-[#0F1B29] text-[#F1F5F9] flex flex-col overflow-hidden"
+    >
       {/* Brief BIUS Suit-Up Deployment Transition Cue */}
       {showSuitUp && (
         <div
@@ -315,7 +346,30 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
 
           <span className="text-[#334155]">·</span>
 
-          {isNcd ? (
+          {isTutorial ? (
+            <>
+              <div className="flex items-baseline gap-1.5 whitespace-nowrap">
+                <span className="text-[#94A3B8]">Klinik Utuh</span>
+                <span className="font-mono text-sm font-bold tabular-nums text-[#7DD3FC]">
+                  {intactBuildings}/{buildingTiles.length}
+                </span>
+              </div>
+              <span className="text-[#334155]">·</span>
+              <div className="flex items-baseline gap-1.5 whitespace-nowrap">
+                <span className="text-[#94A3B8]">Penduduk</span>
+                <span className="font-mono text-sm font-bold tabular-nums text-[#34D399]">
+                  {operation.evacuatedCount}/{operation.evacuationTarget}
+                </span>
+              </div>
+              <span className="text-[#334155] hidden sm:inline">·</span>
+              <div className="hidden sm:flex items-baseline gap-1.5 whitespace-nowrap">
+                <span className="text-[#94A3B8]">Penstabilan</span>
+                <span className="font-mono text-sm font-bold tabular-nums text-[#FDE047]">
+                  {operation.stabilisationProgress}/{operation.stabilisationTarget}
+                </span>
+              </div>
+            </>
+          ) : isNcd ? (
             <>
               <div className="flex items-baseline gap-1.5 whitespace-nowrap">
                 <span className="text-[#94A3B8]">Penstabilan</span>
@@ -353,6 +407,16 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
             </>
           )}
 
+          <MusicVolumeControl
+            theme="bius"
+            muted={muted}
+            musicVolume={musicVolume}
+            onToggleMute={onToggleMute}
+            onChangeMusicVolume={onChangeMusicVolume}
+            compact
+            className="hidden md:inline-flex"
+          />
+
           <button
             type="button"
             onClick={() => setSkipAnim((v) => !v)}
@@ -367,12 +431,94 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
             <span>{skipAnim ? 'Animasi Dilangkau' : 'Langkau Animasi'}</span>
           </button>
 
-          <div className="hidden 2xl:flex items-center gap-1.5 text-[11px] text-[#94A3B8] whitespace-nowrap">
-            <Clock className="w-3.5 h-3.5 text-[#38BDF8]" />
-            <span>Ketidakhadiran {operation.campaignTimeMinutes} min</span>
-          </div>
+          {isTutorial && onReturnTitle ? (
+            <button
+              type="button"
+              onClick={onReturnTitle}
+              className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold rounded border bg-[#16283D] border-[#2C4766] text-[#E2E8F0] hover:bg-[#1E3552] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Home className="w-3 h-3" />
+              <span>Menu Utama</span>
+            </button>
+          ) : (
+            <div className="hidden 2xl:flex items-center gap-1.5 text-[11px] text-[#94A3B8] whitespace-nowrap">
+              <Clock className="w-3.5 h-3.5 text-[#38BDF8]" />
+              <span>Ketidakhadiran {operation.campaignTimeMinutes} min</span>
+            </div>
+          )}
         </div>
       </header>
+
+      {/* Guided 3-Round BIUS! Tutorial Taktikal Coach Bar */}
+      {isTutorial && operation.status === 'active' && (
+        <div className="bg-[#112B45] border-b border-[#2A6294] px-4 py-2 text-xs flex flex-wrap items-center justify-between gap-2 shrink-0">
+          <div className="min-w-0 flex-1 space-y-0.5">
+            <div className="font-bold text-[#7DD3FC] flex items-center gap-2">
+              <span className="font-mono text-[10px] uppercase tracking-wider px-1.5 py-0.5 rounded bg-[#0C2035] border border-[#38BDF8]/50 text-[#BAE6FD]">
+                Panduan Pusingan {operation.round}/3
+              </span>
+              <span>
+                {operation.round === 1
+                  ? 'Lindungi Klinik daripada Gelombang Tekanan'
+                  : operation.round === 2
+                    ? 'Buka Laluan Runtuhan & Iringi Pak Cik Hamid'
+                    : 'Gabungkan Pergerakan, Perlindungan & Penstabilan'}
+              </span>
+            </div>
+            <p className="text-[11px] text-[#E2E8F0] leading-snug">
+              {operation.round === 1
+                ? 'Semak petak Klinik Kesihatan yang terancam pada Ramalan Giliran di kanan. Pilih Dr. Nadia untuk pasang Perisai BIUS pada bumbung klinik (3,6)/(4,6) atau Encik Razak untuk bina Penghalang di hadapan klinik, perhatikan ramalan berubah, kemudian tekan Tamat Giliran.'
+                : operation.round === 2
+                  ? 'Laluan hijau putus-putus ke Zon Selamat (8,6) tersekat oleh runtuhan di (7,6). Gerakkan Encik Razak ke (7,5) untuk bersihkan runtuhan (7,6), kemudian gunakan Jururawat Aina (Iring & Rawat) pada Pak Cik Hamid (6,6) untuk memindahkannya ke Zon Selamat.'
+                  : 'Pusingan akhir: kawal sendiri skuad anda — pastikan klinik kekal terlindung, penduduk selamat di Zon Selamat, dan aktifkan Pad Penstabilan atau Perisai BIUS pada Hipertensi untuk menamatkan latihan.'}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono shrink-0">
+            {operation.round === 1 && (
+              <span
+                className={`inline-flex items-center gap-1 px-2 py-1 rounded border ${
+                  clinicProtectedNow
+                    ? 'bg-[#0F3D34] border-[#34D399] text-[#A7F3D0]'
+                    : 'bg-[#172D45] border-[#3B5978] text-[#CBD5E1]'
+                }`}
+              >
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                {clinicProtectedNow ? 'Klinik Dilindungi — Sedia Tamat Giliran' : 'Pasang Perisai / Penghalang'}
+              </span>
+            )}
+            {operation.round === 2 && (
+              <>
+                <span
+                  className={`inline-flex items-center gap-1 px-2 py-1 rounded border ${
+                    routeCleared
+                      ? 'bg-[#0F3D34] border-[#34D399] text-[#A7F3D0]'
+                      : 'bg-[#172D45] border-[#3B5978] text-[#CBD5E1]'
+                  }`}
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  {routeCleared ? 'Runtuhan (7,6) Dibersihkan' : 'Bersihkan (7,6)'}
+                </span>
+                <span
+                  className={`inline-flex items-center gap-1 px-2 py-1 rounded border ${
+                    civEvacuated
+                      ? 'bg-[#0F3D34] border-[#34D399] text-[#A7F3D0]'
+                      : 'bg-[#172D45] border-[#3B5978] text-[#CBD5E1]'
+                  }`}
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  {civEvacuated ? 'Pak Cik Hamid Selamat' : 'Iringi ke Zon Selamat (8,6)'}
+                </span>
+              </>
+            )}
+            {operation.round >= 3 && (
+              <span className="inline-flex items-center gap-1 px-2 py-1 rounded border bg-[#172D45] border-[#38BDF8]/50 text-[#BAE6FD]">
+                Penstabilan {operation.stabilisationProgress}/{operation.stabilisationTarget} · Penduduk{' '}
+                {operation.evacuatedCount}/{operation.evacuationTarget}
+              </span>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Main Split: Elevated Pixel-Art Board + Right Live Forecast Panel */}
       <div className="flex-1 flex min-h-0 overflow-hidden">
@@ -773,54 +919,86 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
                 ))}
               </div>
 
-              {/* Financial & Campaign Return Summary */}
-              <div className="grid grid-cols-2 gap-2.5 text-xs bg-white border border-[#DED9CC] rounded-lg p-3">
-                <div className="flex justify-between">
-                  <span className="text-[#5E6E78]">Ganjaran PKD</span>
-                  <span className="font-mono font-semibold text-[#1F6E61] tabular-nums">
-                    +RM {operation.resultSummary.pkdPayoutRm}
-                  </span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-[#5E6E78]">Bayaran Bekalan</span>
-                  <span className="font-mono font-semibold text-[#1F6E61] tabular-nums">
-                    +RM {operation.resultSummary.reimbursementRm}
-                  </span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-[#5E6E78]">Kos Pembaikan</span>
-                  <span className="font-mono font-semibold text-[#8E251B] tabular-nums">
-                    -RM {operation.resultSummary.repairExpenseRm}
-                  </span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-[#5E6E78]">Kelesuan Skuad</span>
-                  <span className="font-mono font-semibold text-[#B86512] tabular-nums">
-                    +{operation.resultSummary.fatigueAddedPerStaff}%
-                  </span>
-                </div>
-              </div>
+              {isTutorial ? (
+                <>
+                  <div className="text-[11px] text-[#5E6E78]">
+                    Tutorial BIUS! ini tidak mengubah simpanan kempen Survive The Week anda.
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2.5 pt-1">
+                    {onReplayTutorial && (
+                      <button
+                        type="button"
+                        onClick={onReplayTutorial}
+                        className="flex-1 py-2.5 px-4 bg-[#1D4E9E] hover:bg-[#163D7D] text-white text-sm font-semibold rounded-lg transition-colors flex items-center justify-center gap-2 cursor-pointer"
+                      >
+                        <RotateCcw className="w-4 h-4" />
+                        Ulang Tutorial
+                      </button>
+                    )}
+                    {onReturnTitle && (
+                      <button
+                        type="button"
+                        onClick={onReturnTitle}
+                        className="flex-1 py-2.5 px-4 bg-white hover:bg-[#EFECE4] text-[#143672] border border-[#CFCAC0] text-sm font-semibold rounded-lg transition-colors flex items-center justify-center gap-2 cursor-pointer"
+                      >
+                        <Home className="w-4 h-4" />
+                        Kembali ke Menu Utama
+                      </button>
+                    )}
+                  </div>
+                </>
+              ) : (
+                <>
+                  {/* Financial & Campaign Return Summary */}
+                  <div className="grid grid-cols-2 gap-2.5 text-xs bg-white border border-[#DED9CC] rounded-lg p-3">
+                    <div className="flex justify-between">
+                      <span className="text-[#5E6E78]">Ganjaran PKD</span>
+                      <span className="font-mono font-semibold text-[#1F6E61] tabular-nums">
+                        +RM {operation.resultSummary.pkdPayoutRm}
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-[#5E6E78]">Bayaran Bekalan</span>
+                      <span className="font-mono font-semibold text-[#1F6E61] tabular-nums">
+                        +RM {operation.resultSummary.reimbursementRm}
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-[#5E6E78]">Kos Pembaikan</span>
+                      <span className="font-mono font-semibold text-[#8E251B] tabular-nums">
+                        -RM {operation.resultSummary.repairExpenseRm}
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-[#5E6E78]">Kelesuan Skuad</span>
+                      <span className="font-mono font-semibold text-[#B86512] tabular-nums">
+                        +{operation.resultSummary.fatigueAddedPerStaff}%
+                      </span>
+                    </div>
+                  </div>
 
-              {operation.resultSummary.districtBenefitLabel && (
-                <div className="p-3 bg-[#EAF3F0] border border-[#BBDAD0] rounded-lg text-xs text-[#154A41]">
-                  <span className="font-bold">Faedah Daerah Dibuka: </span>
-                  {operation.resultSummary.districtBenefitLabel}
-                </div>
+                  {operation.resultSummary.districtBenefitLabel && (
+                    <div className="p-3 bg-[#EAF3F0] border border-[#BBDAD0] rounded-lg text-xs text-[#154A41]">
+                      <span className="font-bold">Faedah Daerah Dibuka: </span>
+                      {operation.resultSummary.districtBenefitLabel}
+                    </div>
+                  )}
+
+                  <div className="text-[11px] text-[#5E6E78]">
+                    Kembali ke Klinik Kesihatan Bandar Kangar akan memajukan masa syif sebanyak{' '}
+                    <span className="font-mono font-semibold">{operation.campaignTimeMinutes} minit</span>{' '}
+                    ketika skuad keluar bertugas.
+                  </div>
+
+                  <button
+                    onClick={() => onCommand({ type: 'APPLY_BIUS_RESULT' })}
+                    className="w-full py-2.5 px-4 bg-[#1D4E9E] hover:bg-[#163D7D] text-white text-sm font-semibold rounded-lg transition-colors flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <ArrowLeft className="w-4 h-4" />
+                    Kembali ke Klinik Kesihatan Bandar Kangar
+                  </button>
+                </>
               )}
-
-              <div className="text-[11px] text-[#5E6E78]">
-                Kembali ke Klinik Kesihatan Bandar Kangar akan memajukan masa syif sebanyak{' '}
-                <span className="font-mono font-semibold">{operation.campaignTimeMinutes} minit</span>{' '}
-                ketika skuad keluar bertugas.
-              </div>
-
-              <button
-                onClick={() => onCommand({ type: 'APPLY_BIUS_RESULT' })}
-                className="w-full py-2.5 px-4 bg-[#1D4E9E] hover:bg-[#163D7D] text-white text-sm font-semibold rounded-lg transition-colors flex items-center justify-center gap-2 cursor-pointer"
-              >
-                <ArrowLeft className="w-4 h-4" />
-                Kembali ke Klinik Kesihatan Bandar Kangar
-              </button>
             </div>
           </div>
         </div>

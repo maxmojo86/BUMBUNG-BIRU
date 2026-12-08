@@ -1,6 +1,7 @@
 import { SavePayload, SimState } from './types';
 import { createDefaultEconomyState, initFixtureStockFields } from './upgrades';
 import { createDefaultBiusState } from '../bius/economy';
+import { getBiusMusicSetForDeploymentOrder } from '../audio/musicRouting';
 import { getDefaultPatientMaladies } from '../render/cosmetics';
 
 export const SAVE_VERSION = 1;
@@ -35,14 +36,30 @@ function hydrateLegacySaveState(s: SimState): SimState {
     s.bius = createDefaultBiusState(s.scenarioId);
   } else {
     const defBius = createDefaultBiusState(s.scenarioId);
+    const hydratedCount =
+      typeof s.bius.deploymentCount === 'number'
+        ? s.bius.deploymentCount
+        : typeof s.bius.operationCounter === 'number'
+          ? s.bius.operationCounter
+          : 0;
     s.bius = {
       ...defBius,
       ...s.bius,
+      deploymentCount: hydratedCount,
       minuteSamples: Array.isArray(s.bius.minuteSamples) ? s.bius.minuteSamples : [],
       completedOperationIds: Array.isArray(s.bius.completedOperationIds) ? s.bius.completedOperationIds : [],
       appliedOperationIds: Array.isArray(s.bius.appliedOperationIds) ? s.bius.appliedOperationIds : [],
       districtBenefits: Array.isArray(s.bius.districtBenefits) ? s.bius.districtBenefits : [],
     };
+    if (s.bius.activeOperation && !s.bius.activeOperation.musicSet) {
+      const order =
+        s.bius.activeOperation.deploymentOrder ?? Math.max(1, hydratedCount);
+      s.bius.activeOperation.deploymentOrder = order;
+      s.bius.activeOperation.musicSet =
+        s.bius.activeOperation.operationId === 'op_tutorial_bius'
+          ? 'main'
+          : getBiusMusicSetForDeploymentOrder(order);
+    }
   }
   if (s.campaign === undefined) {
     s.campaign = null;

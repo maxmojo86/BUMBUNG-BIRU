@@ -3,7 +3,10 @@ import { Direction, StaffRole } from '../sim/types';
 export type BiusOperationId =
   | 'op_tekanan_kangar'
   | 'op_bayang_nyamuk'
-  | 'op_campaign_wave';
+  | 'op_campaign_wave'
+  | 'op_tutorial_bius';
+
+export type BiusMusicSet = 'main' | 'alt';
 
 export type KaijuId =
   | 'dengue'
@@ -266,6 +269,9 @@ export interface TacticalOperationState {
   animEventSeq?: number;
   lastAnimEvent?: TacticalAnimEvent | null;
   kaijuDefeated?: boolean;
+  // Assigned on confirmed deployment and retained across retries and save/resume
+  musicSet?: BiusMusicSet;
+  deploymentOrder?: number;
 }
 
 export interface OperatingMinuteSample {
@@ -342,6 +348,8 @@ export interface BiusCampaignState {
   completedOperationIds: BiusOperationId[];
   appliedOperationIds: string[];
   operationCounter: number;
+  /** Tracks actual distinct deployment count (1st, 2nd, 3rd...) for BIUS music set alternation */
+  deploymentCount?: number;
   activeOperation: TacticalOperationState | null;
   // Active district benefits & clinic follow-up objectives
   districtBenefits: DistrictBenefitState[];
@@ -407,6 +415,8 @@ export interface CampaignIncident {
   outcome: 'victory' | 'partial' | 'defeat' | 'missed' | null;
   deadlinePenaltyApplied: boolean;
   rewardSettled: boolean;
+  /** Retained across retries so replaying the same incident keeps its assigned BIUS music set */
+  musicSet?: BiusMusicSet;
 }
 
 export interface DailyCloseRecord {

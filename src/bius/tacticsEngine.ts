@@ -86,7 +86,7 @@ export function getTacticalTile(
 }
 
 export function isNcdOperation(op: Pick<TacticalOperationState, 'operationId' | 'kaiju' | 'evacuationTarget'>): boolean {
-  if (op.operationId === 'op_tekanan_kangar') return true;
+  if (op.operationId === 'op_tekanan_kangar' || op.operationId === 'op_tutorial_bius') return true;
   if (op.operationId === 'op_bayang_nyamuk') return false;
   return op.kaiju.category === 'NCD' && op.evacuationTarget === 0;
 }
@@ -372,6 +372,52 @@ export function generateIntentsForRound(op: TacticalOperationState): KaijuIntent
   const r = op.round;
   const esc = Boolean(op.escalated);
   const kId = op.kaiju.id;
+
+  // Standalone 3-round BIUS! Tactical Tutorial against Hypertension, The Pressure Brute
+  if (op.operationId === 'op_tutorial_bius') {
+    const shockwaveIntent: KaijuIntent = {
+      id: `tut_r${r}_1`,
+      order: 1,
+      label: 'Gelombang Tekanan',
+      anchorType: 'kaiju_linked',
+      kind: 'shockwave',
+      originX: op.kaiju.x,
+      originY: op.kaiju.y,
+      dir: op.kaiju.facing,
+      damage: 1,
+      pushDir: op.kaiju.facing,
+      range: 6,
+      flanking: false,
+    };
+    if (r === 1) {
+      // Round 1 focuses cleanly on reading the declared shockwave & shielding/blocking for the clinic
+      return [shockwaveIntent];
+    }
+    const tremorTargets =
+      r === 2
+        ? [
+            { x: 2, y: 6 },
+            { x: 3, y: 6 },
+          ]
+        : [
+            { x: 3, y: 6 },
+            { x: 4, y: 6 },
+          ];
+    return [
+      shockwaveIntent,
+      {
+        id: `tut_r${r}_2`,
+        order: 2,
+        label: 'Gegaran Paip Tekanan',
+        anchorType: 'tile_anchored',
+        kind: 'tile_tremor',
+        originX: tremorTargets[0].x,
+        originY: tremorTargets[0].y,
+        targetTiles: tremorTargets,
+        damage: 1,
+      },
+    ];
+  }
 
   // Classic Tekanan di Kangar (or Campaign Hypertension)
   if (kId === 'hypertension') {
@@ -913,6 +959,187 @@ export function generateIntentsForRound(op: TacticalOperationState): KaijuIntent
     });
   }
   return tbIntents;
+}
+
+export function createBiusTutorialOperation(instanceId = 'tut_bius_1'): TacticalOperationState {
+  const width = 9;
+  const height = 9;
+  const tiles = createEmptyGrid(width, height);
+
+  // Framing shophouses in Bandar Kangar neighbourhood (enclosing Zon Selamat (8,6) so debris at (7,6) blocks the sole entrance)
+  for (const [sx, sy] of [
+    [0, 1],
+    [0, 2],
+    [8, 1],
+    [8, 2],
+    [0, 7],
+    [8, 5],
+    [8, 7],
+  ]) {
+    setTile(tiles, width, sx, sy, { terrain: 'shophouse' });
+  }
+
+  // Longkang & bridges at y=4
+  for (let x = 0; x < width; x++) {
+    if (x === 2 || x === 4 || x === 6) {
+      setTile(tiles, width, x, 4, { terrain: 'bridge' });
+    } else {
+      setTile(tiles, width, x, 4, { terrain: 'longkang' });
+    }
+  }
+
+  // Covered walkway at y=5 (including (7,5) so Encik Razak can step adjacent to debris at (7,6))
+  for (let x = 1; x <= 7; x++) {
+    setTile(tiles, width, x, 5, { terrain: 'walkway' });
+  }
+  setTile(tiles, width, 6, 6, { terrain: 'walkway' });
+
+  // Threatened Klinik Kesihatan Bandar Kangar right in Hypertension's South shockwave path (x=3..4, y=6)
+  setTile(tiles, width, 2, 6, {
+    terrain: 'clinic_roof',
+    buildingId: 'tut_klinik_w',
+    buildingLabel: 'Klinik Kesihatan Bandar Kangar (Sayap Barat)',
+    buildingHp: 2,
+    buildingMaxHp: 2,
+  });
+  setTile(tiles, width, 3, 6, {
+    terrain: 'clinic_roof',
+    buildingId: 'tut_klinik_c',
+    buildingLabel: 'Klinik Kesihatan Bandar Kangar (Bumbung Utama)',
+    buildingHp: 2,
+    buildingMaxHp: 2,
+  });
+  setTile(tiles, width, 4, 6, {
+    terrain: 'clinic_roof',
+    buildingId: 'tut_klinik_e',
+    buildingLabel: 'Klinik Kesihatan Bandar Kangar (Sayap Timur)',
+    buildingHp: 2,
+    buildingMaxHp: 2,
+  });
+
+  // Stabiliser pads for Round 3 practice
+  setTile(tiles, width, 2, 3, { terrain: 'stabiliser_pad' });
+  setTile(tiles, width, 4, 5, { terrain: 'stabiliser_pad' });
+
+  // Blocked evacuation route (7,6) -> Zon Selamat / Titik Pengambilan (8,6)
+  setTile(tiles, width, 7, 6, { terrain: 'road', debris: true });
+  setTile(tiles, width, 8, 6, { terrain: 'pickup_zone' });
+
+  // Prepared squad drawn from existing Klinik Kesihatan Bandar Kangar staff roles
+  const units: TacticalUnit[] = [
+    {
+      id: 'tut_mo',
+      name: 'Dr. Nadia',
+      role: 'mo',
+      avatarVariant: 4,
+      x: 2,
+      y: 5,
+      hp: 3,
+      maxHp: 3,
+      fatigueStart: 10,
+      moveRange: 3,
+      movedThisRound: false,
+      actedThisRound: false,
+      defensiveCharge: false,
+      moveStartPos: null,
+    },
+    {
+      id: 'tut_general',
+      name: 'Encik Razak',
+      role: 'general',
+      avatarVariant: 9,
+      x: 5,
+      y: 5,
+      hp: 3,
+      maxHp: 3,
+      fatigueStart: 10,
+      moveRange: 3,
+      movedThisRound: false,
+      actedThisRound: false,
+      defensiveCharge: false,
+      moveStartPos: null,
+    },
+    {
+      id: 'tut_nurse',
+      name: 'Jururawat Aina',
+      role: 'nurse',
+      avatarVariant: 1,
+      x: 5,
+      y: 6,
+      hp: 3,
+      maxHp: 3,
+      fatigueStart: 10,
+      moveRange: 3,
+      movedThisRound: false,
+      actedThisRound: false,
+      defensiveCharge: false,
+      moveStartPos: null,
+    },
+  ];
+
+  const civilians: TacticalCivilian[] = [
+    {
+      id: 'tut_civ_1',
+      label: 'Pak Cik Hamid',
+      x: 6,
+      y: 6,
+      hp: 2,
+      maxHp: 2,
+      evacuated: false,
+      injured: false,
+    },
+  ];
+
+  const op: TacticalOperationState = {
+    instanceId,
+    operationId: 'op_tutorial_bius',
+    title: 'BIUS! — Tutorial Taktikal',
+    subtitle: 'Latihan 3 Pusingan · Hipertensi (Gergasi Tekanan)',
+    districtArea: 'Bandar Kangar · Sekitar Klinik Kesihatan',
+    round: 1,
+    maxRounds: 3,
+    campaignTimeMinutes: 0,
+    width,
+    height,
+    tiles,
+    units,
+    civilians,
+    kaiju: {
+      id: 'hypertension',
+      name: 'Hipertensi · Gergasi Tekanan',
+      subtitle: 'Hypertension, The Pressure Brute',
+      category: 'NCD',
+      x: 3,
+      y: 1,
+      w: 2,
+      h: 2,
+      facing: 'S',
+      pressureGauge: 50,
+      stabilisedHits: 0,
+    },
+    intents: [],
+    stabilisationProgress: 0,
+    stabilisationTarget: 2,
+    evacuatedCount: 0,
+    evacuationTarget: 1,
+    swarmTargetMax: 0,
+    initialBuildingCount: 3,
+    turnLog: [
+      'Pusingan 1/3: Semak ramalan Gelombang Tekanan ke arah Klinik Kesihatan. Pasang Perisai BIUS atau Penghalang sebelum menekan Tamat Giliran.',
+    ],
+    status: 'active',
+    resultSummary: null,
+    resultApplied: false,
+    deployedStaffIds: units.map((u) => u.id),
+    coverageLostRooms: [],
+    animEventSeq: 0,
+    lastAnimEvent: null,
+    kaijuDefeated: false,
+    musicSet: 'main',
+    deploymentOrder: 1,
+  };
+  op.intents = generateIntentsForRound(op);
+  return op;
 }
 
 export function createTacticalOperation(
@@ -2557,6 +2784,7 @@ function finalizeOperationOutcome(
   op: TacticalOperationState,
   outcome: 'victory' | 'partial' | 'defeat'
 ): void {
+  const isTutorial = op.operationId === 'op_tutorial_bius';
   const ncdMode = isNcdOperation(op);
   const buildingTiles = op.tiles.filter((t) => t.buildingMaxHp && t.buildingMaxHp > 0);
   const intactBuildings = buildingTiles.filter((t) => (t.buildingHp ?? 0) > 0).length;
@@ -2565,13 +2793,62 @@ function finalizeOperationOutcome(
   const downedUnits = op.units.filter((u) => u.hp <= 0).length;
 
   // Monster is ONLY defeated when NCD stabilisation collapses/subdues it cleanly on victory.
-  // CD containment/evacuation missions succeed while the monster remains active (do NOT play defeat frames 7-8!).
-  const kaijuDefeated = outcome === 'victory' && ncdMode;
+  // In tutorial, play defeat frames 7-8 when the player reached stabilisation target on victory.
+  const kaijuDefeated = isTutorial
+    ? outcome === 'victory' && op.stabilisationProgress >= op.stabilisationTarget
+    : outcome === 'victory' && ncdMode;
   op.kaijuDefeated = kaijuDefeated;
   if (kaijuDefeated) {
     emitAnimEvent(op, 'monster_defeated');
   } else if (outcome === 'victory') {
     emitAnimEvent(op, 'mission_contained');
+  }
+
+  if (isTutorial) {
+    const clinicProtected = intactBuildings >= 2;
+    const civilianSafe = op.evacuatedCount >= op.evacuationTarget;
+    const stabilised = op.stabilisationProgress >= op.stabilisationTarget;
+    op.status = outcome;
+    op.resultSummary = {
+      outcome,
+      headline:
+        outcome === 'victory'
+          ? 'Tutorial BIUS! Berjaya Diselesaikan'
+          : 'Tutorial BIUS! Belum Lengkap — Cuba Semula',
+      detail:
+        outcome === 'victory'
+          ? kaijuDefeated
+            ? 'Klinik Kesihatan Bandar Kangar berjaya dilindungi, penduduk selamat dipindahkan, dan Hipertensi berjaya distabilkan!'
+            : 'Klinik Kesihatan Bandar Kangar kekal dilindungi dan Pak Cik Hamid selamat tiba di zon pemindahan. Anda kini bersedia untuk Kempen Survive The Week!'
+          : 'Pastikan Klinik Kesihatan Bandar Kangar kekal utuh dan Pak Cik Hamid dipindahkan ke Zon Selamat sebelum tamat Pusingan 3.',
+      pkdPayoutRm: 0,
+      reimbursementRm: 0,
+      repairExpenseRm: 0,
+      netBiusRm: 0,
+      fatigueAddedPerStaff: 0,
+      objectivesSummary: [
+        {
+          label: 'Klinik Kesihatan Bandar Kangar Dilindungi',
+          met: clinicProtected,
+          detail: `${intactBuildings}/${buildingTiles.length} bahagian utuh`,
+        },
+        {
+          label: 'Penduduk Selamat ke Zon Pemindahan',
+          met: civilianSafe,
+          detail: `${op.evacuatedCount}/${op.evacuationTarget} selamat`,
+        },
+        {
+          label: 'Penstabilan Hipertensi (Bonus Taktikal)',
+          met: stabilised,
+          detail: `${op.stabilisationProgress}/${op.stabilisationTarget} mata`,
+        },
+      ],
+      districtBenefitId: null,
+      districtBenefitLabel: null,
+      kaijuDefeated,
+      earlyDeployment: true,
+    };
+    return;
   }
 
   let pkdPayoutRm = 0;
@@ -2659,9 +2936,23 @@ function finalizeOperationOutcome(
 
 function checkImmediateVictory(op: TacticalOperationState): boolean {
   if (op.status !== 'active') return false;
-  const ncdMode = isNcdOperation(op);
   const buildingTiles = op.tiles.filter((t) => t.buildingMaxHp && t.buildingMaxHp > 0);
   const intactBuildings = buildingTiles.filter((t) => (t.buildingHp ?? 0) > 0).length;
+
+  if (op.operationId === 'op_tutorial_bius') {
+    // Immediate victory in tutorial if clinic is protected, civilian reached safety, AND kaiju stabilised!
+    if (
+      intactBuildings >= 2 &&
+      op.evacuatedCount >= op.evacuationTarget &&
+      op.stabilisationProgress >= op.stabilisationTarget
+    ) {
+      finalizeOperationOutcome(op, 'victory');
+      return true;
+    }
+    return false;
+  }
+
+  const ncdMode = isNcdOperation(op);
 
   if (ncdMode) {
     if (op.stabilisationProgress >= op.stabilisationTarget && intactBuildings >= 3) {
@@ -2709,9 +3000,10 @@ export function endTacticalRound(op: TacticalOperationState): {
     emitAnimEvent(op, 'attack_release', releasedStep.intentId);
   }
 
+  const isTutorial = op.operationId === 'op_tutorial_bius';
   const ncdMode = isNcdOperation(op);
 
-  // 2. Squad holding Stabiliser Pads (NCD) & civilians on Pickup / Coordinated tiles (CD)
+  // 2. Squad holding Stabiliser Pads (NCD / Tutorial) & civilians on Pickup / Coordinated tiles (CD / Tutorial)
   if (ncdMode) {
     for (const u of op.units) {
       if (u.hp <= 0) continue;
@@ -2724,7 +3016,8 @@ export function endTacticalRound(op: TacticalOperationState): {
         );
       }
     }
-  } else {
+  }
+  if (!ncdMode || isTutorial) {
     for (const civ of op.civilians) {
       if (civ.evacuated || civ.hp <= 0) continue;
       const curTile = getTacticalTile(op, civ.x, civ.y);
@@ -2749,15 +3042,22 @@ export function endTacticalRound(op: TacticalOperationState): {
   const buildingTiles = op.tiles.filter((t) => t.buildingMaxHp && t.buildingMaxHp > 0);
   const intactBuildings = buildingTiles.filter((t) => (t.buildingHp ?? 0) > 0).length;
   const activeUnits = op.units.filter((u) => u.hp > 0).length;
+  const anyCivilianLost = isTutorial && op.civilians.some((c) => !c.evacuated && c.hp <= 0);
 
-  if (activeUnits === 0 || (ncdMode && intactBuildings === 0)) {
+  if (activeUnits === 0 || (ncdMode && intactBuildings === 0) || anyCivilianLost) {
     finalizeOperationOutcome(op, 'defeat');
     return { ok: true, steps, message: op.resultSummary!.headline };
   }
 
   // 4. End of final round evaluation
   if (op.round >= op.maxRounds) {
-    if (ncdMode) {
+    if (isTutorial) {
+      if (intactBuildings >= 2 && op.evacuatedCount >= op.evacuationTarget) {
+        finalizeOperationOutcome(op, 'victory');
+      } else {
+        finalizeOperationOutcome(op, 'defeat');
+      }
+    } else if (ncdMode) {
       if (op.stabilisationProgress >= op.stabilisationTarget - 1 && intactBuildings >= 3) {
         finalizeOperationOutcome(op, 'victory');
       } else if (op.stabilisationProgress >= 2 || intactBuildings >= 2) {

@@ -1,10 +1,27 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Shield, X } from 'lucide-react';
-import { ClinicSoundEngine } from './audio/soundEngine';
+import {
+  createDeployMusicDirective,
+  createDirectLoopDirective,
+  createReturnMusicDirective,
+  getClinicLoopForSimState,
+  getDestinationLoopForScreen,
+  getTitleLoop,
+} from './audio/musicRouting';
+import { ClinicSoundEngine, loadAudioSettings } from './audio/soundEngine';
 import { onMonsterSpritesLoaded, preloadMonsterSpriteSheets } from './bius/monsterSpriteCache';
+import {
+  createBiusTutorialOperation,
+  endTacticalRound,
+  moveTacticalUnit,
+  performTacticalAction,
+  undoTacticalUnitMove,
+} from './bius/tacticsEngine';
+import { TacticalOperationState } from './bius/types';
 import { BiusTacticalView } from './components/BiusTacticalView';
 import { BuildToolbar, DrawerMode } from './components/BuildToolbar';
 import { CampaignCertificateModal } from './components/CampaignCertificateModal';
+import { ClassicTutorialGuide } from './components/ClassicTutorialGuide';
 import { DailyCloseModal } from './components/DailyCloseModal';
 import { DevSpritePreview } from './components/DevSpritePreview';
 import { InspectorPanel } from './components/InspectorPanel';
@@ -14,6 +31,7 @@ import { TitleScreen } from './components/TitleScreen';
 import { TopHud } from './components/TopHud';
 import {
   Camera,
+  ClinicTutorialOverlay,
   HoverState,
   hitTestEntity,
   renderClinicCanvas,
@@ -22,14 +40,32 @@ import {
   ToolMode,
 } from './render/isoRenderer';
 import { resetAnimationTrackers } from './render/characterSprites';
+import { onPropSpritesLoaded, preloadPropSpriteSheets } from './render/propSpriteCache';
 import { spriteAtlasCache } from './render/spriteCache';
+import {
+  CLASSIC_TUTORIAL_SEED,
+  ClassicTutorialTracker,
+  createInitialClassicTracker,
+  evaluateClassicCompletion,
+  evaluateClassicTutorialStep,
+} from './sim/classicTutorial';
 import { FIXED_DT_MS, TICKS_PER_GAME_MINUTE } from './sim/data';
 import { applyCommand, computeShiftReport, stepSimulation } from './sim/engine';
 import { createInitialClinicState } from './sim/mapBuilder';
+import {
+  loadClassicTutorialState,
+  loadPlayerProfile,
+  markBiusTutorialCompleted,
+  markClassicTutorialCompleted,
+  PlayerProfile,
+  saveClassicTutorialState,
+  updateTutorialProgressNote,
+} from './sim/profile';
 import { loadAutosaveFromStorage, saveAutosaveToStorage } from './sim/saveLoad';
 import { Rotation, SavePayload, ScenarioId, SimCommand, SimSpeed, SimState } from './sim/types';
+import { deriveVisualTheme } from './ui/theme';
 
-type AppScreen = 'TITLE' | 'PLAYING';
+type AppScreen = 'TITLE' | 'PLAYING' | 'BIUS_TUTORIAL';
 const DEFAULT_SEED = 202604;
 
 function createCenteredCamera(viewportW: number, viewportH: number): Camera {
@@ -45,11 +81,20 @@ function createCenteredCamera(viewportW: number, viewportH: number): Camera {
 export default function App() {
   const [screen, setScreen] = useState<AppScreen>('TITLE');
   const [savedGame, setSavedGame] = useState<SavePayload | null>(() => loadAutosaveFromStorage());
+  const [savedClassicTutorial, setSavedClassicTutorial] = useState<SavePayload | null>(() =>
+    loadClassicTutorialState()
+  );
+  const [profile, setProfile] = useState<PlayerProfile>(() => loadPlayerProfile());
+  const [standaloneBiusOp, setStandaloneBiusOp] = useState<TacticalOperationState | null>(null);
+  const [classicTracker, setClassicTracker] = useState<ClassicTutorialTracker>(() =>
+    createInitialClassicTracker()
+  );
   const [simVersion, setSimVersion] = useState(0); // triggers React HUD sync
   const [tool, setTool] = useState<ToolMode>({ type: 'select' });
   const [drawer, setDrawer] = useState<DrawerMode>('none');
   const [selection, setSelection] = useState<SelectionState>({ kind: 'none' });
-  const [muted, setMuted] = useState(false);
+  const [muted, setMuted] = useState<boolean>(() => loadAudioSettings().muted);
+  const [musicVolume, setMusicVolume] = useState<number>(() => loadAudioSettings().musicVolume);
   const [showOnboarding, setShowOnboarding] = useState(true);
   const [showCertificateOverride, setShowCertificateOverride] = useState(false);
   const [saveToast, setSaveToast] = useState<string | null>(null);
@@ -79,15 +124,43 @@ export default function App() {
   const lastProcessedCueIdRef = useRef<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
-  // Initialize Web Audio sound engine and preload isometric + monster sprite sheets once
+  const [biusUnlockPulseKey, setBiusUnlockPulseKey] = useState(0);
+  const prevBiusUnlockRef = useRef<{ runKey: string; unlocked: boolean }>({
+    runKey: '',
+    unlocked: false,
+  });
+  const tutorialOverlayRef = useRef<ClinicTutorialOverlay | null>(null);
+  const recordedClassicUnlockForTickRef = useRef<string | null>(null);
+
+  // Initialize Web Audio sound + music engine, first-tap unlock listeners, and sprite sheets once
   useEffect(() => {
-    soundRef.current = new ClinicSoundEngine();
+    const initialAudio = loadAudioSettings();
+    const engine = new ClinicSoundEngine(initialAudio);
+    soundRef.current = engine;
+
+    // Queue Title Screen loop directly (no cue on initial load); starts immediately on first gesture
+    const initialSave = loadAutosaveFromStorage();
+    engine.applyMusicDirective(createDirectLoopDirective(getTitleLoop(initialSave), 0.35));
+
+    const handleFirstInteraction = () => {
+      soundRef.current?.unlock();
+    };
+    window.addEventListener('pointerdown', handleFirstInteraction, { capture: true, passive: true });
+    window.addEventListener('touchstart', handleFirstInteraction, { capture: true, passive: true });
+    window.addEventListener('keydown', handleFirstInteraction, { capture: true });
+
     spriteAtlasCache.loadAll(() => setSimVersion((v) => v + 1));
+    preloadPropSpriteSheets();
+    const unsubProps = onPropSpritesLoaded(() => setSimVersion((v) => v + 1));
     preloadMonsterSpriteSheets();
     const unsubMonsters = onMonsterSpritesLoaded(() => setSimVersion((v) => v + 1));
     return () => {
+      window.removeEventListener('pointerdown', handleFirstInteraction, { capture: true });
+      window.removeEventListener('touchstart', handleFirstInteraction, { capture: true });
+      window.removeEventListener('keydown', handleFirstInteraction, { capture: true });
+      unsubProps();
       unsubMonsters();
-      soundRef.current?.dispose();
+      engine.dispose();
     };
   }, []);
 
@@ -98,6 +171,18 @@ export default function App() {
   }, []);
 
   const persistAutosave = useCallback((silent = true) => {
+    // Strict save isolation: Classic Tutorial saves to its own slot and NEVER overwrites Survive The Week!
+    if (simRef.current.tutorialMode) {
+      const ok = saveClassicTutorialState(simRef.current);
+      if (ok) {
+        setSavedClassicTutorial(loadClassicTutorialState());
+        if (!silent) {
+          setSaveToast('Tutorial Disimpan');
+          window.setTimeout(() => setSaveToast(null), 2200);
+        }
+      }
+      return;
+    }
     const ok = saveAutosaveToStorage(simRef.current);
     if (ok) {
       setSavedGame(loadAutosaveFromStorage());
@@ -111,11 +196,38 @@ export default function App() {
   const executeCommand = useCallback(
     (cmd: SimCommand, silentToast = false) => {
       soundRef.current?.unlock();
+      const departingOpMusicSet = simRef.current.bius.activeOperation?.musicSet ?? 'main';
       const res = applyCommand(simRef.current, cmd);
+      if (simRef.current.tutorialMode && res.ok) {
+        if (cmd.type === 'SET_SPEED') {
+          setClassicTracker((prev) => (prev.toggledSpeed ? prev : { ...prev, toggledSpeed: true }));
+        } else if (cmd.type === 'DISPATCH_MOP') {
+          setClassicTracker((prev) =>
+            prev.dispatchedMop ? prev : { ...prev, dispatchedMop: true }
+          );
+        }
+      }
       setSimVersion((v) => v + 1);
       if (!silentToast && res.message) {
         showFeedback(res.message, res.ok);
       }
+
+      // Music transitions triggered strictly on confirmed deployment, return, or new campaign day
+      if (res.ok) {
+        if (cmd.type === 'DEPLOY_BIUS_OPERATION') {
+          const opSet = simRef.current.bius.activeOperation?.musicSet ?? 'main';
+          soundRef.current?.applyMusicDirective(createDeployMusicDirective(opSet));
+        } else if (cmd.type === 'APPLY_BIUS_RESULT') {
+          const clinicLoop = getClinicLoopForSimState(simRef.current);
+          soundRef.current?.applyMusicDirective(
+            createReturnMusicDirective(departingOpMusicSet, clinicLoop)
+          );
+        } else if (cmd.type === 'START_NEXT_DAY') {
+          const nextClinicLoop = getClinicLoopForSimState(simRef.current);
+          soundRef.current?.applyMusicDirective(createDirectLoopDirective(nextClinicLoop, 0.65));
+        }
+      }
+
       // Process newly emitted sound cues immediately (important while clinic loop is frozen in BIUS mode)
       const cues = simRef.current.soundCues;
       if (cues.length > 0) {
@@ -157,6 +269,11 @@ export default function App() {
     soundRef.current?.unlock();
     resetAnimationTrackers();
     simRef.current = createInitialClinicState(seed, scenarioId);
+    prevBiusUnlockRef.current = {
+      runKey: `${seed}_${scenarioId}`,
+      unlocked: false,
+    };
+    setBiusUnlockPulseKey(0);
     lastProcessedCueIdRef.current = null;
     setTool({ type: 'select' });
     setDrawer('none');
@@ -168,7 +285,11 @@ export default function App() {
     setScreen('PLAYING');
     setSimVersion((v) => v + 1);
     saveAutosaveToStorage(simRef.current);
-    setSavedGame(loadAutosaveFromStorage());
+    const saved = loadAutosaveFromStorage();
+    setSavedGame(saved);
+    soundRef.current?.applyMusicDirective(
+      createDirectLoopDirective(getDestinationLoopForScreen('PLAYING', simRef.current, saved), 0.45)
+    );
   }, []);
 
   const continueSavedShift = useCallback(() => {
@@ -177,6 +298,11 @@ export default function App() {
     if (!loaded) return;
     resetAnimationTrackers(loaded.state);
     simRef.current = loaded.state;
+    prevBiusUnlockRef.current = {
+      runKey: `${loaded.state.seed}_${loaded.state.scenarioId}`,
+      unlocked: Boolean(loaded.state.bius.facilityUnlocked),
+    };
+    setBiusUnlockPulseKey(0);
     const cues = loaded.state.soundCues;
     lastProcessedCueIdRef.current = cues.length > 0 ? cues[cues.length - 1].id : null;
     setTool({ type: 'select' });
@@ -188,7 +314,152 @@ export default function App() {
     setCameraZoomDisplay(cameraRef.current.zoom);
     setScreen('PLAYING');
     setSimVersion((v) => v + 1);
+    // Save/resume starts the destination loop directly (no spurious deployment cue)
+    soundRef.current?.applyMusicDirective(
+      createDirectLoopDirective(
+        getDestinationLoopForScreen('PLAYING', loaded.state, loaded),
+        0.45
+      )
+    );
   }, []);
+
+  const startClassicTutorial = useCallback(() => {
+    soundRef.current?.unlock();
+    resetAnimationTrackers();
+    simRef.current = createInitialClinicState(CLASSIC_TUTORIAL_SEED, 'isnin_pagi', {
+      tutorialMode: true,
+    });
+    prevBiusUnlockRef.current = {
+      runKey: `classic_tut_${CLASSIC_TUTORIAL_SEED}`,
+      unlocked: false,
+    };
+    recordedClassicUnlockForTickRef.current = null;
+    setBiusUnlockPulseKey(0);
+    setClassicTracker(createInitialClassicTracker());
+    lastProcessedCueIdRef.current = null;
+    setTool({ type: 'select' });
+    setDrawer('none');
+    setSelection({ kind: 'none' });
+    setShowOnboarding(false);
+    setShowCertificateOverride(false);
+    cameraRef.current = createCenteredCamera(window.innerWidth, window.innerHeight);
+    setCameraZoomDisplay(cameraRef.current.zoom);
+    setScreen('PLAYING');
+    setSimVersion((v) => v + 1);
+    // Save ONLY to isolated tutorial slot so any active campaign autosave remains untouched
+    saveClassicTutorialState(simRef.current);
+    setSavedClassicTutorial(loadClassicTutorialState());
+    soundRef.current?.applyMusicDirective(createDirectLoopDirective('classic_main', 0.45));
+  }, []);
+
+  const continueClassicTutorial = useCallback(() => {
+    soundRef.current?.unlock();
+    const loaded = loadClassicTutorialState();
+    if (!loaded) {
+      startClassicTutorial();
+      return;
+    }
+    loaded.state.tutorialMode = true;
+    resetAnimationTrackers(loaded.state);
+    simRef.current = loaded.state;
+    prevBiusUnlockRef.current = {
+      runKey: `classic_tut_${loaded.state.seed}`,
+      unlocked: false,
+    };
+    recordedClassicUnlockForTickRef.current = null;
+    setBiusUnlockPulseKey(0);
+    setClassicTracker(createInitialClassicTracker());
+    const cues = loaded.state.soundCues;
+    lastProcessedCueIdRef.current = cues.length > 0 ? cues[cues.length - 1].id : null;
+    setTool({ type: 'select' });
+    setDrawer('none');
+    setSelection({ kind: 'none' });
+    setShowOnboarding(false);
+    setShowCertificateOverride(false);
+    cameraRef.current = createCenteredCamera(window.innerWidth, window.innerHeight);
+    setCameraZoomDisplay(cameraRef.current.zoom);
+    setScreen('PLAYING');
+    setSimVersion((v) => v + 1);
+    soundRef.current?.applyMusicDirective(createDirectLoopDirective('classic_main', 0.45));
+  }, [startClassicTutorial]);
+
+  const startBiusTutorial = useCallback(() => {
+    soundRef.current?.unlock();
+    const comingFromClassic =
+      (screen === 'TITLE' && getTitleLoop(savedGame) === 'classic_main') ||
+      (screen === 'PLAYING' && !simRef.current.bius.activeOperation);
+    const op = createBiusTutorialOperation(`tut_bius_${Date.now()}`);
+    setStandaloneBiusOp(op);
+    setScreen('BIUS_TUTORIAL');
+    if (comingFromClassic) {
+      soundRef.current?.applyMusicDirective(createDeployMusicDirective('main'));
+    } else {
+      soundRef.current?.applyMusicDirective(createDirectLoopDirective('bius_main', 0.35));
+    }
+  }, [screen, savedGame]);
+
+  const returnFromBiusTutorialToTitle = useCallback(() => {
+    soundRef.current?.unlock();
+    const titleLoop = getTitleLoop(savedGame);
+    setStandaloneBiusOp(null);
+    setScreen('TITLE');
+    if (titleLoop === 'classic_main') {
+      soundRef.current?.applyMusicDirective(createReturnMusicDirective('main', 'classic_main'));
+    } else {
+      soundRef.current?.applyMusicDirective(createDirectLoopDirective('bius_main', 0.35));
+    }
+  }, [savedGame]);
+
+  const returnFromClinicToTitle = useCallback(() => {
+    persistAutosave(true);
+    const latestSaved = loadAutosaveFromStorage();
+    setSavedGame(latestSaved);
+    setScreen('TITLE');
+    soundRef.current?.applyMusicDirective(
+      createDirectLoopDirective(getTitleLoop(latestSaved), 0.5)
+    );
+  }, [persistAutosave]);
+
+  const handleBiusTutorialCommand = useCallback(
+    (cmd: SimCommand): { ok: boolean; message: string } => {
+      soundRef.current?.unlock();
+      if (!standaloneBiusOp) {
+        return { ok: false, message: 'Tiada sesi tutorial BIUS! aktif.' };
+      }
+      // Clone operation state cleanly for React immutability
+      const nextOp: TacticalOperationState = JSON.parse(JSON.stringify(standaloneBiusOp));
+      let result: { ok: boolean; message: string } = { ok: false, message: '' };
+
+      if (cmd.type === 'BIUS_TACTICAL_MOVE') {
+        result = moveTacticalUnit(nextOp, cmd.unitId, cmd.x, cmd.y);
+      } else if (cmd.type === 'BIUS_TACTICAL_UNDO_MOVE') {
+        result = undoTacticalUnitMove(nextOp, cmd.unitId);
+      } else if (cmd.type === 'BIUS_TACTICAL_ACTION') {
+        result = performTacticalAction(nextOp, cmd.unitId, cmd.targetX, cmd.targetY);
+      } else if (cmd.type === 'BIUS_END_ROUND') {
+        const roundRes = endTacticalRound(nextOp);
+        result = { ok: roundRes.ok, message: roundRes.message };
+      }
+
+      if (result.ok) {
+        setStandaloneBiusOp(nextOp);
+        updateTutorialProgressNote({ biusLastRoundReached: nextOp.round });
+        if (nextOp.status === 'victory') {
+          const updated = markBiusTutorialCompleted();
+          setProfile(updated);
+          soundRef.current?.playCue('bius_victory');
+        } else if (cmd.type === 'BIUS_TACTICAL_ACTION') {
+          soundRef.current?.playCue('bius_action');
+        } else if (cmd.type === 'BIUS_END_ROUND') {
+          soundRef.current?.playCue('pa_chime');
+        } else {
+          soundRef.current?.playCue('build');
+        }
+      }
+      return result;
+    },
+    [standaloneBiusOp]
+  );
 
   const handleToggleMute = useCallback(() => {
     soundRef.current?.unlock();
@@ -197,6 +468,12 @@ export default function App() {
       soundRef.current?.setMuted(next);
       return next;
     });
+  }, []);
+
+  const handleChangeMusicVolume = useCallback((volume: number) => {
+    soundRef.current?.unlock();
+    soundRef.current?.setMusicVolume(volume);
+    setMusicVolume(volume);
   }, []);
 
   const handleRotateFixture = useCallback(() => {
@@ -294,8 +571,13 @@ export default function App() {
           maxSteps--;
           if (state.shiftEnded) {
             accumulator = 0;
-            saveAutosaveToStorage(state);
-            setSavedGame(loadAutosaveFromStorage());
+            if (state.tutorialMode) {
+              saveClassicTutorialState(state);
+              setSavedClassicTutorial(loadClassicTutorialState());
+            } else {
+              saveAutosaveToStorage(state);
+              setSavedGame(loadAutosaveFromStorage());
+            }
             break;
           }
         }
@@ -309,10 +591,14 @@ export default function App() {
           }
         }
 
-        // Periodic autosave every 30 in-game minutes
+        // Periodic autosave every 30 in-game minutes (respecting save isolation)
         if (state.tick - lastAutosaveTick >= 30 * TICKS_PER_GAME_MINUTE) {
           lastAutosaveTick = state.tick;
-          saveAutosaveToStorage(state);
+          if (state.tutorialMode) {
+            saveClassicTutorialState(state);
+          } else {
+            saveAutosaveToStorage(state);
+          }
         }
       } else {
         accumulator = 0;
@@ -350,7 +636,8 @@ export default function App() {
             tool,
             hoverRef.current,
             selection,
-            now / 1000
+            now / 1000,
+            tutorialOverlayRef.current
           );
         }
       }
@@ -423,6 +710,17 @@ export default function App() {
     // Select mode: hit-test patients -> staff -> rooms -> tiles
     const sel = hitTestEntity(simRef.current, sx, sy, cameraRef.current);
     setSelection(sel);
+    if (simRef.current.tutorialMode) {
+      if (sel.kind === 'room' && sel.id === 'room_1') {
+        setClassicTracker((prev) =>
+          prev.inspectedDaftar ? prev : { ...prev, inspectedDaftar: true }
+        );
+      } else if (sel.kind === 'patient') {
+        setClassicTracker((prev) =>
+          prev.inspectedPatient ? prev : { ...prev, inspectedPatient: true }
+        );
+      }
+    }
     if (sel.kind !== 'none') {
       setDrawer('none');
     }
@@ -508,24 +806,90 @@ export default function App() {
     setCameraZoomDisplay(cameraRef.current.zoom);
   };
 
+  const currentSimState = simRef.current;
+  const currentRunKey = `${currentSimState.seed}_${currentSimState.scenarioId}`;
+  const isBiusUnlockedNow = Boolean(currentSimState.bius.facilityUnlocked);
+
+  // Detect live Classic -> BIUS facility purchase transition to trigger cyan roof sweep + Unit BIUS pulse
+  useEffect(() => {
+    if (screen !== 'PLAYING') return;
+    const prev = prevBiusUnlockRef.current;
+    if (prev.runKey === currentRunKey && !prev.unlocked && isBiusUnlockedNow) {
+      setBiusUnlockPulseKey((k) => k + 1);
+    }
+    prevBiusUnlockRef.current = { runKey: currentRunKey, unlocked: isBiusUnlockedNow };
+  }, [screen, currentRunKey, isBiusUnlockedNow, simVersion]);
+
+  // Persist Classic tutorial completion -> unlocks BIUS! Tutorial Taktikal permanently on profile
+  useEffect(() => {
+    if (screen !== 'PLAYING') return;
+    const st = simRef.current;
+    if (!st.tutorialMode || !st.shiftEnded) return;
+    const completion = evaluateClassicCompletion(st);
+    const key = `${st.seed}_${st.tick}`;
+    if (completion.allMet && recordedClassicUnlockForTickRef.current !== key) {
+      recordedClassicUnlockForTickRef.current = key;
+      const res = markClassicTutorialCompleted();
+      setProfile(res.profile);
+    }
+  }, [screen, simVersion]);
+
   if (screen === 'TITLE') {
     return (
       <>
         <TitleScreen
           savedGame={savedGame}
+          savedClassicTutorial={savedClassicTutorial}
+          profile={profile}
           defaultSeed={DEFAULT_SEED}
-          onStartNew={startShiftWithSeed}
-          onContinue={continueSavedShift}
-          onReplaySeed={startShiftWithSeed}
+          onStartClassicTutorial={startClassicTutorial}
+          onContinueClassicTutorial={continueClassicTutorial}
+          onStartBiusTutorial={startBiusTutorial}
+          onStartNewCampaign={(seed) => startShiftWithSeed(seed, 'kempen_5_hari')}
+          onContinueCampaign={continueSavedShift}
+          onReplayCampaignSeed={(seed) => startShiftWithSeed(seed, 'kempen_5_hari')}
+          muted={muted}
+          musicVolume={musicVolume}
+          onToggleMute={handleToggleMute}
+          onChangeMusicVolume={handleChangeMusicVolume}
         />
         {showSpritePreview && <DevSpritePreview onClose={() => setShowSpritePreview(false)} />}
       </>
     );
   }
 
+  if (screen === 'BIUS_TUTORIAL' && standaloneBiusOp) {
+    return (
+      <BiusTacticalView
+        operation={standaloneBiusOp}
+        onCommand={handleBiusTutorialCommand}
+        onReplayTutorial={startBiusTutorial}
+        onReturnTitle={returnFromBiusTutorialToTitle}
+        muted={muted}
+        musicVolume={musicVolume}
+        onToggleMute={handleToggleMute}
+        onChangeMusicVolume={handleChangeMusicVolume}
+      />
+    );
+  }
+
   // Reference simVersion so React re-renders HUD panels reliably
   void simVersion;
   const state = simRef.current;
+  const visualTheme = deriveVisualTheme(state.bius.facilityUnlocked);
+
+  const isClassicTutorial = Boolean(state.tutorialMode);
+  const classicStepView = isClassicTutorial
+    ? evaluateClassicTutorialStep(state, classicTracker)
+    : null;
+  tutorialOverlayRef.current = classicStepView
+    ? {
+        highlightRoomId: classicStepView.highlightRoomId,
+        highlightFloodedTiles: classicStepView.highlightFloodedTiles,
+      }
+    : null;
+  const classicCompletion = isClassicTutorial ? evaluateClassicCompletion(state) : null;
+
   const isCampaign = Boolean(state.campaign?.active);
   const showCampaignCertificate = Boolean(
     isCampaign &&
@@ -545,7 +909,10 @@ export default function App() {
   );
 
   return (
-    <div className="relative w-screen h-screen overflow-hidden bg-[#DCE2D2]">
+    <div
+      data-ui-theme={visualTheme}
+      className="relative w-screen h-screen overflow-hidden bg-[#DCE2D2]"
+    >
       {/* Full-viewport Isometric Canvas 2D */}
       <canvas
         ref={canvasRef}
@@ -562,15 +929,17 @@ export default function App() {
       {/* Top HUD & Visual PA / Weather Alerts */}
       <TopHud
         state={state}
+        theme={visualTheme}
+        biusUnlockPulseKey={biusUnlockPulseKey}
+        tutorialHighlight={classicStepView?.uiHighlight ?? 'none'}
         muted={muted}
+        musicVolume={musicVolume}
         saveToast={saveToast}
         onSetSpeed={(speed: SimSpeed) => executeCommand({ type: 'SET_SPEED', speed }, true)}
         onToggleMute={handleToggleMute}
+        onChangeMusicVolume={handleChangeMusicVolume}
         onManualSave={() => persistAutosave(false)}
-        onOpenTitle={() => {
-          persistAutosave(true);
-          setScreen('TITLE');
-        }}
+        onOpenTitle={returnFromClinicToTitle}
         onDispatchMop={() => executeCommand({ type: 'DISPATCH_MOP' })}
         onDismissAlert={(alertId) => executeCommand({ type: 'DISMISS_ALERT', alertId }, true)}
         onFocusAlertTarget={(actionType, targetId) => {
@@ -590,9 +959,15 @@ export default function App() {
         onOpenCertificate={() => setShowCertificateOverride(true)}
       />
 
-      {/* Gentle Morning Onboarding Checklist */}
-      {showOnboarding && !state.shiftEnded && !state.bius.activeOperation && (
-        <OnboardingBrief state={state} onDismiss={() => setShowOnboarding(false)} />
+      {/* Classic Guided Monday Tutorial Overlay OR Gentle Morning Onboarding Checklist */}
+      {isClassicTutorial && classicStepView && !state.shiftEnded && !state.bius.activeOperation ? (
+        <ClassicTutorialGuide stepView={classicStepView} />
+      ) : (
+        showOnboarding &&
+        !state.shiftEnded &&
+        !state.bius.activeOperation && (
+          <OnboardingBrief state={state} onDismiss={() => setShowOnboarding(false)} />
+        )
       )}
 
       {/* Post-Operation BIUS Clinic Return Debrief Card */}
@@ -664,6 +1039,7 @@ export default function App() {
 
       {/* Right Contextual Inspector / Upgrades / Programs / Staff / Ledger / Alerts / BIUS Panel */}
       <InspectorPanel
+        theme={visualTheme}
         state={state}
         drawer={drawer}
         selection={selection}
@@ -687,6 +1063,9 @@ export default function App() {
 
       {/* Bottom Build & Management Toolbar */}
       <BuildToolbar
+        theme={visualTheme}
+        biusUnlockPulseKey={biusUnlockPulseKey}
+        tutorialHighlight={classicStepView?.uiHighlight ?? 'none'}
         tool={tool}
         drawer={drawer}
         cash={state.cash}
@@ -710,6 +1089,10 @@ export default function App() {
         <BiusTacticalView
           operation={state.bius.activeOperation}
           onCommand={(cmd) => executeCommand(cmd, true)}
+          muted={muted}
+          musicVolume={musicVolume}
+          onToggleMute={handleToggleMute}
+          onChangeMusicVolume={handleChangeMusicVolume}
         />
       )}
 
@@ -722,10 +1105,7 @@ export default function App() {
             executeCommand({ type: 'START_NEXT_DAY' });
           }}
           onOpenBiusPanel={() => setDrawer('bius')}
-          onReturnTitle={() => {
-            persistAutosave(true);
-            setScreen('TITLE');
-          }}
+          onReturnTitle={returnFromClinicToTitle}
         />
       )}
 
@@ -750,22 +1130,32 @@ export default function App() {
             if (state.sandboxMode) {
               return;
             }
-            persistAutosave(true);
-            setScreen('TITLE');
+            returnFromClinicToTitle();
           }}
         />
       )}
 
-      {/* Classic Isnin Pagi / Kes Gabungan Shift Completion Report Modal */}
+      {/* Classic Isnin Pagi / Tutorial Isnin / Kes Gabungan Shift Completion Report Modal */}
       {showClassicShiftReport && (
         <ShiftReportModal
           report={computeShiftReport(state)}
           seed={state.seed}
-          onReplaySeed={() => startShiftWithSeed(state.seed, state.scenarioId)}
+          tutorialCompletion={classicCompletion}
+          onReplaySeed={() =>
+            isClassicTutorial
+              ? startClassicTutorial()
+              : startShiftWithSeed(state.seed, state.scenarioId)
+          }
           onNewShift={() =>
-            startShiftWithSeed(Math.floor(Date.now() % 899999) + 100000, state.scenarioId)
+            isClassicTutorial
+              ? startClassicTutorial()
+              : startShiftWithSeed(Math.floor(Date.now() % 899999) + 100000, state.scenarioId)
           }
           onContinueSandbox={() => executeCommand({ type: 'CONTINUE_SANDBOX' })}
+          onReturnTitle={returnFromClinicToTitle}
+          onStartBiusTutorial={
+            isClassicTutorial && classicCompletion?.allMet ? startBiusTutorial : undefined
+          }
         />
       )}
 

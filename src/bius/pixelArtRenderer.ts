@@ -1651,20 +1651,45 @@ export function renderTacticalBoard(
     d.draw();
   }
 
-  // 8. Subtle Landmark labels at top of protected Bandar Kangar buildings
+  // 8. Tutorial Evacuation Route Arrow & Landmark Labels
   ctx.save();
-  ctx.font = `bold ${Math.max(9, Math.round(9.5 * scale))}px system-ui, sans-serif`;
-  ctx.textAlign = 'center';
-  if (isNcdOperation(op)) {
-    const kPos = tacticalGridToScreen(1.5, 6, m);
-    const dPos = tacticalGridToScreen(6.5, 6, m);
+  if (op.operationId === 'op_tutorial_bius') {
+    const civ = op.civilians[0];
+    if (civ && !civ.evacuated && civ.hp > 0) {
+      const pStart = tacticalGridToScreen(civ.x, civ.y, m);
+      const pMid = tacticalGridToScreen(7, 6, m);
+      const pEnd = tacticalGridToScreen(8, 6, m);
+      ctx.strokeStyle = '#34D399';
+      ctx.lineWidth = Math.max(2, 2.6 * scale);
+      ctx.setLineDash([6 * scale, 4 * scale]);
+      ctx.beginPath();
+      ctx.moveTo(pStart.x, pStart.y + hh);
+      ctx.lineTo(pMid.x, pMid.y + hh);
+      ctx.lineTo(pEnd.x, pEnd.y + hh);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      drawDirectionArrowIso(ctx, pEnd.x, pEnd.y + hh - 2 * scale, 'E', scale, '#34D399');
+    }
+    ctx.font = `bold ${Math.max(9, Math.round(9.5 * scale))}px system-ui, sans-serif`;
+    ctx.textAlign = 'center';
+    const kPos = tacticalGridToScreen(3, 6, m);
+    const zPos = tacticalGridToScreen(8, 6, m);
     drawMapLabel(ctx, kPos.x, kPos.y + tileH + 14 * scale, 'KLINIK KESIHATAN BANDAR KANGAR');
-    drawMapLabel(ctx, dPos.x, dPos.y + tileH + 14 * scale, 'DEWAN KOMUNITI');
+    drawMapLabel(ctx, zPos.x, zPos.y - 12 * scale, 'ZON SELAMAT');
   } else {
-    const pPos = tacticalGridToScreen(1.5, 2, m);
-    const tPos = tacticalGridToScreen(6.5, 2, m);
-    drawMapLabel(ctx, pPos.x, pPos.y - 26 * scale, 'PASAR PAGI KANGAR');
-    drawMapLabel(ctx, tPos.x, tPos.y - 26 * scale, 'TAMAN PERUMAHAN');
+    ctx.font = `bold ${Math.max(9, Math.round(9.5 * scale))}px system-ui, sans-serif`;
+    ctx.textAlign = 'center';
+    if (isNcdOperation(op)) {
+      const kPos = tacticalGridToScreen(1.5, 6, m);
+      const dPos = tacticalGridToScreen(6.5, 6, m);
+      drawMapLabel(ctx, kPos.x, kPos.y + tileH + 14 * scale, 'KLINIK KESIHATAN BANDAR KANGAR');
+      drawMapLabel(ctx, dPos.x, dPos.y + tileH + 14 * scale, 'DEWAN KOMUNITI');
+    } else {
+      const pPos = tacticalGridToScreen(1.5, 2, m);
+      const tPos = tacticalGridToScreen(6.5, 2, m);
+      drawMapLabel(ctx, pPos.x, pPos.y - 26 * scale, 'PASAR PAGI KANGAR');
+      drawMapLabel(ctx, tPos.x, tPos.y - 26 * scale, 'TAMAN PERUMAHAN');
+    }
   }
   ctx.restore();
 }

@@ -1,4 +1,5 @@
 import React from 'react';
+import { getDayNameBm } from '../bius/campaign';
 import { SimState } from '../sim/types';
 
 interface CampaignCertificateModalProps {
@@ -41,9 +42,14 @@ export const CampaignCertificateModal: React.FC<CampaignCertificateModalProps> =
           </div>
 
           <div className="space-y-4 px-6 py-5 text-sm text-[#1A242B]">
-            <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-950">
-              <div className="font-bold">Punca Penutupan:</div>
-              <p className="mt-1 leading-relaxed">{res.failureReason ?? 'Operasi klinik terpaksa dihentikan.'}</p>
+            <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-950 space-y-1">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-bold">Punca Penutupan:</span>
+                <span className="font-mono font-semibold text-red-900">
+                  Hari Dicapai: Hari {camp.currentDay}/{camp.totalDays} ({getDayNameBm(camp.currentDay)})
+                </span>
+              </div>
+              <p className="leading-relaxed">{res.failureReason ?? 'Operasi klinik terpaksa dihentikan.'}</p>
             </div>
 
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
