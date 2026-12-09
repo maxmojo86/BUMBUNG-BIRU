@@ -23,7 +23,9 @@ export interface BenchSlotGeometry {
   // Standing position right in front of the seat for smooth stand <-> half <-> seated interpolation
   standGx: number;
   standGy: number;
-  // Depth value for isometric painter's sort
+  // Ground-coordinate depths (gx + gy) for unified isometric painter's sort
+  baseDepth: number;
+  standDepth: number;
   seatDepth: number;
   backrestDepth: number;
 }
@@ -69,8 +71,14 @@ export function resetVisualBenchSeating(): void {
 export function getBenchSlotGeometry(fixture: Fixture): BenchSlotGeometry {
   const { id, x, y, rotation } = fixture;
   switch (rotation) {
-    case 0:
+    case 0: {
       // Backrest on North edge (behind patient), patient sits facing South (lower-left, mirrored front pose)
+      const seatGx = x + 0.50;
+      const seatGy = y + 0.44;
+      const standGx = x + 0.50;
+      const standGy = y + 0.72;
+      const seatDepth = seatGx + seatGy;
+      const standDepth = standGx + standGy;
       return {
         benchId: id,
         x,
@@ -78,16 +86,25 @@ export function getBenchSlotGeometry(fixture: Fixture): BenchSlotGeometry {
         rotation,
         facing: 'S',
         backrestInFront: false,
-        seatGx: x + 0.50,
-        seatGy: y + 0.44,
+        seatGx,
+        seatGy,
         seatHeightPx: 6.8,
-        standGx: x + 0.50,
-        standGy: y + 0.72,
-        seatDepth: x + y + 0.28,
-        backrestDepth: x + y + 0.08,
+        standGx,
+        standGy,
+        baseDepth: Math.min(seatDepth, standDepth) - 0.04,
+        standDepth,
+        seatDepth,
+        backrestDepth: x + 0.50 + (y + 0.25),
       };
-    case 180:
+    }
+    case 180: {
       // Backrest on South edge (foreground), patient sits facing North (upper-right, rear pose)
+      const seatGx = x + 0.50;
+      const seatGy = y + 0.56;
+      const standGx = x + 0.50;
+      const standGy = y + 0.28;
+      const seatDepth = seatGx + seatGy;
+      const standDepth = standGx + standGy;
       return {
         benchId: id,
         x,
@@ -95,16 +112,25 @@ export function getBenchSlotGeometry(fixture: Fixture): BenchSlotGeometry {
         rotation,
         facing: 'N',
         backrestInFront: true,
-        seatGx: x + 0.50,
-        seatGy: y + 0.56,
+        seatGx,
+        seatGy,
         seatHeightPx: 6.8,
-        standGx: x + 0.50,
-        standGy: y + 0.28,
-        seatDepth: x + y + 0.22,
-        backrestDepth: x + y + 0.44,
+        standGx,
+        standGy,
+        baseDepth: Math.min(seatDepth, standDepth) - 0.04,
+        standDepth,
+        seatDepth,
+        backrestDepth: x + 0.50 + (y + 0.73),
       };
-    case 90:
+    }
+    case 90: {
       // Backrest on East edge (foreground), patient sits facing West (upper-left, mirrored rear pose)
+      const seatGx = x + 0.56;
+      const seatGy = y + 0.50;
+      const standGx = x + 0.28;
+      const standGy = y + 0.50;
+      const seatDepth = seatGx + seatGy;
+      const standDepth = standGx + standGy;
       return {
         benchId: id,
         x,
@@ -112,16 +138,25 @@ export function getBenchSlotGeometry(fixture: Fixture): BenchSlotGeometry {
         rotation,
         facing: 'W',
         backrestInFront: true,
-        seatGx: x + 0.56,
-        seatGy: y + 0.50,
+        seatGx,
+        seatGy,
         seatHeightPx: 6.8,
-        standGx: x + 0.28,
-        standGy: y + 0.50,
-        seatDepth: x + y + 0.22,
-        backrestDepth: x + y + 0.44,
+        standGx,
+        standGy,
+        baseDepth: Math.min(seatDepth, standDepth) - 0.04,
+        standDepth,
+        seatDepth,
+        backrestDepth: x + 0.73 + (y + 0.50),
       };
-    case 270:
+    }
+    case 270: {
       // Backrest on West edge (behind patient), patient sits facing East (lower-right, front pose)
+      const seatGx = x + 0.44;
+      const seatGy = y + 0.50;
+      const standGx = x + 0.72;
+      const standGy = y + 0.50;
+      const seatDepth = seatGx + seatGy;
+      const standDepth = standGx + standGy;
       return {
         benchId: id,
         x,
@@ -129,14 +164,17 @@ export function getBenchSlotGeometry(fixture: Fixture): BenchSlotGeometry {
         rotation,
         facing: 'E',
         backrestInFront: false,
-        seatGx: x + 0.44,
-        seatGy: y + 0.50,
+        seatGx,
+        seatGy,
         seatHeightPx: 6.8,
-        standGx: x + 0.72,
-        standGy: y + 0.50,
-        seatDepth: x + y + 0.28,
-        backrestDepth: x + y + 0.08,
+        standGx,
+        standGy,
+        baseDepth: Math.min(seatDepth, standDepth) - 0.04,
+        standDepth,
+        seatDepth,
+        backrestDepth: x + 0.25 + (y + 0.50),
       };
+    }
   }
 }
 
@@ -310,6 +348,7 @@ export function getPatientBenchVisualState(
     // stand (0..0.28) -> half-lowered (0.28..0.72) -> seated (0.72..1.0)
     const bodyStage: BenchVisualBodyStage = t < 0.28 ? 'stand' : t < 0.72 ? 'half' : 'seated';
     const seatBlend01 = t < 0.28 ? 0 : t < 0.72 ? (t - 0.28) / 0.44 : 1;
+    const depth = g.standDepth + (g.seatDepth - g.standDepth) * seatBlend01;
     return {
       active: true,
       benchId: tr.benchId,
@@ -322,7 +361,7 @@ export function getPatientBenchVisualState(
       standGx: g.standGx,
       standGy: g.standGy,
       seatBlend01,
-      depth: g.seatDepth,
+      depth,
     };
   }
 
@@ -330,6 +369,7 @@ export function getPatientBenchVisualState(
   const t = Math.max(0, Math.min(1, (animTime - tr.phaseStartTime) / STAND_UP_DURATION_SEC));
   const bodyStage: BenchVisualBodyStage = t < 0.25 ? 'seated' : t < 0.72 ? 'half' : 'stand';
   const seatBlend01 = t < 0.25 ? 1 : t < 0.72 ? 1 - (t - 0.25) / 0.47 : 0;
+  const depth = g.standDepth + (g.seatDepth - g.standDepth) * seatBlend01;
   return {
     active: true,
     benchId: null,
@@ -342,7 +382,7 @@ export function getPatientBenchVisualState(
     standGx: g.standGx,
     standGy: g.standGy,
     seatBlend01,
-    depth: g.seatDepth,
+    depth,
   };
 }
 

@@ -50,47 +50,122 @@ export function getPropSpriteSheetImage(view: PropSheetView): HTMLImageElement |
   return sheetReady[view] ? sheetImages[view] ?? null : null;
 }
 
+export const PROP_TILE_FOOTPRINT_LIMIT = 0.92;
+
+export interface ClinicPropPlacement {
+  view: PropSheetView;
+  flipX: boolean;
+  cropX: number;
+  cropY: number;
+  cropW: number;
+  cropH: number;
+  anchorX: number;
+  anchorY: number;
+  baseScale: number;
+  scale: number;
+  drawW: number;
+  drawH: number;
+  /** Top-left X in screen space (after mirroring if flipX is true) */
+  screenLeft: number;
+  /** Top-left Y in screen space */
+  screenTop: number;
+  anchorScreenX: number;
+  anchorScreenY: number;
+}
+
+/**
+ * Computes deterministic screen-space placement for a clinic prop sprite anchored
+ * to its tile centre (x + 0.5, y + 0.5). Shared by installed furniture, deferred
+ * placements, and build previews.
+ */
+export function computeClinicPropPlacement(
+  fixture: Pick<Fixture, 'kind' | 'rotation'>,
+  tileCenterX: number,
+  tileCenterY: number,
+  zoom: number
+): ClinicPropPlacement | null {
+  const binding = FIXTURE_SPRITE_BINDINGS[fixture.kind];
+  if (!binding) return null;
+
+  const rotSpec = binding.rotations[fixture.rotation];
+  if (!rotSpec) return null;
+
+  const entry = CLINIC_PROP_MANIFEST[binding.propId];
+  const crop = entry?.[rotSpec.view];
+  if (!crop || crop.w <= 0 || crop.h <= 0) return null;
+
+  const widthScale = binding.displayWidthPx / crop.w;
+  const maxExtent = crop.maxExtent;
+  const baseScale =
+    maxExtent && maxExtent > 0
+      ? Math.min(widthScale, PROP_TILE_FOOTPRINT_LIMIT / maxExtent)
+      : widthScale;
+  const scale = baseScale * zoom;
+  const drawW = crop.w * scale;
+  const drawH = crop.h * scale;
+  const anchorScreenX = tileCenterX;
+  const anchorScreenY = tileCenterY + binding.offsetYPx * zoom;
+
+  const screenLeft = rotSpec.flipX
+    ? anchorScreenX - (crop.w - crop.anchorX) * scale
+    : anchorScreenX - crop.anchorX * scale;
+  const screenTop = anchorScreenY - crop.anchorY * scale;
+
+  return {
+    view: rotSpec.view,
+    flipX: rotSpec.flipX,
+    cropX: crop.x,
+    cropY: crop.y,
+    cropW: crop.w,
+    cropH: crop.h,
+    anchorX: crop.anchorX,
+    anchorY: crop.anchorY,
+    baseScale,
+    scale,
+    drawW,
+    drawH,
+    screenLeft,
+    screenTop,
+    anchorScreenX,
+    anchorScreenY,
+  };
+}
+
 export function tryDrawClinicPropSprite(
   ctx: CanvasRenderingContext2D,
   fixture: Fixture,
-  footScreenX: number,
-  footScreenY: number,
+  tileCenterX: number,
+  tileCenterY: number,
   zoom: number,
   alpha: number,
   hasStock: boolean
 ): boolean {
-  const binding = FIXTURE_SPRITE_BINDINGS[fixture.kind];
-  if (!binding) return false;
+  const placement = computeClinicPropPlacement(fixture, tileCenterX, tileCenterY, zoom);
+  if (!placement) return false;
 
-  const rotSpec = binding.rotations[fixture.rotation];
-  if (!rotSpec) return false;
-
-  const img = getPropSpriteSheetImage(rotSpec.view);
+  const img = getPropSpriteSheetImage(placement.view);
   if (!img) return false;
-
-  const entry = CLINIC_PROP_MANIFEST[binding.propId];
-  const crop = entry?.[rotSpec.view];
-  if (!crop || crop.w <= 0 || crop.h <= 0) return false;
-
-  const scale = (binding.displayWidthPx * zoom) / crop.w;
-  const dw = crop.w * scale;
-  const dh = crop.h * scale;
-  const dy = footScreenY + binding.offsetYPx * zoom - crop.anchorY * scale;
 
   ctx.save();
   ctx.globalAlpha = hasStock ? alpha : alpha * 0.72;
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
 
-  if (rotSpec.flipX) {
-    ctx.translate(footScreenX, 0);
+  ctx.translate(placement.anchorScreenX, placement.anchorScreenY);
+  if (placement.flipX) {
     ctx.scale(-1, 1);
-    const dx = -crop.anchorX * scale;
-    ctx.drawImage(img, crop.x, crop.y, crop.w, crop.h, dx, dy, dw, dh);
-  } else {
-    const dx = footScreenX - crop.anchorX * scale;
-    ctx.drawImage(img, crop.x, crop.y, crop.w, crop.h, dx, dy, dw, dh);
   }
+  ctx.drawImage(
+    img,
+    placement.cropX,
+    placement.cropY,
+    placement.cropW,
+    placement.cropH,
+    -placement.anchorX * placement.scale,
+    -placement.anchorY * placement.scale,
+    placement.drawW,
+    placement.drawH
+  );
 
   ctx.restore();
   return true;

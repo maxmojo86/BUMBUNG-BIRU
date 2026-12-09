@@ -472,6 +472,66 @@ const PROP_GRID_IDS = [
   'clinic_door', 'half_wall', 'floor_tile', 'bius_console', 'bius_beacon',
 ];
 
+const CALIBRATED_FLOOR_PLATES = {
+  registration_counter: {
+    front: { left: [3, 177], right: [284, 170], near: [97, 218] },
+    rear: { left: [3, 194], right: [280, 171], near: [73, 223] },
+  },
+  fast_reg_terminal: {
+    front: { left: [3, 170], right: [167, 170], near: [71, 203] },
+    rear: { left: [3, 184], right: [182, 182], near: [77, 215] },
+  },
+  queue_sign: {
+    front: { left: [3, 188], right: [145, 185], near: [65, 213] },
+    rear: { left: [5, 189], right: [151, 186], near: [62, 212] },
+  },
+  vitals_trolley: {
+    front: { left: [3, 173], right: [205, 166], near: [63, 207] },
+    rear: { left: [3, 172], right: [198, 167], near: [66, 201] },
+  },
+  consultation_desk: {
+    front: { left: [3, 154], right: [278, 161], near: [122, 202] },
+    rear: { left: [3, 151], right: [307, 148], near: [208, 190] },
+  },
+  exam_bed: {
+    front: { left: [3, 169], right: [247, 150], near: [70, 202] },
+    rear: { left: [3, 145], right: [262, 126], near: [75, 175] },
+  },
+  obs_bed: {
+    front: { left: [10, 197], right: [265, 178], near: [92, 233] },
+    rear: { left: [10, 179], right: [284, 159], near: [93, 212] },
+  },
+  recliner_chair: {
+    front: { left: [3, 150], right: [244, 142], near: [103, 190] },
+    rear: { left: [3, 157], right: [264, 149], near: [107, 190] },
+  },
+  med_shelf: {
+    front: { left: [3, 193], right: [262, 181], near: [69, 224] },
+    rear: { left: [3, 210], right: [258, 187], near: [61, 236] },
+  },
+  pharmacy_counter: {
+    front: { left: [3, 201], right: [274, 188], near: [72, 234] },
+    rear: { left: [3, 211], right: [291, 187], near: [69, 240] },
+  },
+  vending_machine: {
+    front: { left: [3, 192], right: [208, 192], near: [73, 225] },
+    rear: { left: [3, 211], right: [221, 199], near: [70, 240] },
+  },
+  bius_console: {
+    front: { left: [3, 143], right: [228, 142], near: [84, 182] },
+    rear: { left: [3, 144], right: [246, 147], near: [102, 186] },
+  },
+};
+
+function computeFloorPlateMetrics(corners) {
+  const anchorX = (corners.left[0] + corners.right[0]) / 2;
+  const anchorY = (corners.left[1] + corners.right[1]) / 2;
+  const extent = ([cx, cy]) => Math.abs(cx - anchorX) / 34 + Math.abs(cy - anchorY) / 17;
+  const rawMaxExtent = Math.max(extent(corners.left), extent(corners.right), extent(corners.near));
+  const maxExtent = Math.ceil(rawMaxExtent * 10000) / 10000;
+  return { anchorX, anchorY, maxExtent, floorPlate: corners };
+}
+
 const propManifest = {
   frontSheetPath: '/assets/props/clinic_props_front.png',
   rearSheetPath: '/assets/props/clinic_props_rear.png',
@@ -527,14 +587,30 @@ for (const view of ['front', 'rear']) {
       if (!propManifest.props[propId]) {
         propManifest.props[propId] = { id: propId };
       }
-      propManifest.props[propId][view] = {
-        x: curX,
-        y: drawY,
-        w: cell.w,
-        h: cell.h,
-        anchorX: propId === 'wall_fan' ? Math.round(cell.w * 0.5) : cell.anchorX,
-        anchorY: cell.anchorY,
-      };
+
+      const calCorners = CALIBRATED_FLOOR_PLATES[propId]?.[view];
+      if (calCorners) {
+        const metrics = computeFloorPlateMetrics(calCorners);
+        propManifest.props[propId][view] = {
+          x: curX,
+          y: drawY,
+          w: cell.w,
+          h: cell.h,
+          anchorX: metrics.anchorX,
+          anchorY: metrics.anchorY,
+          maxExtent: metrics.maxExtent,
+          floorPlate: metrics.floorPlate,
+        };
+      } else {
+        propManifest.props[propId][view] = {
+          x: curX,
+          y: drawY,
+          w: cell.w,
+          h: cell.h,
+          anchorX: propId === 'wall_fan' ? Math.round(cell.w * 0.5) : cell.anchorX,
+          anchorY: cell.anchorY,
+        };
+      }
       curX += cell.w + GAP;
     }
     curY += rowMeta[r].rh + GAP;
@@ -574,15 +650,25 @@ export type ClinicPropSpriteId =
   | 'bius_console'
   | 'bius_beacon';
 
+export interface FloorPlateCorners {
+  left: readonly [number, number];
+  right: readonly [number, number];
+  near: readonly [number, number];
+}
+
 export interface PropCropRect {
   x: number;
   y: number;
   w: number;
   h: number;
-  /** Ground base contact X inside crop */
+  /** Calibrated floor-plate centre X inside crop (average of left & right plate corners) */
   anchorX: number;
-  /** Bottommost ground contact Y inside crop */
+  /** Calibrated floor-plate centre Y inside crop (average of left & right plate corners) */
   anchorY: number;
+  /** Max isometric diamond extent (|dx|/34 + |dy|/17) of the calibrated floor-plate corners */
+  maxExtent?: number;
+  /** Calibrated left, right, and nearest floor-plate corners relative to crop top-left */
+  floorPlate?: FloorPlateCorners;
 }
 
 export interface ClinicPropEntry {
@@ -595,14 +681,12 @@ export interface FixtureSpriteBinding {
   propId: ClinicPropSpriteId;
   /** Target rendered width at zoom=1.0 in screen px (1 isometric tile = 68px wide x 34px tall) */
   displayWidthPx: number;
-  /** Vertical alignment lift/drop in screen px at zoom=1.0 relative to bottom tile vertex */
+  /** Vertical alignment lift/drop in screen px at zoom=1.0 relative to tile centre (0 for floor-plate calibrated props) */
   offsetYPx: number;
   /**
-   * Explicit per-rotation sprite view & horizontal mirror mapping matching rotateOffset(1, 0, rot):
-   * - rot 0   = +X (East)  = screen SE (down-right)
-   * - rot 90  = +Y (South) = screen SW (down-left)
-   * - rot 180 = -X (West)  = screen NW (up-left)
-   * - rot 270 = -Y (North) = screen NE (up-right)
+   * Explicit per-rotation sprite view & horizontal mirror mapping matching each fixture's useTile direction.
+   * For useOffset (1, 0): rot 0 = +X (SE), rot 90 = +Y (SW), rot 180 = -X (NW), rot 270 = -Y (NE).
+   * For useOffset (0, 1): rot 0 = +Y (SW), rot 90 = -X (NW), rot 180 = -Y (NE), rot 270 = +X (SE).
    */
   rotations: Record<Rotation, { view: 'front' | 'rear'; flipX: boolean }>;
 }
@@ -618,7 +702,7 @@ export const CLINIC_PROP_MANIFEST: Record<ClinicPropSpriteId, ClinicPropEntry> =
   2
 )} as const;
 
-// Front working face points SE (+X, rot 0); rear working face points NW (-X, rot 180)
+// For useOffset (1, 0): front working face points SE (+X, rot 0); rear working face points NW (-X, rot 180)
 const FRONT_SE_REAR_NW: Record<Rotation, { view: 'front' | 'rear'; flipX: boolean }> = {
   0: { view: 'front', flipX: false },
   90: { view: 'front', flipX: true },
@@ -626,7 +710,16 @@ const FRONT_SE_REAR_NW: Record<Rotation, { view: 'front' | 'rear'; flipX: boolea
   270: { view: 'rear', flipX: true },
 };
 
-// Front working face points SW (+Y, rot 90); rear working face points NE (-Y, rot 270)
+// For useOffset (0, 1): rot 0 = +Y (SW), rot 90 = -X (NW), rot 180 = -Y (NE), rot 270 = +X (SE)
+// Front art faces SE (flipX -> SW); rear art faces NW (flipX -> NE).
+const USE_SOUTH_FRONT_SE_REAR_NW: Record<Rotation, { view: 'front' | 'rear'; flipX: boolean }> = {
+  0: { view: 'front', flipX: true },
+  90: { view: 'rear', flipX: false },
+  180: { view: 'rear', flipX: true },
+  270: { view: 'front', flipX: false },
+};
+
+// For useOffset (1, 0): front working face points SW (+Y, rot 90); rear working face points NE (-Y, rot 270)
 const FRONT_SW_REAR_NE: Record<Rotation, { view: 'front' | 'rear'; flipX: boolean }> = {
   90: { view: 'front', flipX: false },
   0: { view: 'front', flipX: true },
@@ -634,7 +727,7 @@ const FRONT_SW_REAR_NE: Record<Rotation, { view: 'front' | 'rear'; flipX: boolea
   180: { view: 'rear', flipX: true },
 };
 
-// Front working face points SE (+X, rot 0); rear working face points NE (-Y, rot 270)
+// For useOffset (1, 0): front working face points SE (+X, rot 0); rear working face points NE (-Y, rot 270)
 const FRONT_SE_REAR_NE: Record<Rotation, { view: 'front' | 'rear'; flipX: boolean }> = {
   0: { view: 'front', flipX: false },
   90: { view: 'front', flipX: true },
@@ -642,40 +735,32 @@ const FRONT_SE_REAR_NE: Record<Rotation, { view: 'front' | 'rear'; flipX: boolea
   180: { view: 'rear', flipX: true },
 };
 
-// Front working face points SW (+Y, rot 90); rear working face points NW (-X, rot 180)
-const FRONT_SW_REAR_NW: Record<Rotation, { view: 'front' | 'rear'; flipX: boolean }> = {
-  90: { view: 'front', flipX: false },
-  0: { view: 'front', flipX: true },
-  180: { view: 'rear', flipX: false },
-  270: { view: 'rear', flipX: true },
-};
-
 /**
  * Explicit mapping from game FixtureKind to verified clinic prop sprites.
  * - Bench ('bench', 'backrest_bench') intentionally stays on split-layer drawBenchParts
- *   so seated patients interleave cleanly between seat base and foreground backrest!
+ *   so seated patients interleave cleanly between seat base and foreground backrest.
+ * - Floor-placed 'wall_fan' (Kipas Dinding) uses the existing procedural oscillating standing fan.
  * - Specialist & combination machines keep their color-coded malady procedural art
  *   so players can immediately tell each malady unit apart.
  */
 export const FIXTURE_SPRITE_BINDINGS: Partial<Record<FixtureKind, FixtureSpriteBinding>> = {
-  registration_desk: { propId: 'registration_counter', displayWidthPx: 72, offsetYPx: -1, rotations: FRONT_SE_REAR_NW },
-  fast_reg_terminal: { propId: 'fast_reg_terminal', displayWidthPx: 50, offsetYPx: -1, rotations: FRONT_SE_REAR_NW },
-  sign: { propId: 'queue_sign', displayWidthPx: 44, offsetYPx: -1, rotations: FRONT_SE_REAR_NW },
-  wall_fan: { propId: 'wall_fan', displayWidthPx: 44, offsetYPx: -2, rotations: FRONT_SW_REAR_NW },
-  vitals_trolley: { propId: 'vitals_trolley', displayWidthPx: 54, offsetYPx: -1, rotations: FRONT_SE_REAR_NW },
-  vitals_monitor: { propId: 'vitals_trolley', displayWidthPx: 48, offsetYPx: -1, rotations: FRONT_SE_REAR_NW },
-  consultation_desk: { propId: 'consultation_desk', displayWidthPx: 72, offsetYPx: -1, rotations: FRONT_SW_REAR_NE },
-  screening_desk: { propId: 'consultation_desk', displayWidthPx: 66, offsetYPx: -1, rotations: FRONT_SW_REAR_NE },
-  exam_bed: { propId: 'exam_bed', displayWidthPx: 68, offsetYPx: -1, rotations: FRONT_SE_REAR_NE },
-  obs_bed: { propId: 'obs_bed', displayWidthPx: 70, offsetYPx: -1, rotations: FRONT_SE_REAR_NW },
-  recliner_chair: { propId: 'recliner_chair', displayWidthPx: 64, offsetYPx: -1, rotations: FRONT_SE_REAR_NW },
-  rest_chair: { propId: 'recliner_chair', displayWidthPx: 56, offsetYPx: -1, rotations: FRONT_SE_REAR_NW },
-  extra_obs_chair: { propId: 'recliner_chair', displayWidthPx: 60, offsetYPx: -1, rotations: FRONT_SE_REAR_NW },
-  med_shelf: { propId: 'med_shelf', displayWidthPx: 66, offsetYPx: -1, rotations: FRONT_SE_REAR_NW },
-  prepack_med_rack: { propId: 'med_shelf', displayWidthPx: 68, offsetYPx: -1, rotations: FRONT_SE_REAR_NW },
-  pharmacy_counter: { propId: 'pharmacy_counter', displayWidthPx: 72, offsetYPx: -1, rotations: FRONT_SE_REAR_NW },
-  vending_machine: { propId: 'vending_machine', displayWidthPx: 56, offsetYPx: -1, rotations: FRONT_SE_REAR_NW },
-  integrated_exam_set: { propId: 'bius_console', displayWidthPx: 58, offsetYPx: -1, rotations: FRONT_SE_REAR_NW },
+  registration_desk: { propId: 'registration_counter', displayWidthPx: 72, offsetYPx: 0, rotations: FRONT_SE_REAR_NW },
+  fast_reg_terminal: { propId: 'fast_reg_terminal', displayWidthPx: 50, offsetYPx: 0, rotations: FRONT_SE_REAR_NW },
+  sign: { propId: 'queue_sign', displayWidthPx: 44, offsetYPx: 0, rotations: USE_SOUTH_FRONT_SE_REAR_NW },
+  vitals_trolley: { propId: 'vitals_trolley', displayWidthPx: 54, offsetYPx: 0, rotations: USE_SOUTH_FRONT_SE_REAR_NW },
+  vitals_monitor: { propId: 'vitals_trolley', displayWidthPx: 48, offsetYPx: 0, rotations: FRONT_SE_REAR_NW },
+  consultation_desk: { propId: 'consultation_desk', displayWidthPx: 72, offsetYPx: 0, rotations: FRONT_SW_REAR_NE },
+  screening_desk: { propId: 'consultation_desk', displayWidthPx: 66, offsetYPx: 0, rotations: FRONT_SW_REAR_NE },
+  exam_bed: { propId: 'exam_bed', displayWidthPx: 68, offsetYPx: 0, rotations: FRONT_SE_REAR_NE },
+  obs_bed: { propId: 'obs_bed', displayWidthPx: 70, offsetYPx: 0, rotations: FRONT_SE_REAR_NW },
+  recliner_chair: { propId: 'recliner_chair', displayWidthPx: 64, offsetYPx: 0, rotations: USE_SOUTH_FRONT_SE_REAR_NW },
+  rest_chair: { propId: 'recliner_chair', displayWidthPx: 56, offsetYPx: 0, rotations: FRONT_SE_REAR_NW },
+  extra_obs_chair: { propId: 'recliner_chair', displayWidthPx: 60, offsetYPx: 0, rotations: USE_SOUTH_FRONT_SE_REAR_NW },
+  med_shelf: { propId: 'med_shelf', displayWidthPx: 66, offsetYPx: 0, rotations: FRONT_SE_REAR_NW },
+  prepack_med_rack: { propId: 'med_shelf', displayWidthPx: 68, offsetYPx: 0, rotations: USE_SOUTH_FRONT_SE_REAR_NW },
+  pharmacy_counter: { propId: 'pharmacy_counter', displayWidthPx: 72, offsetYPx: 0, rotations: FRONT_SE_REAR_NW },
+  vending_machine: { propId: 'vending_machine', displayWidthPx: 56, offsetYPx: 0, rotations: USE_SOUTH_FRONT_SE_REAR_NW },
+  integrated_exam_set: { propId: 'bius_console', displayWidthPx: 58, offsetYPx: 0, rotations: USE_SOUTH_FRONT_SE_REAR_NW },
 };
 `;
 

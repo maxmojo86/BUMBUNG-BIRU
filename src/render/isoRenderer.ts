@@ -110,8 +110,8 @@ export function hitTestEntity(
 
   for (const p of sortedPatients) {
     const bv = getPatientBenchVisualState(p.id, performance.now() / 1000);
-    const gx = bv ? bv.seatGx : p.x + 0.5;
-    const gy = bv ? bv.seatGy : p.y + 0.5;
+    const gx = bv ? bv.standGx + (bv.seatGx - bv.standGx) * bv.seatBlend01 : p.x + 0.5;
+    const gy = bv ? bv.standGy + (bv.seatGy - bv.standGy) * bv.seatBlend01 : p.y + 0.5;
     const pos = gridToScreen(gx, gy, cam);
     const dx = sx - pos.x;
     const dy = sy - (pos.y - (bv ? 20 : 16) * cam.zoom);
@@ -174,94 +174,279 @@ function drawIsoDiamond(
   }
 }
 
-function drawWallSegment(
-  ctx: CanvasRenderingContext2D,
-  x1: number,
-  y1: number,
-  x2: number,
-  y2: number,
-  cam: Camera,
-  heightPx: number,
-  faceColor: string,
-  topColor: string,
-  hasDoor: boolean,
-  isExteriorRoofEdge = false
-): void {
-  const p1 = gridToScreen(x1, y1, cam);
-  const p2 = gridToScreen(x2, y2, cam);
-  const h = heightPx * cam.zoom;
+export const BACK_WALL_H = 30;
+export const CUTAWAY_WALL_H = 9;
+export const DOOR_JAMB_FRAC = 0.16;
 
-  if (hasDoor) {
-    // Draw door jamb pillars & lintel or threshold
-    const mx1 = p1.x + (p2.x - p1.x) * 0.16;
-    const my1 = p1.y + (p2.y - p1.y) * 0.16;
-    const mx2 = p1.x + (p2.x - p1.x) * 0.84;
-    const my2 = p1.y + (p2.y - p1.y) * 0.84;
+export interface WallSegmentSpec {
+  edgeKey: string;
+  orientation: 'H' | 'V';
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  depth: number;
+  heightPx: number;
+  faceColor: string;
+  topColor: string;
+  isExteriorRoofEdge: boolean;
+  isDoorJamb: boolean;
+  jambEdge: 'start' | 'end' | null;
+}
 
-    // Left post
-    ctx.beginPath();
-    ctx.moveTo(p1.x, p1.y);
-    ctx.lineTo(mx1, my1);
-    ctx.lineTo(mx1, my1 - h);
-    ctx.lineTo(p1.x, p1.y - h);
-    ctx.closePath();
-    ctx.fillStyle = faceColor;
-    ctx.fill();
+export interface DoorThresholdSpec {
+  edgeKey: string;
+  orientation: 'H' | 'V';
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+}
 
-    // Right post
-    ctx.beginPath();
-    ctx.moveTo(mx2, my2);
-    ctx.lineTo(p2.x, p2.y);
-    ctx.lineTo(p2.x, p2.y - h);
-    ctx.lineTo(mx2, my2 - h);
-    ctx.closePath();
-    ctx.fillStyle = faceColor;
-    ctx.fill();
+function isIndoorZone(zone: string | undefined): boolean {
+  return zone !== undefined && zone !== 'exterior' && zone !== 'porch' && zone !== 'courtyard';
+}
 
-    // Door frame accent & threshold strip
-    ctx.strokeStyle = '#7E5A3C';
-    ctx.lineWidth = Math.max(1.5, 2.2 * cam.zoom);
-    ctx.beginPath();
-    ctx.moveTo(mx1, my1);
-    ctx.lineTo(mx2, my2);
-    ctx.stroke();
+/**
+ * Visits every shared tile boundary strictly once and classifies walls, door jambs,
+ * and floor-pass door thresholds.
+ * - Preserves tall rear walls (BACK_WALL_H), low foreground cutaways (CUTAWAY_WALL_H),
+ *   low courtyard borders (CUTAWAY_WALL_H), and exterior cobalt-blue trim.
+ * - Splits doorway edges into two jamb segments with a clear open passage and emits
+ *   a floor-pass threshold drawn underneath all characters.
+ */
+export function collectClinicWallLayout(
+  state: Pick<SimState, 'width' | 'height' | 'tiles' | 'doors'>
+): { walls: WallSegmentSpec[]; thresholds: DoorThresholdSpec[] } {
+  const walls: WallSegmentSpec[] = [];
+  const thresholds: DoorThresholdSpec[] = [];
 
-    if (heightPx > 14) {
-      // Top lintel over back wall doors
-      const lintelH = Math.max(4, h * 0.22);
-      ctx.beginPath();
-      ctx.moveTo(mx1, my1 - h + lintelH);
-      ctx.lineTo(mx2, my2 - h + lintelH);
-      ctx.lineTo(mx2, my2 - h);
-      ctx.lineTo(mx1, my1 - h);
-      ctx.closePath();
-      ctx.fillStyle = faceColor;
-      ctx.fill();
+  const processEdge = (
+    orientation: 'H' | 'V',
+    x1: number,
+    y1: number,
+    x2: number,
+    y2: number,
+    farX: number,
+    farY: number,
+    nearX: number,
+    nearY: number
+  ) => {
+    const far = getTile(state, farX, farY);
+    const near = getTile(state, nearX, nearY);
+    const farIndoor = isIndoorZone(far?.zone);
+    const nearIndoor = isIndoorZone(near?.zone);
+
+    if (!farIndoor && !nearIndoor) return;
+    if (farIndoor && nearIndoor && far!.roomId === near!.roomId) return;
+
+    const isHorizontal = orientation === 'H';
+    let heightPx = CUTAWAY_WALL_H;
+    let faceColor = isHorizontal ? '#7FA8A3' : '#719A95';
+    let topColor = isHorizontal ? '#D4E2DF' : '#C6D7D4';
+    let isExteriorRoofEdge = false;
+
+    if (!farIndoor && nearIndoor) {
+      // Near side is indoor; far side is exterior / porch / courtyard / outside map
+      if (far?.zone === 'courtyard') {
+        heightPx = CUTAWAY_WALL_H;
+        faceColor = isHorizontal ? '#85AEA9' : '#749C97';
+        topColor = isHorizontal ? '#CFE0DD' : '#C2D5D2';
+        isExteriorRoofEdge = false;
+      } else {
+        heightPx = BACK_WALL_H;
+        faceColor = isHorizontal ? '#6C9A95' : '#5B8782';
+        topColor = isHorizontal ? '#CFE0DD' : '#C2D5D2';
+        isExteriorRoofEdge = true;
+      }
+    } else if (farIndoor && !nearIndoor) {
+      // Far side is indoor; near side is exterior / porch / courtyard / outside map
+      if (near?.zone === 'courtyard') {
+        heightPx = CUTAWAY_WALL_H;
+        faceColor = isHorizontal ? '#7FA8A3' : '#719A95';
+        topColor = isHorizontal ? '#D4E2DF' : '#C6D7D4';
+        isExteriorRoofEdge = false;
+      } else {
+        heightPx = CUTAWAY_WALL_H;
+        faceColor = isHorizontal ? '#5B8782' : '#4F7772';
+        topColor = isHorizontal ? '#D4E2DF' : '#C6D7D4';
+        isExteriorRoofEdge = true;
+      }
+    } else if (farIndoor && nearIndoor) {
+      // Interior wall between two distinct indoor areas (room vs corridor/hall or room vs room)
+      if (near!.roomId !== null) {
+        // Rear N/W wall of the near room
+        heightPx = BACK_WALL_H;
+        faceColor = isHorizontal ? '#85AEA9' : '#749C97';
+        topColor = isHorizontal ? '#CFE0DD' : '#C2D5D2';
+      } else {
+        // Foreground S/E cutaway wall of the far room
+        heightPx = CUTAWAY_WALL_H;
+        faceColor = isHorizontal ? '#7FA8A3' : '#719A95';
+        topColor = isHorizontal ? '#D4E2DF' : '#C6D7D4';
+      }
     }
-    return;
+
+    const edgeKey = `${orientation}:${x1},${y1}-${x2},${y2}`;
+    const hasDoor = Boolean(far && near && hasDoorBetween(state, farX, farY, nearX, nearY));
+
+    if (hasDoor) {
+      const dx = x2 - x1;
+      const dy = y2 - y1;
+      const j1x2 = x1 + dx * DOOR_JAMB_FRAC;
+      const j1y2 = y1 + dy * DOOR_JAMB_FRAC;
+      const j2x1 = x1 + dx * (1 - DOOR_JAMB_FRAC);
+      const j2y1 = y1 + dy * (1 - DOOR_JAMB_FRAC);
+
+      thresholds.push({
+        edgeKey,
+        orientation,
+        x1: j1x2,
+        y1: j1y2,
+        x2: j2x1,
+        y2: j2y1,
+      });
+
+      walls.push({
+        edgeKey: `${edgeKey}:jamb0`,
+        orientation,
+        x1,
+        y1,
+        x2: j1x2,
+        y2: j1y2,
+        depth: (x1 + j1x2) * 0.5 + (y1 + j1y2) * 0.5,
+        heightPx,
+        faceColor,
+        topColor,
+        isExteriorRoofEdge,
+        isDoorJamb: true,
+        jambEdge: 'end',
+      });
+
+      walls.push({
+        edgeKey: `${edgeKey}:jamb1`,
+        orientation,
+        x1: j2x1,
+        y1: j2y1,
+        x2,
+        y2,
+        depth: (j2x1 + x2) * 0.5 + (j2y1 + y2) * 0.5,
+        heightPx,
+        faceColor,
+        topColor,
+        isExteriorRoofEdge,
+        isDoorJamb: true,
+        jambEdge: 'start',
+      });
+      return;
+    }
+
+    walls.push({
+      edgeKey,
+      orientation,
+      x1,
+      y1,
+      x2,
+      y2,
+      depth: (x1 + x2) * 0.5 + (y1 + y2) * 0.5,
+      heightPx,
+      faceColor,
+      topColor,
+      isExteriorRoofEdge,
+      isDoorJamb: false,
+      jambEdge: null,
+    });
+  };
+
+  // Visit every horizontal shared boundary once
+  for (let y = 0; y <= state.height; y++) {
+    for (let x = 0; x < state.width; x++) {
+      processEdge('H', x, y, x + 1, y, x, y - 1, x, y);
+    }
   }
 
-  // Solid wall quad
+  // Visit every vertical shared boundary once
+  for (let x = 0; x <= state.width; x++) {
+    for (let y = 0; y < state.height; y++) {
+      processEdge('V', x, y, x, y + 1, x - 1, y, x, y);
+    }
+  }
+
+  return { walls, thresholds };
+}
+
+function drawDoorThreshold(
+  ctx: CanvasRenderingContext2D,
+  threshold: DoorThresholdSpec,
+  cam: Camera
+): void {
+  const p1 = gridToScreen(threshold.x1, threshold.y1, cam);
+  const p2 = gridToScreen(threshold.x2, threshold.y2, cam);
+
+  ctx.save();
+  ctx.lineCap = 'butt';
+  ctx.strokeStyle = 'rgba(126, 90, 60, 0.85)';
+  ctx.lineWidth = Math.max(2.2, 3.6 * cam.zoom);
+  ctx.beginPath();
+  ctx.moveTo(p1.x, p1.y);
+  ctx.lineTo(p2.x, p2.y);
+  ctx.stroke();
+
+  ctx.strokeStyle = 'rgba(235, 222, 200, 0.72)';
+  ctx.lineWidth = Math.max(1, 1.3 * cam.zoom);
+  ctx.beginPath();
+  ctx.moveTo(p1.x, p1.y - 0.5 * cam.zoom);
+  ctx.lineTo(p2.x, p2.y - 0.5 * cam.zoom);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawWallSegment(
+  ctx: CanvasRenderingContext2D,
+  wall: WallSegmentSpec,
+  cam: Camera
+): void {
+  const p1 = gridToScreen(wall.x1, wall.y1, cam);
+  const p2 = gridToScreen(wall.x2, wall.y2, cam);
+  const h = wall.heightPx * cam.zoom;
+
   ctx.beginPath();
   ctx.moveTo(p1.x, p1.y);
   ctx.lineTo(p2.x, p2.y);
   ctx.lineTo(p2.x, p2.y - h);
   ctx.lineTo(p1.x, p1.y - h);
   ctx.closePath();
-  ctx.fillStyle = faceColor;
+  ctx.fillStyle = wall.faceColor;
   ctx.fill();
 
   ctx.strokeStyle = 'rgba(26, 36, 43, 0.16)';
   ctx.lineWidth = 1;
   ctx.stroke();
 
-  // Top edge trim
+  // Top edge trim (preserves exterior cobalt-blue roof trim)
   ctx.beginPath();
   ctx.moveTo(p1.x, p1.y - h);
   ctx.lineTo(p2.x, p2.y - h);
-  ctx.strokeStyle = isExteriorRoofEdge ? '#1D4E9E' : topColor;
-  ctx.lineWidth = isExteriorRoofEdge ? Math.max(2.5, 4 * cam.zoom) : Math.max(1.5, 2.4 * cam.zoom);
+  ctx.strokeStyle = wall.isExteriorRoofEdge ? '#1D4E9E' : wall.topColor;
+  ctx.lineWidth = wall.isExteriorRoofEdge
+    ? Math.max(2.5, 4 * cam.zoom)
+    : Math.max(1.5, 2.4 * cam.zoom);
   ctx.stroke();
+
+  // Subtle vertical wooden frame trim on the doorway-facing side of each jamb
+  if (wall.isDoorJamb && wall.jambEdge) {
+    const jp = wall.jambEdge === 'end' ? p2 : p1;
+    ctx.beginPath();
+    ctx.moveTo(jp.x, jp.y);
+    ctx.lineTo(jp.x, jp.y - h);
+    ctx.strokeStyle = '#7E5A3C';
+    ctx.lineWidth = Math.max(1.4, 2 * cam.zoom);
+    ctx.stroke();
+  }
+}
+
+export function isStationaryPatient(p: Pick<Patient, 'state' | 'path'>): boolean {
+  return (p.state === 'waiting' || p.state === 'being_served') && p.path.length === 0;
 }
 
 function drawIsoBox(
@@ -337,15 +522,16 @@ function drawFixture(
   const z = cam.zoom;
   const hasStock = fixture.maxStock === undefined || (fixture.stock ?? 0) > 0;
 
-  // Prefer verified front/rear clinic prop sprite when an explicit manifest binding exists
+  // Prefer calibrated front/rear clinic prop sprite projected to the tile centre (x + 0.5, y + 0.5)
   // (benches stay on split-layer drawBenchParts for seated-patient depth interleaving;
+  //  floor-placed wall_fan uses the procedural standing fan;
   //  specialist & combination units stay on color-coded procedural forms for instant visual distinction)
-  const tileFoot = gridToScreen(x + 1, y + 1, cam);
+  const tileCenter = gridToScreen(x + 0.5, y + 0.5, cam);
   const drewSprite = tryDrawClinicPropSprite(
     ctx,
     fixture,
-    tileFoot.x,
-    tileFoot.y,
+    tileCenter.x,
+    tileCenter.y,
     z,
     alpha,
     hasStock
@@ -991,71 +1177,28 @@ export function renderClinicCanvas(
     ctx.fill();
   }
 
-  // 2. Back Walls (North and West edges of rooms & outer clinic perimeter)
-  const BACK_WALL_H = 30;
-  const CUTAWAY_WALL_H = 9;
-
-  for (let y = 0; y < state.height; y++) {
-    for (let x = 0; x < state.width; x++) {
-      const tile = state.tiles[y * state.width + x];
-      if (tile.zone === 'exterior' || tile.zone === 'porch' || tile.zone === 'courtyard') continue;
-
-      // North edge (between (x,y) and (x,y-1))
-      const north = getTile(state, x, y - 1);
-      if (north) {
-        const isExt = north.zone === 'exterior' || north.zone === 'courtyard';
-        const isRoomDiff = north.roomId !== tile.roomId;
-        if (isExt || isRoomDiff) {
-          const door = hasDoorBetween(state, x, y, x, y - 1);
-          const isOuterShell = north.zone === 'exterior';
-          drawWallSegment(
-            ctx,
-            x,
-            y,
-            x + 1,
-            y,
-            cam,
-            isOuterShell || tile.roomId !== null ? BACK_WALL_H : CUTAWAY_WALL_H,
-            isOuterShell ? '#6C9A95' : '#85AEA9',
-            '#CFE0DD',
-            door,
-            isOuterShell
-          );
-        }
-      }
-
-      // West edge (between (x,y) and (x-1,y))
-      const west = getTile(state, x - 1, y);
-      if (west) {
-        const isExt = west.zone === 'exterior' || west.zone === 'courtyard';
-        const isRoomDiff = west.roomId !== tile.roomId;
-        if (isExt || isRoomDiff) {
-          const door = hasDoorBetween(state, x, y, x - 1, y);
-          const isOuterShell = west.zone === 'exterior';
-          drawWallSegment(
-            ctx,
-            x,
-            y,
-            x,
-            y + 1,
-            cam,
-            isOuterShell || tile.roomId !== null ? BACK_WALL_H : CUTAWAY_WALL_H,
-            isOuterShell ? '#5B8782' : '#749C97',
-            '#C2D5D2',
-            door,
-            isOuterShell
-          );
-        }
-      }
-    }
+  // 2. Collect shared wall segments (visited once) & draw floor-pass door thresholds underneath characters
+  const wallLayout = collectClinicWallLayout(state);
+  for (const threshold of wallLayout.thresholds) {
+    drawDoorThreshold(ctx, threshold, cam);
   }
 
   // Sync presentation-only visual bench assignments & sit/stand transitions before building depth-sorted drawables
   syncVisualBenchSeating(state, animTime);
 
-  // 3. Depth-sorted drawables: Fixtures, Staff, Patients
-  type DrawItem = { depth: number; draw: () => void };
+  // 3. Unified back-to-front ground-depth pass: Walls, Door Jambs, Fixtures, Benches, Staff, Patients
+  // All depths use ground coordinates (gx + gy), where tile (x, y) spans [x, x+1] x [y, y+1]
+  // and its centre is (x + 0.5, y + 0.5) at depth x + y + 1.0.
+  type DrawItem = { depth: number; order: number; draw: () => void };
   const drawables: DrawItem[] = [];
+
+  for (const wall of wallLayout.walls) {
+    drawables.push({
+      depth: wall.depth,
+      order: 2,
+      draw: () => drawWallSegment(ctx, wall, cam),
+    });
+  }
 
   const activeFixtureIds = new Set<string>();
   for (const r of state.rooms) {
@@ -1072,15 +1215,26 @@ export function renderClinicCanvas(
 
   for (const f of state.fixtures) {
     const isActiveTreatment = activeFixtureIds.has(f.id);
-    drawables.push({
-      depth: f.x + f.y + 0.1,
-      draw: () => drawFixture(ctx, f, cam, 1, animTime, isActiveTreatment),
-    });
     if (f.kind === 'bench' || f.kind === 'backrest_bench') {
       const geom = getBenchSlotGeometry(f);
+      drawables.push({
+        depth: geom.baseDepth,
+        order: 1,
+        draw: () =>
+          drawBenchParts(
+            ctx,
+            f.x,
+            f.y,
+            f.rotation,
+            cam,
+            'base_and_back',
+            f.kind === 'backrest_bench'
+          ),
+      });
       if (geom.backrestInFront) {
         drawables.push({
           depth: geom.backrestDepth,
+          order: 4,
           draw: () =>
             drawBenchParts(
               ctx,
@@ -1093,7 +1247,14 @@ export function renderClinicCanvas(
             ),
         });
       }
+      continue;
     }
+
+    drawables.push({
+      depth: f.x + 0.5 + (f.y + 0.5),
+      order: 1,
+      draw: () => drawFixture(ctx, f, cam, 1, animTime, isActiveTreatment),
+    });
   }
 
   // Deferred edits preview (translucent fixtures waiting for active room to empty)
@@ -1111,7 +1272,8 @@ export function renderClinicCanvas(
         useTile: { x: defEdit.x + off.dx, y: defEdit.y + off.dy },
       };
       drawables.push({
-        depth: defEdit.x + defEdit.y + 0.08,
+        depth: defEdit.x + 0.5 + (defEdit.y + 0.5),
+        order: 0,
         draw: () => drawFixture(ctx, ghost, cam, 0.45, animTime, false),
       });
     }
@@ -1120,13 +1282,14 @@ export function renderClinicCanvas(
   for (const s of state.staff) {
     if (s.state === 'deployed') continue;
     drawables.push({
-      depth: s.x + s.y + 0.35,
+      depth: s.x + 0.5 + (s.y + 0.5),
+      order: 3,
       draw: () =>
         drawStaffAgent(ctx, state, s, cam, selection.kind === 'staff' && selection.id === s.id, animTime),
     });
   }
 
-  // Slight deterministic visual shoulder jitter when multiple standing patients share a waiting tile
+  // Apply deterministic visual crowd offsets ONLY to stationary patients sharing a tile
   const tileOccupancy = new Map<string, number>();
   for (const p of state.patients) {
     if (p.state === 'finished') continue;
@@ -1135,6 +1298,7 @@ export function renderClinicCanvas(
     if (benchVisual?.active) {
       drawables.push({
         depth: benchVisual.depth,
+        order: 3,
         draw: () =>
           drawPatientAgent(
             ctx,
@@ -1151,16 +1315,23 @@ export function renderClinicCanvas(
       continue;
     }
 
-    const key = `${p.tileX},${p.tileY}`;
-    const idx = tileOccupancy.get(key) ?? 0;
-    tileOccupancy.set(key, idx + 1);
-    const offsetAngle = idx * 2.1;
-    const jitter = idx === 0 ? 0 : 0.18;
-    const jx = p.x + Math.cos(offsetAngle) * jitter;
-    const jy = p.y + Math.sin(offsetAngle) * jitter;
+    let jx = p.x;
+    let jy = p.y;
+    if (isStationaryPatient(p)) {
+      const key = `${p.tileX},${p.tileY}`;
+      const idx = tileOccupancy.get(key) ?? 0;
+      tileOccupancy.set(key, idx + 1);
+      if (idx > 0) {
+        const offsetAngle = idx * 2.1;
+        const jitter = 0.16;
+        jx = Math.max(p.tileX - 0.32, Math.min(p.tileX + 0.32, p.x + Math.cos(offsetAngle) * jitter));
+        jy = Math.max(p.tileY - 0.32, Math.min(p.tileY + 0.32, p.y + Math.sin(offsetAngle) * jitter));
+      }
+    }
 
     drawables.push({
-      depth: jx + jy + 0.4,
+      depth: jx + 0.5 + (jy + 0.5),
+      order: 3,
       draw: () =>
         drawPatientAgent(
           ctx,
@@ -1176,54 +1347,10 @@ export function renderClinicCanvas(
     });
   }
 
-  drawables.sort((a, b) => a.depth - b.depth);
+  drawables.sort((a, b) =>
+    Math.abs(a.depth - b.depth) > 1e-6 ? a.depth - b.depth : a.order - b.order
+  );
   for (const item of drawables) item.draw();
-
-  // 4. Cutaway Front Walls (South & East edges of rooms & outer clinic perimeter)
-  for (let y = 0; y < state.height; y++) {
-    for (let x = 0; x < state.width; x++) {
-      const tile = state.tiles[y * state.width + x];
-      if (tile.zone === 'exterior' || tile.zone === 'porch' || tile.zone === 'courtyard') continue;
-
-      const south = getTile(state, x, y + 1);
-      if (south && (south.zone === 'exterior' || south.zone === 'porch' || south.zone === 'courtyard' || (tile.roomId !== null && south.roomId !== tile.roomId))) {
-        const door = hasDoorBetween(state, x, y, x, y + 1);
-        const isOuter = south.zone === 'exterior' || south.zone === 'porch';
-        drawWallSegment(
-          ctx,
-          x,
-          y + 1,
-          x + 1,
-          y + 1,
-          cam,
-          CUTAWAY_WALL_H,
-          isOuter ? '#5B8782' : '#7FA8A3',
-          '#D4E2DF',
-          door,
-          isOuter
-        );
-      }
-
-      const east = getTile(state, x + 1, y);
-      if (east && (east.zone === 'exterior' || east.zone === 'porch' || east.zone === 'courtyard' || (tile.roomId !== null && east.roomId !== tile.roomId))) {
-        const door = hasDoorBetween(state, x, y, x + 1, y);
-        const isOuter = east.zone === 'exterior' || east.zone === 'porch';
-        drawWallSegment(
-          ctx,
-          x + 1,
-          y,
-          x + 1,
-          y + 1,
-          cam,
-          CUTAWAY_WALL_H,
-          isOuter ? '#4F7772' : '#719A95',
-          '#C6D7D4',
-          door,
-          isOuter
-        );
-      }
-    }
-  }
 
   // 5. Overhead Ceiling Fans in Central Waiting Hall (subtle translucent blades)
   drawCeilingFan(ctx, 6.4, 10.2, cam, animTime);
