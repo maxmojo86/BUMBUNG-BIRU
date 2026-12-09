@@ -69,14 +69,21 @@ export const TopHud: React.FC<TopHudProps> = ({
   onOpenBiusDrawer,
   onOpenCertificate,
 }) => {
+  const [dismissedPaId, setDismissedPaId] = React.useState<string | null>(null);
   const pal = THEME_PALETTE[theme];
   const isBius = pal.isBius;
   const waitingCount = getWaitingCount(state);
   const completedCount = getCompletedCount(state);
   const activeAlerts = state.alerts.filter((a) => !a.dismissed);
   const latestPa = state.paLog[state.paLog.length - 1];
+  const showLatestPa = Boolean(
+    latestPa &&
+      latestPa.id !== dismissedPaId &&
+      state.tick - latestPa.tick <= 180
+  );
   const isRaining = state.weather.rainIntensity > 0.1;
   const hasFloodedTiles = state.tiles.some((t) => t.flooded);
+  const isClassicTutorial = Boolean(state.tutorialMode);
 
   const camp = state.campaign?.active ? state.campaign : null;
   const clockText = camp
@@ -88,11 +95,11 @@ export const TopHud: React.FC<TopHudProps> = ({
   const hasEscalatedWave = activeCampaignWaves.some((inc) => inc.status === 'escalated');
   const campaignScore = camp ? computeCampaignScoreBreakdown(state) : null;
 
-  const speeds: Array<{ val: SimSpeed; label: string; icon: 'pause' | 'play' | 'ff' }> = [
-    { val: 0, label: 'Jeda', icon: 'pause' },
-    { val: 1, label: '1×', icon: 'play' },
-    { val: 2, label: '2×', icon: 'ff' },
-    { val: 4, label: '4×', icon: 'ff' },
+  const speeds: Array<{ val: SimSpeed; label: string; title: string; icon: 'pause' | 'play' | 'ff' }> = [
+    { val: 0, label: '', title: 'Jeda (Space)', icon: 'pause' },
+    { val: 1, label: '1×', title: 'Kelajuan 1×', icon: 'play' },
+    { val: 2, label: '2×', title: 'Kelajuan 2×', icon: 'ff' },
+    { val: 4, label: '4×', title: 'Kelajuan 4×', icon: 'ff' },
   ];
 
   return (
@@ -119,56 +126,53 @@ export const TopHud: React.FC<TopHudProps> = ({
 
       {/* Main single-row HUD bar */}
       <header
-        className={`pointer-events-auto h-14 px-3 sm:px-4 backdrop-blur-sm border-b flex items-center justify-between gap-2 sm:gap-3 ui-theme-transition ${pal.headerSurface}`}
+        className={`pointer-events-auto h-13 px-3 sm:px-4 backdrop-blur-sm border-b flex items-center justify-between gap-2 sm:gap-3 ui-theme-transition ${pal.headerSurface}`}
       >
         {/* Left: Brand + Day + Clock + Weather + Speed */}
-        <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
+        <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
           <div className="flex items-center gap-2">
-            <AtlasIcon theme={theme} name="emblem" size={20} className="hidden sm:block" />
+            <AtlasIcon theme={theme} name="emblem" size={19} className="hidden sm:block" />
             <span
-              className={`font-display font-extrabold text-sm sm:text-base tracking-tight whitespace-nowrap ${pal.titleText}`}
+              className={`font-display font-extrabold text-sm tracking-tight whitespace-nowrap ${pal.titleText}`}
             >
               BUMBUNG BIRU
             </span>
-            <span className={`text-xs hidden xl:inline whitespace-nowrap ${pal.mutedText}`}>
-              <span className="hidden 2xl:inline">Klinik Kesihatan Bandar Kangar · </span>
+            <span className={`text-xs hidden lg:inline whitespace-nowrap ${pal.mutedText}`}>
               {state.sandboxMode
-                ? 'Mod Bebas'
+                ? 'Bebas'
                 : camp
-                  ? `Hari ${camp.currentDay}/${camp.totalDays} · ${getDayNameBm(camp.currentDay)}`
-                  : state.scenarioId === 'isnin_pagi_gabungan'
-                    ? 'Isnin Pagi: Kes Gabungan'
-                    : 'Isnin Pagi'}
+                  ? `H${camp.currentDay}/${camp.totalDays} ${getDayNameBm(camp.currentDay)}`
+                  : 'Isnin'}
             </span>
           </div>
 
-          <div className={`h-5 w-px ${pal.dividerBg}`} />
+          <div className={`h-4 w-px ${pal.dividerBg}`} />
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5">
             {camp && (
-              <span className={`text-xs font-bold xl:hidden whitespace-nowrap ${pal.titleText}`}>
-                H{camp.currentDay}/5 {getDayNameBm(camp.currentDay)}
+              <span className={`text-xs font-bold lg:hidden whitespace-nowrap ${pal.titleText}`}>
+                H{camp.currentDay}
               </span>
             )}
-            <span className="font-mono text-sm sm:text-base font-semibold tabular-nums whitespace-nowrap">
+            <span className="font-mono text-sm font-semibold tabular-nums whitespace-nowrap">
               {clockText}
             </span>
-            <span className={`inline-flex items-center gap-1 text-xs font-medium whitespace-nowrap ${pal.mutedText}`}>
+            <span
+              title={isRaining ? 'Hujan Lebat' : 'Cuaca Cerah'}
+              className={`inline-flex items-center gap-1 text-xs font-medium whitespace-nowrap ${pal.mutedText}`}
+            >
               {isRaining ? (
                 <>
                   <CloudRain className={`w-3.5 h-3.5 ${pal.accentText}`} />
-                  <span className={`font-semibold hidden sm:inline ${pal.accentText}`}>Hujan Lebat</span>
+                  <span className={`font-semibold hidden sm:inline ${pal.accentText}`}>Hujan</span>
                 </>
               ) : (
-                <>
-                  <Sun className={`w-3.5 h-3.5 ${isBius ? 'text-[#FBBF24]' : 'text-[#B87D1E]'}`} />
-                  <span className="hidden sm:inline">Cerah</span>
-                </>
+                <Sun className={`w-3.5 h-3.5 ${isBius ? 'text-[#FBBF24]' : 'text-[#B87D1E]'}`} />
               )}
             </span>
           </div>
 
-          {/* Speed Segmented Control using Classic/BIUS atlas icons & states */}
+          {/* Speed Segmented Control */}
           <div
             className={`flex items-center gap-0.5 p-0.5 rounded-lg border ui-theme-transition ${
               isBius
@@ -186,8 +190,10 @@ export const TopHud: React.FC<TopHudProps> = ({
                 <button
                   key={sp.val}
                   type="button"
+                  title={sp.title}
+                  aria-label={sp.title}
                   onClick={() => onSetSpeed(sp.val)}
-                  className={`px-2 py-1 text-xs font-semibold rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1 focus-visible:outline-2 focus-visible:outline-offset-1 ${
+                  className={`px-2 py-1 text-xs font-semibold rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer flex items-center justify-center gap-1 focus-visible:outline-2 focus-visible:outline-offset-1 ${
                     active
                       ? sp.val === 0
                         ? 'bg-[#B86512] text-white'
@@ -207,12 +213,11 @@ export const TopHud: React.FC<TopHudProps> = ({
           </div>
         </div>
 
-        {/* Center: Key Clinic & Campaign Metrics (clean unboxed tabular numerals) */}
-        <div className="hidden md:flex items-center gap-3.5 text-xs min-w-0">
-          <div className="flex items-baseline gap-1.5 whitespace-nowrap">
-            <span className={pal.mutedText}>Baki</span>
+        {/* Center: Clean Unboxed Tabular Metrics */}
+        <div className="hidden md:flex items-center gap-3 text-xs min-w-0">
+          <div title="Baki Tunai" className="flex items-baseline gap-1 whitespace-nowrap">
             <span
-              className={`font-mono text-sm font-semibold tabular-nums ${
+              className={`font-mono text-sm font-bold tabular-nums ${
                 state.cash < 0 ? pal.dangerText : state.cash < 500 ? pal.warnText : ''
               }`}
             >
@@ -222,8 +227,8 @@ export const TopHud: React.FC<TopHudProps> = ({
 
           <span className="opacity-35" aria-hidden="true">·</span>
 
-          <div className="flex items-baseline gap-1.5 whitespace-nowrap">
-            <span className={pal.mutedText}>Menunggu</span>
+          <div title="Pesakit Menunggu" className="flex items-baseline gap-1 whitespace-nowrap">
+            <span className={pal.mutedText}>Giliran</span>
             <span
               className={`font-mono text-sm font-semibold tabular-nums ${
                 waitingCount >= 6 ? pal.warnText : ''
@@ -235,7 +240,7 @@ export const TopHud: React.FC<TopHudProps> = ({
 
           <span className="opacity-35" aria-hidden="true">·</span>
 
-          <div className="flex items-baseline gap-1.5 whitespace-nowrap">
+          <div title="Rawatan Selesai" className="flex items-baseline gap-1 whitespace-nowrap">
             <span className={pal.mutedText}>Selesai</span>
             <span className={`font-mono text-sm font-semibold tabular-nums ${pal.positiveText}`}>
               {completedCount}/{TARGET_COMPLETED_VISITS}
@@ -246,10 +251,10 @@ export const TopHud: React.FC<TopHudProps> = ({
             <>
               <span className="opacity-35 hidden lg:inline" aria-hidden="true">·</span>
               <div
-                title="Keadaan Daerah & Integriti Klinik"
-                className="hidden lg:flex items-baseline gap-1.5 whitespace-nowrap"
+                title="Keadaan Daerah / Integriti Klinik"
+                className="hidden lg:flex items-baseline gap-1 whitespace-nowrap"
               >
-                <span className={pal.mutedText}>Daerah/Klinik</span>
+                <span className={pal.mutedText}>Klinik</span>
                 <span
                   className={`font-mono text-sm font-semibold tabular-nums ${
                     camp.clinicIntegrityPct < 45 || camp.districtConditionPct < 45
@@ -263,44 +268,41 @@ export const TopHud: React.FC<TopHudProps> = ({
             </>
           )}
 
-          <span className="opacity-35 hidden xl:inline" aria-hidden="true">·</span>
-
-          <button
-            type="button"
-            onClick={onOpenBiusDrawer}
-            title="Lebihan Operasi / Minit (Syarat Unit BIUS)"
-            className="hidden xl:flex items-baseline gap-1.5 whitespace-nowrap cursor-pointer hover:opacity-85 focus-visible:outline-2 focus-visible:outline-offset-2 rounded"
-          >
-            <span className={pal.mutedText}>Lebihan</span>
-            <span
-              className={`font-mono text-sm font-semibold tabular-nums ${
-                state.bius.rollingSurplusPerMin >= state.bius.thresholdRmPerMin
-                  ? pal.positiveText
-                  : state.bius.rollingSurplusPerMin < 0
-                    ? pal.dangerText
-                    : ''
-              }`}
-            >
-              RM {state.bius.rollingSurplusPerMin.toFixed(2)}/m
-            </span>
-            {state.bius.qualified && !state.bius.facilityUnlocked && (
-              <span className={`inline-flex items-center gap-0.5 text-[11px] font-bold ${pal.accentText}`}>
-                <Shield className="w-3 h-3" />
-                Layak BIUS
-              </span>
-            )}
-            {state.bius.facilityUnlocked && (
-              <span className={`inline-flex items-center gap-0.5 text-[11px] font-bold ${pal.positiveText}`}>
-                <Shield className="w-3 h-3" />
-                BIUS Aktif
-              </span>
-            )}
-          </button>
+          {!isClassicTutorial && (
+            <>
+              <span className="opacity-35 hidden xl:inline" aria-hidden="true">·</span>
+              <button
+                type="button"
+                onClick={onOpenBiusDrawer}
+                title="Lebihan Operasi / Minit (Syarat Unit BIUS)"
+                className="hidden xl:flex items-baseline gap-1 whitespace-nowrap cursor-pointer hover:opacity-85 focus-visible:outline-2 focus-visible:outline-offset-2 rounded"
+              >
+                <span className={pal.mutedText}>Lebihan</span>
+                <span
+                  className={`font-mono text-sm font-semibold tabular-nums ${
+                    state.bius.rollingSurplusPerMin >= state.bius.thresholdRmPerMin
+                      ? pal.positiveText
+                      : state.bius.rollingSurplusPerMin < 0
+                        ? pal.dangerText
+                        : ''
+                  }`}
+                >
+                  RM {state.bius.rollingSurplusPerMin.toFixed(1)}/m
+                </span>
+                {state.bius.qualified && !state.bius.facilityUnlocked && (
+                  <Shield className={`w-3.5 h-3.5 self-center ${pal.accentText}`} />
+                )}
+                {state.bius.facilityUnlocked && (
+                  <Shield className={`w-3.5 h-3.5 self-center ${pal.positiveText}`} />
+                )}
+              </button>
+            </>
+          )}
 
           {campaignScore && (
             <>
               <span className="opacity-35 hidden 2xl:inline" aria-hidden="true">·</span>
-              <div className="hidden 2xl:flex items-baseline gap-1 whitespace-nowrap">
+              <div title="Skor Kempen" className="hidden 2xl:flex items-baseline gap-1 whitespace-nowrap">
                 <span className={pal.mutedText}>Skor</span>
                 <span className={`font-mono text-sm font-semibold tabular-nums ${pal.titleText}`}>
                   {campaignScore.totalScore}
@@ -310,8 +312,8 @@ export const TopHud: React.FC<TopHudProps> = ({
           )}
         </div>
 
-        {/* Right: Active Wave Alert, Certificate (sandbox), Alerts, Save, Mute, Title */}
-        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+        {/* Right: Priority Action, Alerts, Save, Audio, Home */}
+        <div className="flex items-center gap-1.5 shrink-0">
           {saveToast && (
             <span className={`text-xs font-medium whitespace-nowrap hidden sm:inline ${pal.positiveText}`}>
               {saveToast}
@@ -322,8 +324,8 @@ export const TopHud: React.FC<TopHudProps> = ({
             <button
               type="button"
               onClick={onOpenBiusDrawer}
-              title="Buka panel Unit Tindak Balas BIUS untuk gelombang aktif"
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-bold rounded-md border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              title="Buka Unit BIUS untuk gelombang aktif"
+              className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs font-bold rounded-md border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 hasEscalatedWave
                   ? isBius
                     ? 'bg-[#3D1418] border-[#F87171] text-[#FECACA] hover:bg-[#521A20]'
@@ -334,9 +336,7 @@ export const TopHud: React.FC<TopHudProps> = ({
               }`}
             >
               <AlertTriangle className="w-3.5 h-3.5" />
-              <span>
-                {hasEscalatedWave ? 'Gelombang Meningkat' : 'Gelombang Aktif'} ({activeCampaignWaves.length})
-              </span>
+              <span>Gelombang ({activeCampaignWaves.length})</span>
             </button>
           )}
 
@@ -347,7 +347,7 @@ export const TopHud: React.FC<TopHudProps> = ({
               icon="printer"
               iconSize={15}
               onClick={onOpenCertificate}
-              title="Lihat & Cetak Sijil Tamat Kempen (Rekod Dibekukan)"
+              title="Lihat & Cetak Sijil Tamat Kempen"
               className="!min-h-[32px] !py-1 !px-2.5"
             >
               <Award className="w-3.5 h-3.5 hidden" />
@@ -359,8 +359,8 @@ export const TopHud: React.FC<TopHudProps> = ({
             <button
               type="button"
               onClick={onDispatchMop}
-              title="Kerah Pekerja Am Lap Air di laluan bertakung"
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-bold rounded-md border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              title="Kerah Pekerja Am Lap Air"
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-bold rounded-md border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 isBius
                   ? 'bg-[#0E4B78] border-[#38BDF8] text-white hover:bg-[#136099]'
                   : 'bg-[#1D4E9E] border-[#143672] text-white hover:bg-[#163D7D]'
@@ -371,7 +371,7 @@ export const TopHud: React.FC<TopHudProps> = ({
               }`}
             >
               <Droplets className="w-3.5 h-3.5" />
-              <span>Kerah Pekerja Am Lap Air</span>
+              <span>Lap Air</span>
             </button>
           )}
 
@@ -380,7 +380,8 @@ export const TopHud: React.FC<TopHudProps> = ({
             skin={activeAlerts.length > 0 ? 'primary' : 'secondary'}
             onClick={onToggleAlertsDrawer}
             title="Notifikasi & PA"
-            className="!min-h-[32px] !py-1 !px-2.5"
+            aria-label={`Notifikasi dan PA (${activeAlerts.length})`}
+            className="!min-h-[32px] !py-1 !px-2"
           >
             <Bell className="w-3.5 h-3.5" />
             <span className="font-mono tabular-nums">{activeAlerts.length}</span>
@@ -388,13 +389,13 @@ export const TopHud: React.FC<TopHudProps> = ({
 
           <AtlasButton
             theme={theme}
-            skin="secondary"
+            skin="circle"
             onClick={onManualSave}
             title="Simpan Syif"
-            className="!min-h-[32px] !py-1 !px-2.5"
+            aria-label="Simpan Syif"
+            className="w-8 h-8"
           >
             <Save className="w-3.5 h-3.5" />
-            <span className="hidden lg:inline">Simpan Syif</span>
           </AtlasButton>
 
           <MusicVolumeControl
@@ -414,12 +415,12 @@ export const TopHud: React.FC<TopHudProps> = ({
             onClick={onToggleMute}
             title={muted ? 'Aktifkan Bunyi' : 'Senyapkan Bunyi'}
             aria-label={muted ? 'Aktifkan Bunyi' : 'Senyapkan Bunyi'}
-            className="w-9 h-9"
+            className="w-8 h-8"
           >
             {muted ? (
-              <VolumeX className={`w-4 h-4 ${pal.dangerText}`} />
+              <VolumeX className={`w-3.5 h-3.5 ${pal.dangerText}`} />
             ) : (
-              <Volume2 className={`w-4 h-4 ${pal.positiveText}`} />
+              <Volume2 className={`w-3.5 h-3.5 ${pal.positiveText}`} />
             )}
           </AtlasButton>
 
@@ -429,95 +430,98 @@ export const TopHud: React.FC<TopHudProps> = ({
             onClick={onOpenTitle}
             title="Menu Utama"
             aria-label="Menu Utama"
-            className="w-9 h-9"
+            className="w-8 h-8"
           >
-            <Home className="w-4 h-4" />
+            <Home className="w-3.5 h-3.5" />
           </AtlasButton>
         </div>
       </header>
 
-      {/* Visual PA System Announcement Strip */}
-      {latestPa && (
+      {/* Transient PA Announcement Strip (auto-hides after ~5 game min or manual close) */}
+      {showLatestPa && latestPa && (
         <div
-          className={`pointer-events-auto self-center mt-2 max-w-2xl mx-4 px-3.5 py-1.5 rounded-md border flex items-center gap-2.5 text-xs ui-theme-transition ${
+          className={`pointer-events-auto self-center mt-1.5 max-w-xl mx-4 px-3 py-1 rounded-md border flex items-center gap-2 text-xs ui-theme-transition ${
             isBius
-              ? 'bg-[#091727]/94 text-[#E6F4FF] border-[#25608D]'
-              : 'bg-[#1B2A38]/92 text-[#F5F2EA] border-[#2F4559]'
+              ? 'bg-[#091727]/92 text-[#E6F4FF] border-[#25608D]'
+              : 'bg-[#1B2A38]/90 text-[#F5F2EA] border-[#2F4559]'
           }`}
         >
           <Megaphone className={`w-3.5 h-3.5 shrink-0 ${isBius ? 'text-[#38BDF8]' : 'text-[#8AB4F8]'}`} />
-          <span className="font-mono text-[11px] text-[#A8B8C6] tabular-nums shrink-0">
-            {formatGameClock(latestPa.tick)}
-          </span>
           <span className="truncate">{normalizeMalayDisplayText(latestPa.text)}</span>
+          <button
+            type="button"
+            onClick={() => setDismissedPaId(latestPa.id)}
+            aria-label="Tutup pengumuman PA"
+            className="p-0.5 opacity-65 hover:opacity-100 rounded cursor-pointer shrink-0"
+          >
+            <X className="w-3 h-3" />
+          </button>
         </div>
       )}
 
-      {/* Priority Active Alert Banner */}
-      {activeAlerts.length > 0 && (
-        <div className="pointer-events-auto self-center mt-2 w-full max-w-xl px-4 space-y-1.5">
-          {activeAlerts.slice(0, 2).map((alert) => {
-            const isUrgent = alert.severity === 'urgent';
-            const isWarning = alert.severity === 'warning';
-            return (
-              <div
-                key={alert.id}
-                className={`px-3.5 py-2.5 rounded-lg border flex items-start justify-between gap-3 text-xs shadow-sm ui-theme-transition ${
-                  isBius
-                    ? isUrgent
-                      ? 'bg-[#361317]/95 border-[#EF4444] text-[#FEE2E2]'
-                      : isWarning
-                        ? 'bg-[#33240C]/95 border-[#F59E0B] text-[#FEF3C7]'
-                        : 'bg-[#0F243B]/95 border-[#38BDF8] text-[#E0F2FE]'
-                    : isUrgent
-                      ? 'bg-[#FDF1EE] border-[#DF9D93] text-[#6E1E14]'
-                      : isWarning
-                        ? 'bg-[#FEF8EC] border-[#E0BE7E] text-[#6E4409]'
-                        : 'bg-[#F2F6FB] border-[#BACCE4] text-[#183868]'
-                }`}
-              >
-                <div className="space-y-1 min-w-0">
-                  <div className="font-semibold flex items-center gap-1.5">
-                    {alert.actionType === 'dispatch_mop' && <Droplets className="w-3.5 h-3.5 shrink-0" />}
-                    <span>{normalizeMalayDisplayText(alert.title)}</span>
-                  </div>
-                  <p className="opacity-90 leading-snug">{normalizeMalayDisplayText(alert.detail)}</p>
-                  <div className="flex items-center gap-2 pt-0.5">
-                    {alert.actionType === 'dispatch_mop' && hasFloodedTiles && (
-                      <button
-                        type="button"
-                        onClick={onDispatchMop}
-                        className="px-2.5 py-1 bg-[#1D4E9E] hover:bg-[#163D7D] text-white font-semibold rounded text-[11px] whitespace-nowrap cursor-pointer"
-                      >
-                        Hantar Pekerja Am (Mop)
-                      </button>
-                    )}
-                    {alert.actionType && alert.actionType !== 'dispatch_mop' && (
-                      <button
-                        type="button"
-                        onClick={() => onFocusAlertTarget(alert.actionType, alert.actionTargetId)}
-                        className={`px-2.5 py-1 border border-current/25 font-semibold rounded text-[11px] whitespace-nowrap cursor-pointer ${
-                          isBius ? 'bg-white/10 hover:bg-white/20' : 'bg-white/80 hover:bg-white'
-                        }`}
-                      >
-                        Lihat Perincian
-                      </button>
-                    )}
-                  </div>
-                </div>
+      {/* Single Compact Priority Alert Toast */}
+      {activeAlerts.length > 0 && (() => {
+        const alert = activeAlerts[0];
+        const isUrgent = alert.severity === 'urgent';
+        const isWarning = alert.severity === 'warning';
+        return (
+          <div className="pointer-events-auto self-center mt-1.5 w-full max-w-lg px-4">
+            <div
+              key={alert.id}
+              className={`px-3 py-2 rounded-lg border flex items-center justify-between gap-2.5 text-xs shadow-sm ui-theme-transition ${
+                isBius
+                  ? isUrgent
+                    ? 'bg-[#361317]/95 border-[#EF4444] text-[#FEE2E2]'
+                    : isWarning
+                      ? 'bg-[#33240C]/95 border-[#F59E0B] text-[#FEF3C7]'
+                      : 'bg-[#0F243B]/95 border-[#38BDF8] text-[#E0F2FE]'
+                  : isUrgent
+                    ? 'bg-[#FDF1EE] border-[#DF9D93] text-[#6E1E14]'
+                    : isWarning
+                      ? 'bg-[#FEF8EC] border-[#E0BE7E] text-[#6E4409]'
+                      : 'bg-[#F2F6FB] border-[#BACCE4] text-[#183868]'
+              }`}
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                {alert.actionType === 'dispatch_mop' && <Droplets className="w-3.5 h-3.5 shrink-0" />}
+                <span className="font-semibold truncate" title={normalizeMalayDisplayText(alert.detail)}>
+                  {normalizeMalayDisplayText(alert.title)}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {alert.actionType === 'dispatch_mop' && hasFloodedTiles && (
+                  <button
+                    type="button"
+                    onClick={onDispatchMop}
+                    className="px-2 py-0.5 bg-[#1D4E9E] hover:bg-[#163D7D] text-white font-semibold rounded text-[11px] whitespace-nowrap cursor-pointer"
+                  >
+                    Lap Air
+                  </button>
+                )}
+                {alert.actionType && alert.actionType !== 'dispatch_mop' && (
+                  <button
+                    type="button"
+                    onClick={() => onFocusAlertTarget(alert.actionType, alert.actionTargetId)}
+                    className={`px-2 py-0.5 border border-current/25 font-semibold rounded text-[11px] whitespace-nowrap cursor-pointer ${
+                      isBius ? 'bg-white/10 hover:bg-white/20' : 'bg-white/80 hover:bg-white'
+                    }`}
+                  >
+                    Lihat
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => onDismissAlert(alert.id)}
                   aria-label="Tutup amaran"
-                  className="p-1 opacity-70 hover:opacity-100 rounded cursor-pointer shrink-0"
+                  className="p-0.5 opacity-70 hover:opacity-100 rounded cursor-pointer shrink-0"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
               </div>
-            );
-          })}
-        </div>
-      )}
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 };

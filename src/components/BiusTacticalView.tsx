@@ -67,6 +67,7 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
   const [hoveredTile, setHoveredTile] = useState<{ x: number; y: number } | null>(null);
   const [hoveredIntentId, setHoveredIntentId] = useState<string | null>(null);
   const [skipAnim, setSkipAnim] = useState<boolean>(false);
+  const [showLog, setShowLog] = useState<boolean>(false);
   const [toast, setToast] = useState<{ text: string; ok: boolean } | null>(null);
 
   // Brief BIUS suit-up transition cue (respects prefers-reduced-motion)
@@ -311,28 +312,22 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
       )}
 
       {/* Top Tactical Header */}
-      <header className="h-14 px-4 bg-[#122234] border-b border-[#253B54] flex items-center justify-between gap-3 shrink-0">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <div className="flex items-center gap-2">
-            <Shield className="w-4 h-4 text-[#38BDF8] shrink-0" />
-            <span className="font-display font-extrabold text-sm tracking-tight text-white whitespace-nowrap">
-              UNIT BIUS · {operation.title.toUpperCase()}
-            </span>
-          </div>
+      <header className="h-13 px-4 bg-[#122234] border-b border-[#253B54] flex items-center justify-between gap-3 shrink-0">
+        <div className="flex items-center gap-2 min-w-0">
+          <Shield className="w-4 h-4 text-[#38BDF8] shrink-0" />
+          <span className="font-display font-extrabold text-sm tracking-tight text-white truncate">
+            {operation.title}
+          </span>
           {operation.escalated && (
             <span className="font-mono text-[10px] font-bold text-[#FCA5A5] uppercase whitespace-nowrap">
-              · Peningkatan Lewat
+              · Meningkat
             </span>
           )}
           {operation.isFridayFinale && (
             <span className="font-mono text-[10px] font-bold text-[#FDE047] uppercase whitespace-nowrap">
-              · Kemuncak Jumaat
+              · Kemuncak
             </span>
           )}
-          <span className="text-[#475569] hidden lg:inline">·</span>
-          <span className="text-xs text-[#94A3B8] truncate hidden lg:inline">
-            {operation.districtArea}
-          </span>
         </div>
 
         {/* Unboxed Tabular Objectives Readout + Skip Animation Toggle */}
@@ -428,22 +423,23 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
             }`}
           >
             <FastForward className="w-3 h-3" />
-            <span>{skipAnim ? 'Animasi Dilangkau' : 'Langkau Animasi'}</span>
+            <span>{skipAnim ? 'Laju' : 'Animasi'}</span>
           </button>
 
           {isTutorial && onReturnTitle ? (
             <button
               type="button"
               onClick={onReturnTitle}
-              className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold rounded border bg-[#16283D] border-[#2C4766] text-[#E2E8F0] hover:bg-[#1E3552] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              title="Menu Utama"
+              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold rounded border bg-[#16283D] border-[#2C4766] text-[#E2E8F0] hover:bg-[#1E3552] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Home className="w-3 h-3" />
-              <span>Menu Utama</span>
+              <span>Menu</span>
             </button>
           ) : (
-            <div className="hidden 2xl:flex items-center gap-1.5 text-[11px] text-[#94A3B8] whitespace-nowrap">
+            <div className="hidden 2xl:flex items-center gap-1 text-[11px] text-[#94A3B8] whitespace-nowrap">
               <Clock className="w-3.5 h-3.5 text-[#38BDF8]" />
-              <span>Ketidakhadiran {operation.campaignTimeMinutes} min</span>
+              <span>{operation.campaignTimeMinutes}m</span>
             </div>
           )}
         </div>
@@ -451,27 +447,18 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
 
       {/* Guided 3-Round BIUS! Tutorial Taktikal Coach Bar */}
       {isTutorial && operation.status === 'active' && (
-        <div className="bg-[#112B45] border-b border-[#2A6294] px-4 py-2 text-xs flex flex-wrap items-center justify-between gap-2 shrink-0">
-          <div className="min-w-0 flex-1 space-y-0.5">
-            <div className="font-bold text-[#7DD3FC] flex items-center gap-2">
-              <span className="font-mono text-[10px] uppercase tracking-wider px-1.5 py-0.5 rounded bg-[#0C2035] border border-[#38BDF8]/50 text-[#BAE6FD]">
-                Panduan Pusingan {operation.round}/3
-              </span>
-              <span>
-                {operation.round === 1
-                  ? 'Lindungi Klinik daripada Gelombang Tekanan'
-                  : operation.round === 2
-                    ? 'Buka Laluan Runtuhan & Iringi Pak Cik Hamid'
-                    : 'Gabungkan Pergerakan, Perlindungan & Penstabilan'}
-              </span>
-            </div>
-            <p className="text-[11px] text-[#E2E8F0] leading-snug">
+        <div className="bg-[#112B45] border-b border-[#2A6294] px-4 py-1.5 text-xs flex flex-wrap items-center justify-between gap-2 shrink-0">
+          <div className="min-w-0 flex-1 flex items-center gap-2">
+            <span className="font-mono text-[10px] font-bold text-[#7DD3FC] shrink-0">
+              P{operation.round}/3
+            </span>
+            <span className="text-[11px] text-[#E2E8F0] truncate">
               {operation.round === 1
-                ? 'Semak petak Klinik Kesihatan yang terancam pada Ramalan Giliran di kanan. Pilih Dr. Nadia untuk pasang Perisai BIUS pada bumbung klinik (3,6)/(4,6) atau Encik Razak untuk bina Penghalang di hadapan klinik, perhatikan ramalan berubah, kemudian tekan Tamat Giliran.'
+                ? 'Pasang Perisai BIUS (Dr. Nadia) pada bumbung klinik atau bina Penghalang (En. Razak), lalu tekan Tamat Giliran.'
                 : operation.round === 2
-                  ? 'Laluan hijau putus-putus ke Zon Selamat (8,6) tersekat oleh runtuhan di (7,6). Gerakkan Encik Razak ke (7,5) untuk bersihkan runtuhan (7,6), kemudian gunakan Jururawat Aina (Iring & Rawat) pada Pak Cik Hamid (6,6) untuk memindahkannya ke Zon Selamat.'
-                  : 'Pusingan akhir: kawal sendiri skuad anda — pastikan klinik kekal terlindung, penduduk selamat di Zon Selamat, dan aktifkan Pad Penstabilan atau Perisai BIUS pada Hipertensi untuk menamatkan latihan.'}
-            </p>
+                  ? 'Gerakkan En. Razak untuk bersihkan runtuhan (7,6), lalu gunakan Jururawat Aina untuk iringi Pak Cik Hamid ke (8,6).'
+                  : 'Lindungi klinik, selamatkan penduduk, dan stabilkan Hipertensi di Pad Penstabilan.'}
+            </span>
           </div>
           <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono shrink-0">
             {operation.round === 1 && (
@@ -532,21 +519,15 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
               className="block w-full h-full cursor-pointer"
             />
 
-            {/* Compact Top-Left Tile & Non-Color Symbol Legend */}
-            <div className="pointer-events-none absolute top-3 left-3 bg-[#0F1B29]/88 border border-[#273E57] rounded-lg px-3 py-2 text-[11px] text-[#CBD5E1] space-y-1 max-w-sm">
+            {/* Compact Top-Left Kaiju & Hovered Tile Readout */}
+            <div className="pointer-events-none absolute top-3 left-3 bg-[#0F1B29]/85 border border-[#273E57] rounded-lg px-2.5 py-1.5 text-[11px] text-[#CBD5E1] space-y-1 max-w-xs">
               <div className="font-semibold text-[#F8FAFC] flex items-center justify-between gap-2">
                 <span>
-                  {operation.kaiju.name} ({operation.kaiju.category})
+                  {operation.kaiju.name} · {operation.kaiju.category}
                 </span>
                 {operation.escalated && (
                   <span className="font-mono text-[10px] text-[#FCA5A5]">MENINGKAT</span>
                 )}
-              </div>
-              <div className="flex flex-wrap gap-x-3 gap-y-0.5 font-mono text-[10px] text-[#94A3B8]">
-                <span>⇄ Ikut Kaiju</span>
-                <span>⚓ Petak Tetap</span>
-                <span>SHD Perisai</span>
-                <span>▥ Penghalang</span>
               </div>
               {hoveredTileObj && (
                 <div className="pt-1 border-t border-[#253B54] text-[#E2E8F0]">
@@ -636,8 +617,9 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
                       </div>
                     </div>
 
-                    <div className="text-[11px] text-[#CBD5E1] leading-snug">
-                      <span className="font-semibold text-[#7DD3FC]">{roleMeta.nameBm}:</span>{' '}
+                    <div className="text-[11px] text-[#94A3B8] truncate" title={roleMeta.shortDescBm}>
+                      <span className="font-semibold text-[#7DD3FC]">{roleMeta.nameBm}</span>
+                      {' · '}
                       {roleMeta.shortDescBm}
                     </div>
 
@@ -704,14 +686,11 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
         </div>
 
         {/* Right Forecast, Declared Attacks & End-Round Sidebar */}
-        <aside className="w-80 lg:w-88 bg-[#122234] border-l border-[#253B54] flex flex-col shrink-0">
-          <div className="px-4 py-3 border-b border-[#253B54]">
+        <aside className="w-76 lg:w-80 bg-[#122234] border-l border-[#253B54] flex flex-col shrink-0">
+          <div className="px-4 py-2.5 border-b border-[#253B54]">
             <h2 className="font-display font-bold text-sm text-white">
-              Ramalan Giliran Musuh
+              Ramalan Giliran
             </h2>
-            <p className="text-[11px] text-[#94A3B8] mt-0.5">
-              Tertib serangan yang diisytiharkan — dikira secara langsung mengikut kedudukan semasa.
-            </p>
           </div>
 
           <div className="flex-1 overflow-y-auto p-4 space-y-4 text-xs">
@@ -841,19 +820,28 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
               })}
             </div>
 
-            {/* Recent Turn Log */}
-            <div className="space-y-1.5 border-t border-[#253B54] pt-3">
-              <div className="text-[11px] font-semibold text-[#94A3B8]">Log Operasi</div>
-              <div className="space-y-1 max-h-40 overflow-y-auto pr-1">
-                {[...operation.turnLog].reverse().slice(0, 8).map((line, i) => (
-                  <div
-                    key={i}
-                    className="text-[11px] text-[#CBD5E1] leading-snug py-1 border-b border-[#1E334B] last:border-0"
-                  >
-                    {line}
-                  </div>
-                ))}
-              </div>
+            {/* Collapsible Turn Log */}
+            <div className="border-t border-[#253B54] pt-2.5">
+              <button
+                type="button"
+                onClick={() => setShowLog((v) => !v)}
+                className="w-full flex items-center justify-between text-[11px] font-semibold text-[#94A3B8] hover:text-white cursor-pointer"
+              >
+                <span>Log Operasi ({operation.turnLog.length})</span>
+                <span>{showLog ? 'Sembunyi' : 'Lihat'}</span>
+              </button>
+              {showLog && (
+                <div className="mt-1.5 space-y-1 max-h-36 overflow-y-auto pr-1">
+                  {[...operation.turnLog].reverse().slice(0, 8).map((line, i) => (
+                    <div
+                      key={i}
+                      className="text-[11px] text-[#CBD5E1] leading-snug py-1 border-b border-[#1E334B] last:border-0"
+                    >
+                      {line}
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
 

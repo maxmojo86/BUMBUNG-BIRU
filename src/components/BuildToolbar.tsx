@@ -109,10 +109,10 @@ export const BuildToolbar: React.FC<BuildToolbarProps> = ({
       {/* Contextual Sub-Bar for Room Types */}
       {isRoomMode && (
         <div
-          className={`pointer-events-auto backdrop-blur-sm border rounded-xl px-3 py-2 flex flex-wrap items-center justify-center gap-2 max-w-4xl shadow-sm ui-theme-transition ${pal.subBarSurface}`}
+          className={`pointer-events-auto backdrop-blur-sm border rounded-xl px-3 py-1.5 flex flex-wrap items-center justify-center gap-1.5 max-w-4xl shadow-sm ui-theme-transition ${pal.subBarSurface}`}
         >
           <span className={`text-[11px] font-semibold mr-1 whitespace-nowrap ${pal.mutedText}`}>
-            Seret segi empat di Sayap Kosong:
+            Seret di Sayap Kosong
           </span>
           {BUILDABLE_ROOMS.map((rk) => {
             const def = ROOM_DEFS[rk];
@@ -124,12 +124,13 @@ export const BuildToolbar: React.FC<BuildToolbarProps> = ({
                 theme={theme}
                 skin={active ? 'primary' : 'secondary'}
                 active={active}
+                title={`Min RM ${minCost} (${def.minW}×${def.minH})`}
                 onClick={() => onSelectTool({ type: 'build_room', kind: rk })}
-                className="!min-h-[34px] !px-2.5 !py-1"
+                className="!min-h-[32px] !px-2.5 !py-1"
               >
                 <span>{def.shortLabel}</span>
                 <span className="font-mono text-[11px] opacity-85">
-                  RM {def.costPerTile}/petak (min {minCost})
+                  RM {def.costPerTile}/p
                 </span>
               </AtlasButton>
             );
@@ -140,24 +141,24 @@ export const BuildToolbar: React.FC<BuildToolbarProps> = ({
       {/* Contextual Sub-Bar for Fixtures + Rotation */}
       {isFixtureMode && (
         <div
-          className={`pointer-events-auto backdrop-blur-sm border rounded-xl px-3 py-2 flex flex-col gap-2 max-w-4xl shadow-sm ui-theme-transition ${pal.subBarSurface}`}
+          className={`pointer-events-auto backdrop-blur-sm border rounded-xl px-3 py-2 flex flex-col gap-1.5 max-w-4xl shadow-sm ui-theme-transition ${pal.subBarSurface}`}
         >
           <div className={`flex items-center justify-between gap-4 border-b pb-1.5 ${pal.borderSubtle}`}>
-            <span className={`text-[11px] font-semibold ${pal.bodyText}`}>
-              Pasang {FIXTURE_DEFS[tool.kind].label} · RM {FIXTURE_DEFS[tool.kind].cost} (Baki selepas beli:{' '}
-              <span className="font-mono tabular-nums">
-                RM {(cash - FIXTURE_DEFS[tool.kind].cost).toLocaleString('en-MY')}
+            <span className={`text-xs font-semibold ${pal.bodyText}`}>
+              {FIXTURE_DEFS[tool.kind].shortLabel}{' '}
+              <span className="font-mono tabular-nums opacity-85">
+                · RM {FIXTURE_DEFS[tool.kind].cost}
               </span>
-              )
             </span>
             <AtlasButton
               theme={theme}
               skin="primary"
               onClick={onRotateFixture}
-              className="!min-h-[32px] !py-1 !px-2.5"
+              title="Putar Perabot (R)"
+              className="!min-h-[30px] !py-0.5 !px-2.5"
             >
               <RotateCw className="w-3.5 h-3.5" />
-              Putar ({tool.rotation}°) [R]
+              <span>Putar ({tool.rotation}°) [R]</span>
             </AtlasButton>
           </div>
           <div className="flex flex-wrap gap-1.5">
@@ -198,25 +199,24 @@ export const BuildToolbar: React.FC<BuildToolbarProps> = ({
       {/* Contextual Hint for Door Mode */}
       {isDoorMode && (
         <div
-          className={`pointer-events-auto border rounded-lg px-3.5 py-1.5 text-xs shadow-sm ui-theme-transition ${pal.subBarSurface}`}
+          className={`pointer-events-auto border rounded-lg px-3 py-1 text-xs shadow-sm ui-theme-transition ${pal.subBarSurface}`}
         >
-          Klik pada dinding sempadan antara bilik baharu dan laluan dalaman untuk memasang pintu (RM {DOOR_COST_RM}).
+          Klik dinding bilik untuk pasang pintu · RM {DOOR_COST_RM}
         </div>
       )}
 
       {/* Main Bottom Dock + Camera Zoom Controls */}
-      <div className="w-full max-w-6xl flex items-end justify-between gap-2 sm:gap-4">
-        <div className="w-24 hidden xl:block" />
-
+      <div className="w-full max-w-7xl flex items-end justify-center gap-2 sm:gap-3">
         {/* Primary Tool Dock */}
         <div
-          className={`pointer-events-auto backdrop-blur-sm border rounded-xl p-1.5 flex items-center gap-1 shadow-sm overflow-x-auto max-w-full ui-theme-transition ${pal.dockSurface}`}
+          className={`pointer-events-auto backdrop-blur-sm border rounded-xl p-1 flex items-center gap-1 shadow-sm overflow-x-auto max-w-full ui-theme-transition ${pal.dockSurface}`}
         >
           <AtlasButton
             theme={theme}
             skin={tool.type === 'select' ? 'primary' : 'secondary'}
             active={tool.type === 'select'}
             onClick={() => onSelectTool({ type: 'select' })}
+            className="!px-2 !gap-1.5"
           >
             <MousePointer2 className="w-3.5 h-3.5" />
             <span>Pilih</span>
@@ -228,19 +228,21 @@ export const BuildToolbar: React.FC<BuildToolbarProps> = ({
             theme={theme}
             skin={isRoomMode ? 'primary' : 'secondary'}
             active={isRoomMode}
+            title="Bina Bilik"
             onClick={() => onSelectTool({ type: 'build_room', kind: 'consultation' })}
-            className={tutorialHighlight === 'build_room' ? 'ring-2 ring-[#F59E0B] ring-offset-2' : ''}
+            className={`!px-2 !gap-1.5 ${tutorialHighlight === 'build_room' ? 'ring-2 ring-[#F59E0B] ring-offset-2' : ''}`}
           >
             <SquarePlus className="w-3.5 h-3.5" />
-            <span>Bina Bilik</span>
+            <span>Bilik</span>
           </AtlasButton>
 
           <AtlasButton
             theme={theme}
             skin={isDoorMode ? 'primary' : 'secondary'}
             active={isDoorMode}
+            title="Pasang Pintu"
             onClick={() => onSelectTool({ type: 'place_door' })}
-            className={tutorialHighlight === 'place_door' ? 'ring-2 ring-[#F59E0B] ring-offset-2' : ''}
+            className={`!px-2 !gap-1.5 ${tutorialHighlight === 'place_door' ? 'ring-2 ring-[#F59E0B] ring-offset-2' : ''}`}
           >
             <DoorOpen className="w-3.5 h-3.5" />
             <span>Pintu</span>
@@ -250,10 +252,11 @@ export const BuildToolbar: React.FC<BuildToolbarProps> = ({
             theme={theme}
             skin={isFixtureMode ? 'primary' : 'secondary'}
             active={isFixtureMode}
+            title="Pasang Perabot"
             onClick={() =>
               onSelectTool({ type: 'place_fixture', kind: 'consultation_desk', rotation: 0 })
             }
-            className={tutorialHighlight === 'place_fixture' ? 'ring-2 ring-[#F59E0B] ring-offset-2' : ''}
+            className={`!px-2 !gap-1.5 ${tutorialHighlight === 'place_fixture' ? 'ring-2 ring-[#F59E0B] ring-offset-2' : ''}`}
           >
             <Armchair className="w-3.5 h-3.5" />
             <span>Perabot</span>
@@ -265,7 +268,9 @@ export const BuildToolbar: React.FC<BuildToolbarProps> = ({
             active={drawer === 'upgrades'}
             icon="wrench"
             iconSize={15}
+            title="Naik Taraf & Peralatan"
             onClick={() => onToggleDrawer(drawer === 'upgrades' ? 'none' : 'upgrades')}
+            className="!px-2 !gap-1.5"
           >
             <span>Naik Taraf</span>
           </AtlasButton>
@@ -274,10 +279,12 @@ export const BuildToolbar: React.FC<BuildToolbarProps> = ({
             theme={theme}
             skin={drawer === 'programs' ? 'primary' : 'secondary'}
             active={drawer === 'programs'}
+            title="Program & Hasil"
             onClick={() => onToggleDrawer(drawer === 'programs' ? 'none' : 'programs')}
+            className="!px-2 !gap-1.5"
           >
             <TrendingUp className="w-3.5 h-3.5" />
-            <span>Program &amp; Hasil</span>
+            <span>Program</span>
           </AtlasButton>
 
           <div className={`h-5 w-px mx-0.5 shrink-0 ${pal.dividerBg}`} />
@@ -286,21 +293,24 @@ export const BuildToolbar: React.FC<BuildToolbarProps> = ({
             theme={theme}
             skin={drawer === 'staff' ? 'primary' : 'secondary'}
             active={drawer === 'staff'}
+            title="Staf & Gantian"
             onClick={() => onToggleDrawer(drawer === 'staff' ? 'none' : 'staff')}
-            className={tutorialHighlight === 'staff' ? 'ring-2 ring-[#F59E0B] ring-offset-2' : ''}
+            className={`!px-2 !gap-1.5 ${tutorialHighlight === 'staff' ? 'ring-2 ring-[#F59E0B] ring-offset-2' : ''}`}
           >
             <Users className="w-3.5 h-3.5" />
-            <span>Staf &amp; Gantian</span>
+            <span>Staf</span>
           </AtlasButton>
 
           <AtlasButton
             theme={theme}
             skin={drawer === 'ledger' ? 'primary' : 'secondary'}
             active={drawer === 'ledger'}
+            title="Lejar RM"
             onClick={() => onToggleDrawer(drawer === 'ledger' ? 'none' : 'ledger')}
+            className="!px-2 !gap-1.5"
           >
             <ReceiptText className="w-3.5 h-3.5" />
-            <span>Lejar RM</span>
+            <span>Lejar</span>
           </AtlasButton>
 
           <div className={`h-5 w-px mx-0.5 shrink-0 ${pal.dividerBg}`} />
@@ -311,12 +321,13 @@ export const BuildToolbar: React.FC<BuildToolbarProps> = ({
             theme={theme}
             skin={drawer === 'bius' || biusUnlocked || biusReady ? 'primary' : 'secondary'}
             active={drawer === 'bius'}
+            title="Unit Tindak Balas BIUS"
             onClick={() => onToggleDrawer(drawer === 'bius' ? 'none' : 'bius')}
-            className={biusUnlockPulseKey > 0 && isBius ? 'bius-unlock-pulse' : ''}
+            className={`!px-2 !gap-1.5 ${biusUnlockPulseKey > 0 && isBius ? 'bius-unlock-pulse' : ''}`}
             data-testid="unit-bius-button"
           >
             <AtlasIcon theme={theme} name="emblem" size={16} />
-            <span>Unit BIUS</span>
+            <span>BIUS</span>
           </AtlasButton>
         </div>
 

@@ -5,7 +5,6 @@ import { computeProjectedPkdGrant } from '../sim/engine';
 import { computeArrivalForecast, getRoomFixtureStatus } from '../sim/mapBuilder';
 import { FixtureKind, SimCommand, SimState } from '../sim/types';
 import {
-  EFFECT_TYPE_LABELS,
   MALADY_SHORT_NAMES,
   UPGRADE_CATALOGUE,
   UpgradeCategory,
@@ -100,26 +99,19 @@ export const UpgradesAndProgramsDrawer: React.FC<UpgradesAndProgramsDrawerProps>
             return (
               <div
                 key={item.kind}
-                className={`p-3 border rounded-lg space-y-2 ${pal.cardSurface}`}
+                className={`p-3 border rounded-lg space-y-1.5 ${pal.cardSurface}`}
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
                     <div className="font-bold leading-snug">{item.label}</div>
                     <div className={`text-[11px] ${pal.mutedText}`}>
-                      {EFFECT_TYPE_LABELS[item.effectType]}
-                      {owned.length > 0 ? ` · Dipasang (${owned.length})` : ''}
+                      {item.targetLabel}
+                      {owned.length > 0 ? ` · ${owned.length} dipasang` : ''}
                     </div>
                   </div>
                   <div className="text-right shrink-0">
-                    <div className={`font-mono font-bold tabular-nums ${pal.titleText}`}>
+                    <div className={`font-mono font-bold tabular-nums ${canAfford ? pal.titleText : pal.dangerText}`}>
                       RM {item.priceRm}
-                    </div>
-                    <div
-                      className={`font-mono text-[10px] tabular-nums ${
-                        canAfford ? pal.mutedText : `${pal.dangerText} font-semibold`
-                      }`}
-                    >
-                      Baki: RM {afterPurchaseCash.toLocaleString('en-MY')}
                     </div>
                   </div>
                 </div>
@@ -128,16 +120,11 @@ export const UpgradesAndProgramsDrawer: React.FC<UpgradesAndProgramsDrawerProps>
                   {item.effectSummary}
                 </div>
 
-                <div className={`text-[11px] leading-snug space-y-0.5 ${pal.bodyText}`}>
-                  <div>
-                    <span className="font-semibold">Kelayakan: </span>
-                    {item.eligibilityText}
+                {item.maxStock && item.restockCostRm && (
+                  <div className={`text-[11px] ${pal.mutedText}`}>
+                    Stok: RM {item.restockCostRm} / {item.restockBatch} pek
                   </div>
-                  <div>
-                    <span className="font-semibold">Kos operasi: </span>
-                    {item.operatingCostText}
-                  </div>
-                </div>
+                )}
 
                 {/* Owned stock status & restock buttons */}
                 {owned.length > 0 && item.maxStock && item.restockCostRm && (

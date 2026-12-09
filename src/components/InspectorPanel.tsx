@@ -476,7 +476,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
 
         const bottleneck = getRoomBottleneckInfo(state, room);
         const roomUpgrades = getRoomFixtures(state, room.id).filter(
-          (f) => getUpgradeEntry(f.kind) !== undefined
+          (f) => getUpgradeEntry(f.kind) !== null
         );
         const secondaryPatient = room.secondaryPatientId
           ? state.patients.find((p) => p.id === room.secondaryPatientId)
@@ -553,7 +553,8 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                     Naik Taraf &amp; Peralatan ({roomUpgrades.length})
                   </div>
                   {roomUpgrades.map((fx) => {
-                    const upg = getUpgradeEntry(fx.kind)!;
+                    const upg = getUpgradeEntry(fx.kind);
+                    if (!upg) return null;
                     const fStatus = getRoomFixtureStatus(state, fx);
                     const hasStockTrack = upg.maxStock !== undefined && upg.restockCostRm !== undefined;
                     const curStock = fx.stock ?? 0;

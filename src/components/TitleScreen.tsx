@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Check, CheckCircle2, ClipboardPlus, Lock, RotateCcw, Shield } from 'lucide-react';
-import { formatDayClockFromMinuteOfDay, getDayNameBm, WAVE_RULES_VERSION } from '../bius/campaign';
+import { formatDayClockFromMinuteOfDay, getDayNameBm } from '../bius/campaign';
 import { formatGameClock, TICKS_PER_GAME_MINUTE } from '../sim/data';
 import { PlayerProfile } from '../sim/profile';
 import { SavePayload } from '../sim/types';
@@ -264,7 +264,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
         {isLockedBius && (
           <div
             id="bius-lock-requirement"
-            className={`mt-1 px-1.5 text-[11px] font-semibold leading-snug text-center ${
+            className={`mt-1 px-1 text-[10px] font-semibold leading-tight text-center ${
               isPortrait
                 ? 'text-[#F1F5F9] drop-shadow-[0_1px_3px_rgba(0,0,0,0.8)]'
                 : isBiusTheme
@@ -298,7 +298,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
         </h1>
       )}
       <div
-        className={`mt-1 text-xs font-semibold flex flex-wrap items-center gap-x-2 gap-y-0.5 ${
+        className={`mt-1.5 text-xs font-semibold ${
           isPortrait
             ? 'text-[#F5F7FA] drop-shadow-[0_1px_4px_rgba(8,18,32,0.85)]'
             : isBiusTheme
@@ -306,56 +306,28 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               : 'text-[#2E4250]'
         }`}
       >
-        <span>Klinik Kesihatan Bandar Kangar, Perlis</span>
-        <span aria-hidden="true">·</span>
-        <span>
-          {selectedMode === 'classic'
-            ? 'Classic — Tutorial Isnin'
-            : selectedMode === 'bius'
-              ? 'BIUS! — Tutorial Taktikal'
-              : `Survive The Week (${WAVE_RULES_VERSION})`}
-        </span>
+        Bandar Kangar, Perlis
       </div>
     </div>
   );
 
   const renderSelectedModeTray = () => (
     <div
-      className={`w-full rounded-2xl border backdrop-blur-md p-4 sm:p-5 space-y-3.5 ui-theme-transition ${cardSurface}`}
+      className={`w-full rounded-2xl border backdrop-blur-md p-3.5 sm:p-4 space-y-3 ui-theme-transition ${cardSurface}`}
     >
-      {/* CLASSIC — TUTORIAL ISNIN PANEL */}
+      {/* CLASSIC — TUTORIAL ISNIN */}
       {selectedMode === 'classic' && (
         <>
-          <div className="flex items-start justify-between gap-2">
-            <div>
-              <h2 className={`font-display text-base font-extrabold ${isBiusTheme ? 'text-[#7DD3FC]' : 'text-[#143672]'}`}>
-                Classic — Tutorial Isnin
-              </h2>
-              <p className={`text-xs leading-relaxed mt-1 ${isBiusTheme ? 'text-[#D0E5F7]' : 'text-[#2D3C46]'}`}>
-                Syif Isnin berpandu (08:00–12:00) dengan kod latihan tetap dan peruntukan permulaan RM 5,200. Belajar kawalan masa, aliran pesakit, bina Bilik Rawatan ke-2, dan urus Hujan Lebat.
-              </p>
-            </div>
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <span className={`font-medium ${isBiusTheme ? 'text-[#D0E5F7]' : 'text-[#2D3C46]'}`}>
+              Syif Isnin berpandu (08:00–12:00) · RM 5,200
+            </span>
             {profile.classicCompleted && (
-              <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#1F6E61] bg-[#E3F3EE] border border-[#B5DDD1] px-2 py-0.5 rounded-md shrink-0">
+              <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#1F6E61] shrink-0">
                 <CheckCircle2 className="w-3.5 h-3.5" />
                 Selesai
               </span>
             )}
-          </div>
-
-          <div
-            className={`rounded-xl border p-3 space-y-1.5 text-xs ${
-              isBiusTheme ? 'bg-[#0F2136] border-[#1E476A]' : 'bg-white/90 border-[#DED8CA]'
-            }`}
-          >
-            <div className={`text-[11px] font-bold ${isBiusTheme ? 'text-[#9EC6E8]' : 'text-[#143672]'}`}>
-              Syarat Tamat Classic (membuka tutorial BIUS!):
-            </div>
-            <ul className={`space-y-1 text-[11px] ${isBiusTheme ? 'text-[#CBE2F5]' : 'text-[#334450]'}`}>
-              <li>1. Layan sekurang-kurangnya 1 pesakit hingga selesai.</li>
-              <li>2. Bina, lengkapkan, dan tugaskan staf di Bilik Rawatan ke-2.</li>
-              <li>3. Tamatkan syif Isnin dengan klinik kekal beroperasi.</li>
-            </ul>
           </div>
 
           <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-2">
@@ -366,9 +338,9 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               icon="play"
               iconSize={18}
               onClick={onStartClassicTutorial}
-              className="flex-1 min-w-[180px]"
+              className="flex-1 min-w-[160px]"
             >
-              <span>{profile.classicCompleted ? 'Ulang Classic — Tutorial Isnin' : 'Mula Classic — Tutorial Isnin'}</span>
+              <span>{profile.classicCompleted ? 'Ulang Classic' : 'Mula Classic'}</span>
             </AtlasButton>
 
             {savedClassicTutorial && !savedClassicTutorial.state.shiftEnded && (
@@ -379,55 +351,31 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                 icon="folder"
                 iconSize={18}
                 onClick={onContinueClassicTutorial}
-                className="flex-1 min-w-[160px]"
+                className="flex-1 min-w-[150px]"
               >
-                <span>Sambung Tutorial ({formatGameClock(savedClassicTutorial.state.tick)})</span>
+                <span>Sambung ({formatGameClock(savedClassicTutorial.state.tick)})</span>
               </AtlasButton>
             )}
           </div>
-
-          {savedGame && (
-            <div className={`text-[11px] ${subTextClass}`}>
-              Kempen Survive The Week anda yang disimpan kekal selamat dan tidak akan ditimpa.
-            </div>
-          )}
         </>
       )}
 
-      {/* BIUS! — TUTORIAL TAKTIKAL PANEL */}
+      {/* BIUS! — TUTORIAL TAKTIKAL */}
       {selectedMode === 'bius' && (
         <>
-          <div className="flex items-start justify-between gap-2">
-            <div>
-              <h2 className={`font-display text-base font-extrabold flex items-center gap-1.5 ${isBiusTheme ? 'text-[#7DD3FC]' : 'text-[#143672]'}`}>
-                <Shield className="w-4 h-4 text-[#0EA5E9]" />
-                BIUS! — Tutorial Taktikal
-              </h2>
-              <p className={`text-xs leading-relaxed mt-1 ${isBiusTheme ? 'text-[#D0E5F7]' : 'text-[#2D3C46]'}`}>
-                Pertempuran berpandu 3 pusingan di Bandar Kangar menentang Hipertensi (Gergasi Tekanan) bersama skuad sedia ada. Belajar lindungi klinik, bersihkan laluan, iringi penduduk, dan stabilkan kaiju.
-              </p>
-            </div>
-            {profile.biusTutorialCompleted && (
-              <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#1F6E61] bg-[#E3F3EE] border border-[#B5DDD1] px-2 py-0.5 rounded-md shrink-0">
-                <CheckCircle2 className="w-3.5 h-3.5" />
-                Selesai
-              </span>
-            )}
-          </div>
-
           {!biusTutorialUnlocked ? (
             <div
               role="status"
-              className={`rounded-xl border p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+              className={`flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs ${
                 lockNoticeVisible
-                  ? 'bg-[#FFF5E6] border-[#D97706] text-[#78350F]'
+                  ? 'text-[#B45309] font-semibold'
                   : isBiusTheme
-                    ? 'bg-[#102338] border-[#26567F] text-[#CBE2F5]'
-                    : 'bg-[#F3EFE4] border-[#CFC7B5] text-[#2D3C46]'
+                    ? 'text-[#CBE2F5]'
+                    : 'text-[#2D3C46]'
               }`}
             >
-              <div className="flex items-start gap-2 text-xs font-semibold">
-                <Lock className="w-4 h-4 shrink-0 mt-0.5" />
+              <div className="flex items-center gap-2 font-semibold">
+                <Lock className="w-4 h-4 shrink-0" />
                 <span>{MODE_CARD_ART.bius.lockRequirement}</span>
               </div>
               <AtlasButton
@@ -436,46 +384,55 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                 icon="play"
                 iconSize={16}
                 onClick={onStartClassicTutorial}
-                className="shrink-0 min-h-[44px]"
+                className="shrink-0 min-h-[42px]"
               >
-                <span>Buka Classic</span>
+                <span>Mula Classic</span>
               </AtlasButton>
             </div>
           ) : (
-            <div className="space-y-2">
-              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
-                <AtlasButton
-                  theme="bius"
-                  skin="primary"
-                  touchLarge
-                  icon="play"
-                  iconSize={18}
-                  onClick={onStartBiusTutorial}
-                  className="flex-1 min-w-[190px]"
-                >
-                  <span>{profile.biusTutorialCompleted ? 'Ulang Tutorial BIUS!' : 'Mula Tutorial BIUS!'}</span>
-                </AtlasButton>
+            <>
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className={`inline-flex items-center gap-1.5 font-medium ${isBiusTheme ? 'text-[#D0E5F7]' : 'text-[#2D3C46]'}`}>
+                  <Shield className="w-3.5 h-3.5 text-[#0EA5E9] shrink-0" />
+                  Latihan taktikal 3 pusingan · Bandar Kangar
+                </span>
+                {profile.biusTutorialCompleted && (
+                  <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#1F6E61] shrink-0">
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    Selesai
+                  </span>
+                )}
               </div>
-              {savedGame && (
-                <div className={`text-[11px] ${subTextClass}`}>
-                  Tutorial taktikal kendiri ini tidak mengubah baki tunai atau simpanan kempen anda.
-                </div>
-              )}
-            </div>
+
+              <AtlasButton
+                theme="bius"
+                skin="primary"
+                touchLarge
+                icon="play"
+                iconSize={18}
+                onClick={onStartBiusTutorial}
+                className="w-full"
+              >
+                <span>{profile.biusTutorialCompleted ? 'Ulang BIUS!' : 'Mula BIUS!'}</span>
+              </AtlasButton>
+            </>
           )}
         </>
       )}
 
-      {/* SURVIVE THE WEEK — FULL CAMPAIGN PANEL */}
+      {/* SURVIVE THE WEEK — FULL CAMPAIGN */}
       {selectedMode === 'survive' && (
         <>
-          <div>
-            <h2 className={`font-display text-base font-extrabold ${isBiusTheme ? 'text-[#7DD3FC]' : 'text-[#143672]'}`}>
-              Survive The Week — Kempen Isnin–Jumaat
-            </h2>
-            <p className={`text-xs leading-relaxed mt-1 ${isBiusTheme ? 'text-[#D0E5F7]' : 'text-[#2D3C46]'}`}>
-              Kendalikan Klinik Kesihatan Bandar Kangar dari Isnin 08:00 hingga tamat syif Jumaat. Bina lebihan operasi mampan untuk membuka Unit BIUS, hadapi 5 gelombang berbenih daripada 12 raksasa CD &amp; NCD, dan raih Sijil Tamat Kempen.
-            </p>
+          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs">
+            <span className={`font-medium ${isBiusTheme ? 'text-[#D0E5F7]' : 'text-[#2D3C46]'}`}>
+              Kempen Isnin–Jumaat · 5 gelombang BIUS
+            </span>
+            {savedGame && (
+              <span className={`text-[11px] font-mono tabular-nums truncate ${subTextClass}`}>
+                {savedCampaignLabel}
+                {isBiusTheme ? ' · BIUS Aktif' : ''}
+              </span>
+            )}
           </div>
 
           <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-2">
@@ -486,7 +443,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               icon="play"
               iconSize={18}
               onClick={() => onStartNewCampaign(Math.floor(Date.now() % 899999) + 100000)}
-              className="flex-1 min-w-[165px]"
+              className="flex-1 min-w-[155px]"
             >
               <span>Kempen Baharu</span>
             </AtlasButton>
@@ -499,71 +456,63 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                 icon="folder"
                 iconSize={18}
                 onClick={onContinueCampaign}
-                className="flex-1 min-w-[175px]"
+                className="flex-1 min-w-[140px]"
               >
                 <span className="truncate">Sambung</span>
               </AtlasButton>
             )}
           </div>
 
-          {savedGame && (
-            <div className={`text-[11px] font-mono tabular-nums truncate ${subTextClass}`}>
-              Simpanan kempen: {savedCampaignLabel}
-              {isBiusTheme ? ' · Unit BIUS Aktif' : ''}
-            </div>
-          )}
-
-          {/* Deterministic Seed Replay Row (Kod Permainan + Salin + Main Semula dengan Kod Ini) */}
-          <div className={`pt-2.5 border-t space-y-2 ${dividerBorder}`}>
-            <div className="flex flex-wrap items-center gap-2">
-              <label
-                htmlFor="seed-input"
-                className={`text-xs font-semibold whitespace-nowrap ${subTextClass}`}
-              >
-                Kod Permainan:
-              </label>
-              <input
-                id="seed-input"
-                type="text"
-                inputMode="numeric"
-                value={seedInput}
-                onChange={(e) => setSeedInput(e.target.value.replace(/[^0-9]/g, '').slice(0, 8))}
-                className={`w-28 min-h-[44px] sm:min-h-[38px] px-2.5 py-1.5 text-xs font-mono tabular-nums rounded-lg border focus-visible:outline-2 focus-visible:outline-offset-1 ${
-                  isBiusTheme
-                    ? 'bg-[#071220] border-[#265D8A] text-[#EAF5FF] focus-visible:outline-[#38BDF8]'
-                    : 'bg-white border-[#C8C0AF] text-[#1A242B] focus-visible:outline-[#1D4E9E]'
-                }`}
-              />
-              <AtlasButton
-                theme={theme}
-                skin="secondary"
-                icon={copiedCode ? undefined : 'copy'}
-                iconSize={15}
-                onClick={handleCopyCode}
-                title="Salin Kod Permainan"
-                className="min-h-[44px] sm:min-h-[38px] !px-3"
-              >
-                {copiedCode ? (
-                  <>
-                    <Check className="w-3.5 h-3.5 text-[#1F6E61]" />
-                    <span>Disalin</span>
-                  </>
-                ) : (
-                  <span>Salin</span>
-                )}
-              </AtlasButton>
-              <AtlasButton
-                theme={theme}
-                skin="secondary"
-                icon="dice"
-                iconSize={16}
-                onClick={() => onReplayCampaignSeed(parsedSeed())}
-                className="min-h-[44px] sm:min-h-[38px] flex-1 sm:flex-none"
-              >
-                <RotateCcw className="w-3.5 h-3.5 hidden" />
-                <span>Main Semula dengan Kod Ini</span>
-              </AtlasButton>
-            </div>
+          {/* Compact Deterministic Seed Row */}
+          <div className={`pt-2.5 border-t flex flex-wrap items-center gap-2 ${dividerBorder}`}>
+            <label
+              htmlFor="seed-input"
+              className={`text-xs font-semibold whitespace-nowrap ${subTextClass}`}
+            >
+              Kod Permainan
+            </label>
+            <input
+              id="seed-input"
+              type="text"
+              inputMode="numeric"
+              value={seedInput}
+              onChange={(e) => setSeedInput(e.target.value.replace(/[^0-9]/g, '').slice(0, 8))}
+              className={`w-24 min-h-[40px] sm:min-h-[36px] px-2.5 py-1 text-xs font-mono tabular-nums rounded-lg border focus-visible:outline-2 focus-visible:outline-offset-1 ${
+                isBiusTheme
+                  ? 'bg-[#071220] border-[#265D8A] text-[#EAF5FF] focus-visible:outline-[#38BDF8]'
+                  : 'bg-white border-[#C8C0AF] text-[#1A242B] focus-visible:outline-[#1D4E9E]'
+              }`}
+            />
+            <AtlasButton
+              theme={theme}
+              skin="secondary"
+              icon={copiedCode ? undefined : 'copy'}
+              iconSize={15}
+              onClick={handleCopyCode}
+              title="Salin Kod Permainan"
+              className="min-h-[40px] sm:min-h-[36px] !px-2.5"
+            >
+              {copiedCode ? (
+                <>
+                  <Check className="w-3.5 h-3.5 text-[#1F6E61]" />
+                  <span>Disalin</span>
+                </>
+              ) : (
+                <span>Salin</span>
+              )}
+            </AtlasButton>
+            <AtlasButton
+              theme={theme}
+              skin="secondary"
+              icon="dice"
+              iconSize={15}
+              onClick={() => onReplayCampaignSeed(parsedSeed())}
+              title="Main semula dengan kod ini"
+              className="min-h-[40px] sm:min-h-[36px] !px-3"
+            >
+              <RotateCcw className="w-3.5 h-3.5 hidden" />
+              <span>Main Kod</span>
+            </AtlasButton>
           </div>
         </>
       )}
@@ -619,8 +568,8 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             className="absolute inset-0"
             style={{
               background: isBiusTheme
-                ? 'linear-gradient(90deg, rgba(6,16,30,0.88) 0%, rgba(6,16,30,0.72) 44%, rgba(6,16,30,0.22) 66%, rgba(6,16,30,0.04) 100%)'
-                : 'linear-gradient(90deg, rgba(244,240,231,0.88) 0%, rgba(244,240,231,0.68) 43%, rgba(244,240,231,0.16) 65%, rgba(244,240,231,0.0) 100%)',
+                ? 'linear-gradient(90deg, rgba(6,16,30,0.86) 0%, rgba(6,16,30,0.68) 42%, rgba(6,16,30,0.18) 64%, rgba(6,16,30,0.02) 100%)'
+                : 'linear-gradient(90deg, rgba(244,240,231,0.84) 0%, rgba(244,240,231,0.62) 41%, rgba(244,240,231,0.12) 63%, rgba(244,240,231,0.0) 100%)',
             }}
           />
         )}
@@ -705,13 +654,13 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           }}
         >
           <div className="w-full max-w-md mx-auto pt-12">
-            {renderLogo('w-[86%] max-w-[320px]')}
+            {renderLogo('w-[84%] max-w-[300px]')}
           </div>
 
           {/* Open breathing space over the central blue-roofed clinic + staff/mechas illustration */}
-          <div className="min-h-[120px] flex-1" aria-hidden="true" />
+          <div className="min-h-[140px] flex-1" aria-hidden="true" />
 
-          <div className="w-full max-w-md mx-auto space-y-3">
+          <div className="w-full max-w-md mx-auto space-y-2.5">
             <div
               role="group"
               aria-label="Pilih Mod Permainan"
@@ -723,30 +672,26 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             </div>
 
             {renderSelectedModeTray()}
-
-            <div className="text-[11px] text-center text-white/85 drop-shadow-[0_1px_2px_rgba(0,0,0,0.6)]">
-              Simulasi luar talian sepenuhnya · Klinik Kesihatan Bandar Kangar
-            </div>
           </div>
         </main>
       ) : (
-        /* Wide 16:9 Desktop & 4:3 Tablet Composition: Cropped Logo + 3 Equal Mode Cards + Contextual Panel beside the clinic artwork */
+        /* Wide 16:9 Desktop & 4:3 Tablet Composition: Cropped Logo + 3 Equal Mode Cards + Compact Action Tray beside the clinic artwork */
         <main
           className="relative z-10 flex-1 flex items-center"
           style={{
             paddingTop: 'max(1.25rem, env(safe-area-inset-top))',
-            paddingBottom: 'max(1.25rem, env(safe-area-inset-bottom))',
-            paddingLeft: 'max(1.75rem, env(safe-area-inset-left))',
-            paddingRight: 'max(1.75rem, env(safe-area-inset-right))',
+            paddingBottom: 'max(1.5rem, env(safe-area-inset-bottom))',
+            paddingLeft: 'max(2rem, env(safe-area-inset-left))',
+            paddingRight: 'max(2rem, env(safe-area-inset-right))',
           }}
         >
           <div className="w-full max-w-[1440px] mx-auto">
             <section
               className={`${
-                composition === 'tablet4x3' ? 'w-full max-w-[600px]' : 'w-full max-w-[680px]'
-              } flex flex-col gap-3.5`}
+                composition === 'tablet4x3' ? 'w-full max-w-[580px]' : 'w-full max-w-[640px]'
+              } flex flex-col gap-3`}
             >
-              {renderLogo(composition === 'tablet4x3' ? 'w-full max-w-[350px]' : 'w-full max-w-[410px]')}
+              {renderLogo(composition === 'tablet4x3' ? 'w-full max-w-[340px]' : 'w-full max-w-[390px]')}
 
               {/* Three Main Mode Buttons in Exact Order: Classic, BIUS!, Survive The Week */}
               <div
@@ -763,27 +708,6 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             </section>
           </div>
         </main>
-      )}
-
-      {/* Subtle footer bar on wide/tablet */}
-      {!isPortrait && (
-        <footer
-          className={`relative z-10 px-6 py-2.5 text-xs flex flex-wrap items-center justify-between gap-4 border-t backdrop-blur-xs ${
-            isBiusTheme
-              ? 'bg-[#071323]/78 border-[#1B4266] text-[#A4C4DF]'
-              : 'bg-[#12202C]/72 border-white/15 text-[#EDF2F7]'
-          }`}
-          style={{
-            paddingBottom: 'max(0.625rem, env(safe-area-inset-bottom))',
-            paddingLeft: 'max(1.5rem, env(safe-area-inset-left))',
-            paddingRight: 'max(1.5rem, env(safe-area-inset-right))',
-          }}
-        >
-          <div>
-            Kawalan: Seret klik kanan / WASD untuk gerak peta · Roda tetikus untuk zum · R untuk putar perabot · Space untuk jeda
-          </div>
-          <div>Simulasi luar talian sepenuhnya</div>
-        </footer>
       )}
     </div>
   );
