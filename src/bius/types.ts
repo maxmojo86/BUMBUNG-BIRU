@@ -185,14 +185,44 @@ export interface TileThreatInfo {
   hazardTag?: string;
 }
 
+export interface CivilianEvacuationPlan {
+  civilianId: string;
+  reachable: boolean;
+  path: Array<{ x: number; y: number }>;
+  nextStep: { x: number; y: number } | null;
+  blockedAt: { x: number; y: number } | null;
+  blockedReasonBm: string | null;
+}
+
+export interface ProjectedCivilianMove {
+  civilianId: string;
+  label: string;
+  from: { x: number; y: number };
+  to: { x: number; y: number };
+  movedSteps: number;
+  evacuated: boolean;
+  blockedReasonBm: string | null;
+}
+
+export interface CivilianWalkEvent {
+  seq: number;
+  civilianId: string;
+  label: string;
+  path: Array<{ x: number; y: number }>;
+  evacuated: boolean;
+}
+
 export interface TacticalForecast {
   steps: ForecastStep[];
   threatMap: Record<string, TileThreatInfo>;
   projectedBuildingsIntact: number;
   projectedTotalBuildings: number;
   projectedCiviliansSafe: number;
+  projectedEvacuatedCount: number;
   projectedSwarmCount: number;
   reopenedPathCount: number;
+  civilianRoutes: Record<string, CivilianEvacuationPlan>;
+  projectedCivilianMoves: ProjectedCivilianMove[];
 }
 
 export interface TacticalAnimEvent {
@@ -268,6 +298,8 @@ export interface TacticalOperationState {
   // Deterministic animation event log (renderer binds frames 3/4/5-6/7-8 cleanly without affecting rules)
   animEventSeq?: number;
   lastAnimEvent?: TacticalAnimEvent | null;
+  civilianWalkSeq?: number;
+  recentCivilianWalks?: CivilianWalkEvent[];
   kaijuDefeated?: boolean;
   // Assigned on confirmed deployment and retained across retries and save/resume
   musicSet?: BiusMusicSet;

@@ -20,7 +20,7 @@ import {
   getDayNameBm,
 } from '../bius/campaign';
 import { formatGameClock, TARGET_COMPLETED_VISITS, TICKS_PER_GAME_MINUTE } from '../sim/data';
-import { getCompletedCount, getWaitingCount } from '../sim/engine';
+import { computeProjectedPkdGrant, getCompletedCount, getWaitingCount } from '../sim/engine';
 import { normalizeMalayDisplayText } from '../sim/locale';
 import { SimSpeed, SimState } from '../sim/types';
 import { TutorialUiHighlight } from '../sim/classicTutorial';
@@ -83,7 +83,9 @@ export const TopHud: React.FC<TopHudProps> = ({
   );
   const isRaining = state.weather.rainIntensity > 0.1;
   const hasFloodedTiles = state.tiles.some((t) => t.flooded);
-  const isClassicTutorial = Boolean(state.tutorialMode);
+  const projectedGrant = computeProjectedPkdGrant(state);
+  const projectedClosingBonusRm = projectedGrant.paid ? 0 : projectedGrant.totalProjectedRm;
+  const visitFeeRm = state.economy?.visitOperationFeeRm ?? 90;
 
   const camp = state.campaign?.active ? state.campaign : null;
   const clockText = camp
@@ -215,13 +217,67 @@ export const TopHud: React.FC<TopHudProps> = ({
 
         {/* Center: Clean Unboxed Tabular Metrics */}
         <div className="hidden md:flex items-center gap-3 text-xs min-w-0">
-          <div title="Baki Tunai" className="flex items-baseline gap-1 whitespace-nowrap">
+          <div
+            title={`Baki Tunai semasa (Bayaran Operasi PKD +RM ${visitFeeRm} setiap lawatan selesai)`}
+            className="flex items-baseline gap-1 whitespace-nowrap"
+          >
+            <span className={`hidden xl:inline ${pal.mutedText}`}>Tunai</span>
             <span
               className={`font-mono text-sm font-bold tabular-nums ${
                 state.cash < 0 ? pal.dangerText : state.cash < 500 ? pal.warnText : ''
               }`}
             >
               RM {state.cash.toLocaleString('en-MY')}
+            </span>
+          </div>
+
+          <span className="opacity-35" aria-hidden="true">·</span>
+
+          <button
+            type="button"
+            onClick={onOpenBiusDrawer}
+            title="Lebihan Operasi bergulir 60 minit (hasil operasi nyata tolak kos berulang; perbelanjaan peluasan dikecualikan)"
+            className="flex items-baseline gap-1 whitespace-nowrap cursor-pointer hover:opacity-85 focus-visible:outline-2 focus-visible:outline-offset-2 rounded"
+          >
+            <span className={pal.mutedText}>Lebihan</span>
+            <span
+              className={`font-mono text-sm font-semibold tabular-nums ${
+                state.bius.rollingSurplusPerMin >= state.bius.thresholdRmPerMin
+                  ? pal.positiveText
+                  : state.bius.rollingSurplusPerMin > 0
+                    ? pal.positiveText
+                    : state.bius.rollingSurplusPerMin < 0
+                      ? pal.dangerText
+                      : ''
+              }`}
+            >
+              {state.bius.rollingSurplusPerMin >= 0 ? '+' : ''}RM {state.bius.rollingSurplusPerMin.toFixed(1)}/m
+            </span>
+            {state.bius.qualified && !state.bius.facilityUnlocked && (
+              <Shield className={`w-3.5 h-3.5 self-center ${pal.accentText}`} />
+            )}
+            {state.bius.facilityUnlocked && (
+              <Shield className={`w-3.5 h-3.5 self-center ${pal.positiveText}`} />
+            )}
+          </button>
+
+          <span className="opacity-35 hidden xl:inline" aria-hidden="true">·</span>
+
+          <div
+            title={
+              projectedGrant.paid
+                ? `Bonus tamat syif telah dibayar (RM ${state.economy.grantEarnedRm})`
+                : `Anggaran bonus masa tunggu tamat syif (+RM ${state.economy.grantWaitBonusRm} jika >= ${state.economy.grantWaitMinVisits} lawatan & median < 25 min)`
+            }
+            className="hidden xl:flex items-baseline gap-1 whitespace-nowrap"
+          >
+            <span className={pal.mutedText}>Bonus</span>
+            <span
+              className={`font-mono text-sm font-semibold tabular-nums ${
+                projectedClosingBonusRm > 0 ? pal.positiveText : pal.mutedText
+              }`}
+            >
+              +RM {projectedClosingBonusRm}
             </span>
           </div>
 
@@ -265,37 +321,6 @@ export const TopHud: React.FC<TopHudProps> = ({
                   {camp.districtConditionPct}%/{camp.clinicIntegrityPct}%
                 </span>
               </div>
-            </>
-          )}
-
-          {!isClassicTutorial && (
-            <>
-              <span className="opacity-35 hidden xl:inline" aria-hidden="true">·</span>
-              <button
-                type="button"
-                onClick={onOpenBiusDrawer}
-                title="Lebihan Operasi / Minit (Syarat Unit BIUS)"
-                className="hidden xl:flex items-baseline gap-1 whitespace-nowrap cursor-pointer hover:opacity-85 focus-visible:outline-2 focus-visible:outline-offset-2 rounded"
-              >
-                <span className={pal.mutedText}>Lebihan</span>
-                <span
-                  className={`font-mono text-sm font-semibold tabular-nums ${
-                    state.bius.rollingSurplusPerMin >= state.bius.thresholdRmPerMin
-                      ? pal.positiveText
-                      : state.bius.rollingSurplusPerMin < 0
-                        ? pal.dangerText
-                        : ''
-                  }`}
-                >
-                  RM {state.bius.rollingSurplusPerMin.toFixed(1)}/m
-                </span>
-                {state.bius.qualified && !state.bius.facilityUnlocked && (
-                  <Shield className={`w-3.5 h-3.5 self-center ${pal.accentText}`} />
-                )}
-                {state.bius.facilityUnlocked && (
-                  <Shield className={`w-3.5 h-3.5 self-center ${pal.positiveText}`} />
-                )}
-              </button>
             </>
           )}
 
@@ -482,11 +507,18 @@ export const TopHud: React.FC<TopHudProps> = ({
                       : 'bg-[#F2F6FB] border-[#BACCE4] text-[#183868]'
               }`}
             >
-              <div className="flex items-center gap-2 min-w-0">
-                {alert.actionType === 'dispatch_mop' && <Droplets className="w-3.5 h-3.5 shrink-0" />}
-                <span className="font-semibold truncate" title={normalizeMalayDisplayText(alert.detail)}>
-                  {normalizeMalayDisplayText(alert.title)}
-                </span>
+              <div className="flex items-start gap-2 min-w-0">
+                {alert.actionType === 'dispatch_mop' && <Droplets className="w-3.5 h-3.5 shrink-0 mt-0.5" />}
+                <div className="min-w-0">
+                  <div className="font-semibold truncate" title={normalizeMalayDisplayText(alert.detail)}>
+                    {normalizeMalayDisplayText(alert.title)}
+                  </div>
+                  {alert.severity === 'info' && alert.title.includes('Bayaran Operasi PKD') && (
+                    <div className="text-[11px] opacity-85 leading-snug mt-0.5">
+                      {normalizeMalayDisplayText(alert.detail)}
+                    </div>
+                  )}
+                </div>
               </div>
               <div className="flex items-center gap-1.5 shrink-0">
                 {alert.actionType === 'dispatch_mop' && hasFloodedTiles && (

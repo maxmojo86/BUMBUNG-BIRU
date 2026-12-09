@@ -274,7 +274,11 @@ export const ShiftReportModal: React.FC<ShiftReportModalProps> = ({
                   <span className="font-mono tabular-nums">-RM {report.spendingByCategory.overhead}</span>
                 </div>
                 <div className="flex justify-between py-1 border-b border-[#EAE5D8] text-[#1F6E61] font-medium">
-                  <span>Geran Prestasi PKD</span>
+                  <span>Bayaran Operasi PKD</span>
+                  <span className="font-mono tabular-nums">+RM {report.visitOperationEarnedRm}</span>
+                </div>
+                <div className="flex justify-between py-1 border-b border-[#EAE5D8] text-[#1F6E61] font-medium">
+                  <span>Bonus Prestasi PKD (Tamat Syif)</span>
                   <span className="font-mono tabular-nums">+RM {report.grantEarnedRm}</span>
                 </div>
                 {report.contractEarnedRm > 0 && (

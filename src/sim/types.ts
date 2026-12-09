@@ -250,6 +250,7 @@ export interface Patient {
   contractBatchId?: string | null;
   contractCounted?: boolean;
   boughtVending?: boolean;
+  visitFeePaid?: boolean;
 }
 
 export type LedgerCategory =
@@ -362,7 +363,11 @@ export interface ScreeningContractState {
 }
 
 export interface EconomyState {
-  grantPerVisitRm: number;
+  visitOperationFeeRm: number;
+  visitOperationPaidCount: number;
+  visitOperationEarnedRm: number;
+  firstVisitPayoutNotified?: boolean;
+  grantPerVisitRm: number; // Legacy closing per-visit rate for pre-update unpaid completed visits
   grantWaitBonusRm: number;
   grantWaitMinVisits: number;
   grantPaid: boolean;
@@ -476,6 +481,7 @@ export interface ShiftReport {
   remainingCash: number;
   totalSpent: number;
   totalIncome: number;
+  visitOperationEarnedRm: number;
   grantEarnedRm: number;
   contractEarnedRm: number;
   vendingEarnedRm: number;

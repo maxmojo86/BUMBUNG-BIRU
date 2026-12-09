@@ -1,5 +1,9 @@
 import { SavePayload, SimState } from './types';
-import { createDefaultEconomyState, initFixtureStockFields } from './upgrades';
+import {
+  createDefaultEconomyState,
+  initFixtureStockFields,
+  VISIT_OPERATION_FEE_RM,
+} from './upgrades';
 import { createDefaultBiusState } from '../bius/economy';
 import { getBiusMusicSetForDeploymentOrder } from '../audio/musicRouting';
 import { getDefaultPatientMaladies } from '../render/cosmetics';
@@ -30,6 +34,19 @@ function hydrateLegacySaveState(s: SimState): SimState {
     // If loading an already-ended legacy shift, mark grantPaid so reload never injects duplicate money
     if (s.shiftEnded) {
       s.economy.grantPaid = true;
+    }
+  } else {
+    if (typeof s.economy.visitOperationFeeRm !== 'number') {
+      s.economy.visitOperationFeeRm = VISIT_OPERATION_FEE_RM;
+    }
+    if (typeof s.economy.visitOperationPaidCount !== 'number') {
+      s.economy.visitOperationPaidCount = 0;
+    }
+    if (typeof s.economy.visitOperationEarnedRm !== 'number') {
+      s.economy.visitOperationEarnedRm = 0;
+    }
+    if (typeof s.economy.firstVisitPayoutNotified !== 'boolean') {
+      s.economy.firstVisitPayoutNotified = s.economy.visitOperationPaidCount > 0;
     }
   }
   if (!s.bius) {
@@ -92,6 +109,11 @@ function hydrateLegacySaveState(s: SimState): SimState {
     }
     if (p.treatmentNotice === undefined) {
       p.treatmentNotice = p.maladies.length >= 2 ? 'Rawatan berperingkat' : null;
+    }
+    if (p.visitFeePaid === undefined) {
+      // Pre-update completed visits remain false so shift closing honours the legacy grant rate;
+      // future visits completed after reload will pay Bayaran Operasi PKD once and set this true.
+      p.visitFeePaid = false;
     }
   }
   for (const fix of s.fixtures) {

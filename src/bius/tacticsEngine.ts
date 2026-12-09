@@ -3,11 +3,14 @@ import { MONSTER_DOSSIER_BY_ID } from './dossier';
 import {
   BiusOperationId,
   CampaignIncident,
+  CivilianEvacuationPlan,
+  CivilianWalkEvent,
   CoverageGapPreview,
   ForecastDisplacement,
   ForecastStep,
   KaijuId,
   KaijuIntent,
+  ProjectedCivilianMove,
   TacticalAnimEvent,
   TacticalCivilian,
   TacticalForecast,
@@ -2452,11 +2455,52 @@ function resolveEnemyIntentsInPlace(op: TacticalOperationState): {
 
 export function computeTurnForecast(op: TacticalOperationState): TacticalForecast {
   const clone: TacticalOperationState = JSON.parse(JSON.stringify(op));
+
+  // Match endTacticalRound's pre-intent hazard expiry so forecast agrees with committed resolution
+  for (const t of clone.tiles) {
+    if ((t.acidTurns ?? 0) > 0) {
+      t.acidTurns = Math.max(0, (t.acidTurns ?? 0) - 1);
+    }
+    if (clone.kaiju.id === 'asthma') {
+      t.smog = false;
+    }
+  }
+
   const { steps, threatMap } = resolveEnemyIntentsInPlace(clone);
+
+  // Live current-board routes for visual preview & escort planning
+  const civilianRoutes: Record<string, CivilianEvacuationPlan> = {};
+  for (const civ of op.civilians) {
+    if (!civ.evacuated && civ.hp > 0) {
+      civilianRoutes[civ.id] = findCivilianEvacuationRoute(op, civ);
+    }
+  }
+
+  // Simulate post-enemy-intent automatic civilian step identically to endTacticalRound
+  const projectedCivilianMoves: ProjectedCivilianMove[] = [];
+  const isTutorial = clone.operationId === 'op_tutorial_bius';
+  const ncdMode = isNcdOperation(clone);
+  if (!ncdMode || isTutorial) {
+    for (const civ of clone.civilians) {
+      if (civ.evacuated || civ.hp <= 0) continue;
+      const from = { x: civ.x, y: civ.y };
+      const moveRes = stepCivilianAlongEvacuationRoute(clone, civ, 1, false);
+      projectedCivilianMoves.push({
+        civilianId: civ.id,
+        label: civ.label,
+        from,
+        to: { x: civ.x, y: civ.y },
+        movedSteps: moveRes.movedSteps,
+        evacuated: moveRes.evacuated,
+        blockedReasonBm: moveRes.blockedReasonBm,
+      });
+    }
+  }
 
   const buildingTiles = clone.tiles.filter((t) => t.buildingMaxHp && t.buildingMaxHp > 0);
   const projectedBuildingsIntact = buildingTiles.filter((t) => (t.buildingHp ?? 0) > 0).length;
   const projectedCiviliansSafe = clone.civilians.filter((c) => c.evacuated || c.hp > 0).length;
+  const projectedEvacuatedCount = clone.evacuatedCount;
   const projectedSwarmCount = clone.tiles.filter((t) => t.swarm || t.flooded).length;
   const reopenedPathCount = clone.tiles.filter(
     (t) =>
@@ -2473,8 +2517,11 @@ export function computeTurnForecast(op: TacticalOperationState): TacticalForecas
     projectedBuildingsIntact,
     projectedTotalBuildings: buildingTiles.length,
     projectedCiviliansSafe,
+    projectedEvacuatedCount,
     projectedSwarmCount,
     reopenedPathCount,
+    civilianRoutes,
+    projectedCivilianMoves,
   };
 }
 
@@ -2517,59 +2564,352 @@ export function undoTacticalUnitMove(
   return { ok: true, message: `Pergerakan ${unit.name} dibatalkan.` };
 }
 
-function advanceCivilianTowardPickup(
+const EVAC_DIR_ORDER: readonly Direction[] = ['E', 'S', 'W', 'N'];
+
+export function isSafePickupTile(
   op: TacticalOperationState,
-  civ: TacticalCivilian,
-  maxSteps: number
+  x: number,
+  y: number,
+  ignoreCivId?: string
 ): boolean {
-  if (civ.evacuated || civ.hp <= 0) return false;
+  const tile = getTacticalTile(op, x, y);
+  if (!tile || tile.terrain !== 'pickup_zone') return false;
+  return isTilePassableForCivilian(op, x, y, ignoreCivId);
+}
+
+function isPermanentWallForCivilian(tile: TacticalTile): boolean {
+  return (
+    tile.terrain === 'longkang' ||
+    tile.terrain === 'shophouse' ||
+    tile.terrain === 'clinic_roof' ||
+    tile.terrain === 'hall_roof' ||
+    tile.terrain === 'market_roof' ||
+    tile.terrain === 'residential'
+  );
+}
+
+function describeCivilianTileBlockerBm(
+  op: TacticalOperationState,
+  x: number,
+  y: number,
+  ignoreCivId?: string
+): string | null {
+  const tile = getTacticalTile(op, x, y);
+  if (!tile) return null;
+  if (tile.debris) return 'runtuhan';
+  if (tile.swarm) return 'kawanan nyamuk';
+  if (tile.flooded) return 'air banjir';
+  if ((tile.acidTurns ?? 0) > 0) return 'lopak asid';
+  if (tile.crystalWall) return 'dinding kristal';
+  if (tile.crystalCache) return 'himpunan kristal';
+  if (tile.tetherAnchor) return 'tambatan toksin';
+  if (tile.broken) return 'jalan retak';
+  if (tile.barrierHp > 0) return 'penghalang sementara';
+  if (tile.serpentSegment) return 'segmen ular plak';
+  if (isKaijuTile(op, x, y)) return 'raksasa';
+  const blockingUnit = op.units.find((u) => u.hp > 0 && u.x === x && u.y === y);
+  if (blockingUnit) return blockingUnit.name;
+  const blockingCiv = op.civilians.find(
+    (c) => !c.evacuated && c.hp > 0 && c.id !== ignoreCivId && c.x === x && c.y === y
+  );
+  if (blockingCiv) return blockingCiv.label;
+  return null;
+}
+
+function diagnoseCivilianRouteBlocker(
+  op: TacticalOperationState,
+  civ: TacticalCivilian
+): { blockedAt: { x: number; y: number } | null; blockedReasonBm: string } {
   const pickups = op.tiles.filter((t) => t.terrain === 'pickup_zone');
-  if (pickups.length === 0) return false;
+  if (pickups.length === 0) {
+    return { blockedAt: null, blockedReasonBm: 'Tiada Zon Selamat yang boleh dicapai.' };
+  }
 
-  for (let step = 0; step < maxSteps; step++) {
-    const curTile = getTacticalTile(op, civ.x, civ.y);
-    if (curTile && curTile.terrain === 'pickup_zone' && !curTile.swarm && !curTile.flooded) {
-      civ.evacuated = true;
-      op.evacuatedCount++;
-      return true;
-    }
+  // Dijkstra over non-permanent-wall tiles: passable costs 1, temporary obstacles cost 100.
+  // This finds the most direct blocked route and pinpoints the exact first obstacle & coordinate.
+  const startKey = tileKey(civ.x, civ.y);
+  const costMap = new Map<string, number>([[startKey, 0]]);
+  const parentMap = new Map<string, string>();
+  const posMap = new Map<string, { x: number; y: number }>([[startKey, { x: civ.x, y: civ.y }]]);
+  const open: Array<{ x: number; y: number; key: string; cost: number }> = [
+    { x: civ.x, y: civ.y, key: startKey, cost: 0 },
+  ];
 
-    const sortedPickups = [...pickups].sort(
-      (a, b) =>
-        (a.swarm || a.flooded ? 10 : 0) +
-        Math.abs(a.x - civ.x) +
-        Math.abs(a.y - civ.y) -
-        ((b.swarm || b.flooded ? 10 : 0) + Math.abs(b.x - civ.x) + Math.abs(b.y - civ.y))
-    );
-    const goal = sortedPickups[0];
+  while (open.length > 0) {
+    open.sort((a, b) => a.cost - b.cost || a.y - b.y || a.x - b.x);
+    const cur = open.shift()!;
+    if (cur.cost > (costMap.get(cur.key) ?? Infinity)) continue;
 
-    let bestMove: { x: number; y: number; score: number } | null = null;
-    const curDist = Math.abs(goal.x - civ.x) + Math.abs(goal.y - civ.y);
-
-    for (const d of ['S', 'W', 'E', 'N'] as Direction[]) {
-      const nx = civ.x + DIR_DELTAS[d].dx;
-      const ny = civ.y + DIR_DELTAS[d].dy;
-      if (!isTilePassableForCivilian(op, nx, ny, civ.id)) continue;
-      const dist = Math.abs(goal.x - nx) + Math.abs(goal.y - ny);
-      const t = getTacticalTile(op, nx, ny)!;
-      const bonus = t.coordinated ? -0.3 : 0;
-      const score = dist + bonus;
-      if (dist <= curDist && (!bestMove || score < bestMove.score)) {
-        bestMove = { x: nx, y: ny, score };
+    for (const d of EVAC_DIR_ORDER) {
+      const nx = cur.x + DIR_DELTAS[d].dx;
+      const ny = cur.y + DIR_DELTAS[d].dy;
+      const tile = getTacticalTile(op, nx, ny);
+      if (!tile || isPermanentWallForCivilian(tile)) continue;
+      const stepCost = isTilePassableForCivilian(op, nx, ny, civ.id) ? 1 : 100;
+      const nextCost = cur.cost + stepCost;
+      const nk = tileKey(nx, ny);
+      if (nextCost < (costMap.get(nk) ?? Infinity)) {
+        costMap.set(nk, nextCost);
+        parentMap.set(nk, cur.key);
+        posMap.set(nk, { x: nx, y: ny });
+        open.push({ x: nx, y: ny, key: nk, cost: nextCost });
       }
     }
-    if (!bestMove) break;
-    civ.x = bestMove.x;
-    civ.y = bestMove.y;
+  }
 
-    const landed = getTacticalTile(op, civ.x, civ.y);
-    if (landed && landed.terrain === 'pickup_zone' && !landed.swarm && !landed.flooded) {
-      civ.evacuated = true;
-      op.evacuatedCount++;
-      return true;
+  let bestGoalKey: string | null = null;
+  let bestGoalCost = Infinity;
+  let bestGoalY = Infinity;
+  let bestGoalX = Infinity;
+  for (const p of pickups) {
+    const k = tileKey(p.x, p.y);
+    const c = costMap.get(k);
+    if (c === undefined) continue;
+    if (
+      c < bestGoalCost ||
+      (c === bestGoalCost && (p.y < bestGoalY || (p.y === bestGoalY && p.x < bestGoalX)))
+    ) {
+      bestGoalCost = c;
+      bestGoalKey = k;
+      bestGoalY = p.y;
+      bestGoalX = p.x;
     }
   }
-  return false;
+
+  if (!bestGoalKey) {
+    return { blockedAt: null, blockedReasonBm: 'Tiada Zon Selamat yang boleh dicapai.' };
+  }
+
+  const fullPath: Array<{ x: number; y: number }> = [];
+  let cursor: string | undefined = bestGoalKey;
+  while (cursor) {
+    const pos = posMap.get(cursor);
+    if (pos) fullPath.push(pos);
+    if (cursor === startKey) break;
+    cursor = parentMap.get(cursor);
+  }
+  fullPath.reverse();
+
+  // Locate the first obstructed tile along the blocked route (skip start unless pickup itself is blocked)
+  for (let i = 1; i < fullPath.length; i++) {
+    const pt = fullPath[i];
+    if (!isTilePassableForCivilian(op, pt.x, pt.y, civ.id)) {
+      const reason = describeCivilianTileBlockerBm(op, pt.x, pt.y, civ.id) ?? 'halangan';
+      return {
+        blockedAt: pt,
+        blockedReasonBm: `Laluan ke Zon Selamat tersekat oleh ${reason} di (${pt.x},${pt.y}).`,
+      };
+    }
+  }
+
+  return {
+    blockedAt: { x: civ.x, y: civ.y },
+    blockedReasonBm: `Laluan ke Zon Selamat tersekat di (${civ.x},${civ.y}).`,
+  };
+}
+
+export function findCivilianEvacuationRoute(
+  op: TacticalOperationState,
+  civ: TacticalCivilian
+): CivilianEvacuationPlan {
+  if (civ.evacuated || civ.hp <= 0) {
+    return {
+      civilianId: civ.id,
+      reachable: false,
+      path: [],
+      nextStep: null,
+      blockedAt: null,
+      blockedReasonBm: null,
+    };
+  }
+
+  if (isSafePickupTile(op, civ.x, civ.y, civ.id)) {
+    return {
+      civilianId: civ.id,
+      reachable: true,
+      path: [{ x: civ.x, y: civ.y }],
+      nextStep: null,
+      blockedAt: null,
+      blockedReasonBm: null,
+    };
+  }
+
+  // Deterministic shortest-path BFS using exact civilian passability rules.
+  // Allows detours that temporarily step farther from the exit to route around obstacles or units.
+  const startKey = tileKey(civ.x, civ.y);
+  const distMap = new Map<string, number>([[startKey, 0]]);
+  const coordScoreMap = new Map<string, number>([[startKey, 0]]);
+  const parentMap = new Map<string, string>();
+  const posMap = new Map<string, { x: number; y: number }>([[startKey, { x: civ.x, y: civ.y }]]);
+  const queue: Array<{ x: number; y: number; key: string; dist: number }> = [
+    { x: civ.x, y: civ.y, key: startKey, dist: 0 },
+  ];
+
+  const reachableGoals: Array<{ x: number; y: number; key: string; dist: number; coordScore: number }> = [];
+  let minGoalDist = Infinity;
+
+  while (queue.length > 0) {
+    const cur = queue.shift()!;
+    if (cur.dist > minGoalDist) break;
+    const curCoordScore = coordScoreMap.get(cur.key) ?? 0;
+
+    if (cur.dist > 0 && isSafePickupTile(op, cur.x, cur.y, civ.id)) {
+      minGoalDist = cur.dist;
+      reachableGoals.push({
+        x: cur.x,
+        y: cur.y,
+        key: cur.key,
+        dist: cur.dist,
+        coordScore: curCoordScore,
+      });
+      continue;
+    }
+
+    for (const d of EVAC_DIR_ORDER) {
+      const nx = cur.x + DIR_DELTAS[d].dx;
+      const ny = cur.y + DIR_DELTAS[d].dy;
+      if (!isTilePassableForCivilian(op, nx, ny, civ.id)) continue;
+      const nk = tileKey(nx, ny);
+      const nextDist = cur.dist + 1;
+      const tile = getTacticalTile(op, nx, ny)!;
+      const nextCoordScore = curCoordScore + (tile.coordinated ? 1 : 0);
+      const prevDist = distMap.get(nk);
+
+      if (prevDist === undefined) {
+        distMap.set(nk, nextDist);
+        coordScoreMap.set(nk, nextCoordScore);
+        parentMap.set(nk, cur.key);
+        posMap.set(nk, { x: nx, y: ny });
+        queue.push({ x: nx, y: ny, key: nk, dist: nextDist });
+      } else if (prevDist === nextDist && nextCoordScore > (coordScoreMap.get(nk) ?? -1)) {
+        coordScoreMap.set(nk, nextCoordScore);
+        parentMap.set(nk, cur.key);
+      }
+    }
+  }
+
+  if (reachableGoals.length === 0) {
+    const diag = diagnoseCivilianRouteBlocker(op, civ);
+    return {
+      civilianId: civ.id,
+      reachable: false,
+      path: [{ x: civ.x, y: civ.y }],
+      nextStep: null,
+      blockedAt: diag.blockedAt,
+      blockedReasonBm: diag.blockedReasonBm,
+    };
+  }
+
+  // Deterministic tie-breaking among shortest safe pickups: highest coordinated score, then smallest y, then smallest x
+  reachableGoals.sort(
+    (a, b) => a.dist - b.dist || b.coordScore - a.coordScore || a.y - b.y || a.x - b.x
+  );
+  const chosenGoal = reachableGoals[0];
+  const path: Array<{ x: number; y: number }> = [];
+  let cursor: string | undefined = chosenGoal.key;
+  while (cursor) {
+    const pos = posMap.get(cursor);
+    if (pos) path.push(pos);
+    if (cursor === startKey) break;
+    cursor = parentMap.get(cursor);
+  }
+  path.reverse();
+
+  return {
+    civilianId: civ.id,
+    reachable: true,
+    path,
+    nextStep: path.length >= 2 ? path[1] : null,
+    blockedAt: null,
+    blockedReasonBm: null,
+  };
+}
+
+function recordCivilianWalkEvent(
+  op: TacticalOperationState,
+  civ: TacticalCivilian,
+  path: Array<{ x: number; y: number }>,
+  evacuated: boolean
+): void {
+  if (path.length < 2 && !evacuated) return;
+  op.civilianWalkSeq = (op.civilianWalkSeq ?? 0) + 1;
+  if (!Array.isArray(op.recentCivilianWalks)) {
+    op.recentCivilianWalks = [];
+  }
+  const ev: CivilianWalkEvent = {
+    seq: op.civilianWalkSeq,
+    civilianId: civ.id,
+    label: civ.label,
+    path: path.map((p) => ({ x: p.x, y: p.y })),
+    evacuated,
+  };
+  op.recentCivilianWalks.push(ev);
+  if (op.recentCivilianWalks.length > 10) {
+    op.recentCivilianWalks = op.recentCivilianWalks.slice(-10);
+  }
+}
+
+export interface CivilianEvacStepResult {
+  movedSteps: number;
+  path: Array<{ x: number; y: number }>;
+  evacuated: boolean;
+  blockedReasonBm: string | null;
+}
+
+export function stepCivilianAlongEvacuationRoute(
+  op: TacticalOperationState,
+  civ: TacticalCivilian,
+  maxSteps: number,
+  recordWalk = true
+): CivilianEvacStepResult {
+  if (civ.evacuated || civ.hp <= 0) {
+    return { movedSteps: 0, path: [], evacuated: false, blockedReasonBm: null };
+  }
+
+  // Already standing on a safe pickup zone -> evacuate strictly once
+  if (isSafePickupTile(op, civ.x, civ.y, civ.id)) {
+    const pos = { x: civ.x, y: civ.y };
+    if (!civ.evacuated) {
+      civ.evacuated = true;
+      op.evacuatedCount++;
+    }
+    if (recordWalk) recordCivilianWalkEvent(op, civ, [pos], true);
+    return { movedSteps: 0, path: [pos], evacuated: true, blockedReasonBm: null };
+  }
+
+  const plan = findCivilianEvacuationRoute(op, civ);
+  if (!plan.reachable || plan.path.length < 2) {
+    return {
+      movedSteps: 0,
+      path: [{ x: civ.x, y: civ.y }],
+      evacuated: false,
+      blockedReasonBm: plan.blockedReasonBm,
+    };
+  }
+
+  const stepsToMove = Math.min(maxSteps, plan.path.length - 1);
+  const walkPath = plan.path.slice(0, stepsToMove + 1);
+  const dest = walkPath[walkPath.length - 1];
+  civ.x = dest.x;
+  civ.y = dest.y;
+
+  let evacuated = false;
+  if (isSafePickupTile(op, civ.x, civ.y, civ.id) && !civ.evacuated) {
+    civ.evacuated = true;
+    op.evacuatedCount++;
+    evacuated = true;
+  }
+
+  if (recordWalk) {
+    recordCivilianWalkEvent(op, civ, walkPath, evacuated);
+  }
+
+  return {
+    movedSteps: stepsToMove,
+    path: walkPath,
+    evacuated,
+    blockedReasonBm: null,
+  };
 }
 
 export function performTacticalAction(
@@ -2640,11 +2980,22 @@ export function performTacticalAction(
     const ally = op.units.find((u) => u.hp > 0 && u.id !== unit.id && u.x === targetX && u.y === targetY);
 
     if (civ) {
+      // Check route BEFORE consuming Aina's action so a blocked escort leaves her able to act!
+      const plan = findCivilianEvacuationRoute(op, civ);
+      if (!plan.reachable) {
+        return {
+          ok: false,
+          message:
+            plan.blockedReasonBm ??
+            `Laluan pemindahan ${civ.label} ke Zon Selamat tersekat.`,
+        };
+      }
       civ.hp = Math.min(civ.maxHp, civ.hp + 1);
-      const evacuated = advanceCivilianTowardPickup(op, civ, 2);
-      message = evacuated
-        ? `${unit.name} mengiringi ${civ.label} hingga selamat dipindahkan!`
-        : `${unit.name} mengiringi ${civ.label} ke petak (${civ.x}, ${civ.y}).`;
+      const stepRes = stepCivilianAlongEvacuationRoute(op, civ, 2, true);
+      const routeArrow = stepRes.path.map((p) => `(${p.x},${p.y})`).join(' → ');
+      message = stepRes.evacuated
+        ? `${unit.name} mengiringi ${civ.label} ${stepRes.movedSteps} langkah (${routeArrow}) hingga selamat di Zon Selamat!`
+        : `${unit.name} mengiringi ${civ.label} ${stepRes.movedSteps} langkah (${routeArrow}) ke (${civ.x},${civ.y}).`;
     } else if (ally) {
       const forecast = computeTurnForecast(op);
       let bestSpot: { x: number; y: number } | null = null;
@@ -2742,11 +3093,14 @@ export function performTacticalAction(
         (c) => !c.evacuated && c.hp > 0 && Math.abs(c.x - targetX) + Math.abs(c.y - targetY) <= 1
       );
       if (adjCiv) {
-        adjCiv.x = targetX;
-        adjCiv.y = targetY;
-        adjCiv.evacuated = true;
-        op.evacuatedCount++;
-        message = `${unit.name} melindungi Titik Pengambilan (${targetX}, ${targetY}) dan memindahkan ${adjCiv.label}!`;
+        const stepRes = stepCivilianAlongEvacuationRoute(op, adjCiv, 1, true);
+        if (stepRes.evacuated) {
+          message = `${unit.name} melindungi Zon Selamat (${targetX},${targetY}) dan memindahkan ${adjCiv.label} (${stepRes.movedSteps} langkah)!`;
+        } else if (stepRes.movedSteps > 0) {
+          message = `${unit.name} melindungi Zon Selamat (${targetX},${targetY}) dan menggerakkan ${adjCiv.label} ${stepRes.movedSteps} langkah ke (${adjCiv.x},${adjCiv.y}).`;
+        } else {
+          message = `${unit.name} menempah & melindungi Zon Selamat di (${targetX},${targetY}).`;
+        }
       } else {
         message = `${unit.name} menempah & melindungi Titik Pengambilan di (${targetX}, ${targetY}).`;
       }
@@ -2761,10 +3115,14 @@ export function performTacticalAction(
         (c) => !c.evacuated && c.hp > 0 && Math.abs(c.x - targetX) + Math.abs(c.y - targetY) <= 1
       );
       if (nearbyCiv) {
-        const evac = advanceCivilianTowardPickup(op, nearbyCiv, 1);
-        message = evac
-          ? `${unit.name} menandakan laluan pemindahan — ${nearbyCiv.label} selamat dipindahkan!`
-          : `${unit.name} menandakan laluan selamat (${targetX}, ${targetY}) dan menggerakkan ${nearbyCiv.label}.`;
+        const stepRes = stepCivilianAlongEvacuationRoute(op, nearbyCiv, 1, true);
+        if (stepRes.evacuated) {
+          message = `${unit.name} menandakan laluan pemindahan — ${nearbyCiv.label} bergerak ${stepRes.movedSteps} langkah dan selamat dipindahkan!`;
+        } else if (stepRes.movedSteps > 0) {
+          message = `${unit.name} menandakan laluan selamat (${targetX},${targetY}) dan menggerakkan ${nearbyCiv.label} ${stepRes.movedSteps} langkah ke (${nearbyCiv.x},${nearbyCiv.y}).`;
+        } else {
+          message = `${unit.name} menandakan koridor terlindung di (${targetX},${targetY}). ${stepRes.blockedReasonBm ?? ''}`.trim();
+        }
       } else {
         message = `${unit.name} menandakan koridor pemindahan terlindung di (${targetX}, ${targetY}).`;
       }
@@ -3020,16 +3378,17 @@ export function endTacticalRound(op: TacticalOperationState): {
   if (!ncdMode || isTutorial) {
     for (const civ of op.civilians) {
       if (civ.evacuated || civ.hp <= 0) continue;
-      const curTile = getTacticalTile(op, civ.x, civ.y);
-      if (curTile && curTile.terrain === 'pickup_zone' && !curTile.swarm && !curTile.flooded) {
-        civ.evacuated = true;
-        op.evacuatedCount++;
-        op.turnLog.push(`${civ.label} selamat dipindahkan dari Titik Pengambilan!`);
-      } else if (curTile && curTile.coordinated) {
-        const evac = advanceCivilianTowardPickup(op, civ, 1);
-        if (evac) {
-          op.turnLog.push(`${civ.label} mengikut laluan Koordinasi dan selamat dipindahkan!`);
-        }
+      const stepRes = stepCivilianAlongEvacuationRoute(op, civ, 1, true);
+      if (stepRes.evacuated) {
+        op.turnLog.push(
+          stepRes.movedSteps > 0
+            ? `${civ.label} bergerak ${stepRes.movedSteps} langkah ke (${civ.x},${civ.y}) dan selamat dipindahkan!`
+            : `${civ.label} selamat dipindahkan dari Zon Selamat!`
+        );
+      } else if (stepRes.movedSteps > 0) {
+        op.turnLog.push(
+          `${civ.label} mara ${stepRes.movedSteps} langkah menuju Zon Selamat ke (${civ.x},${civ.y}).`
+        );
       }
     }
   }

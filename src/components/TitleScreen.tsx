@@ -37,11 +37,21 @@ interface TitleScreenProps {
 
 type ViewportComposition = 'desktop16x9' | 'tablet4x3' | 'phone9x16';
 
-function resolveComposition(w: number, h: number): ViewportComposition {
+interface ViewportMetrics {
+  composition: ViewportComposition;
+  isMobileLandscape: boolean;
+}
+
+function resolveViewportMetrics(w: number, h: number): ViewportMetrics {
   const ratio = w / Math.max(1, h);
-  if (ratio < 0.88 || w < 640) return 'phone9x16';
-  if (ratio < 1.5) return 'tablet4x3';
-  return 'desktop16x9';
+  const isPortrait = ratio < 0.9 || (w < 560 && h > w);
+  const composition: ViewportComposition = isPortrait
+    ? 'phone9x16'
+    : ratio < 1.5
+      ? 'tablet4x3'
+      : 'desktop16x9';
+  const isMobileLandscape = !isPortrait && h <= 540;
+  return { composition, isMobileLandscape };
 }
 
 export const TitleScreen: React.FC<TitleScreenProps> = ({
@@ -63,11 +73,12 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   selectedMode: controlledSelectedMode,
   onSelectMode,
 }) => {
-  const [composition, setComposition] = useState<ViewportComposition>(() =>
+  const [viewport, setViewport] = useState<ViewportMetrics>(() =>
     typeof window !== 'undefined'
-      ? resolveComposition(window.innerWidth, window.innerHeight)
-      : 'desktop16x9'
+      ? resolveViewportMetrics(window.innerWidth, window.innerHeight)
+      : { composition: 'desktop16x9', isMobileLandscape: false }
   );
+  const { composition, isMobileLandscape } = viewport;
   const [logoError, setLogoError] = useState(false);
   const [bgError, setBgError] = useState(false);
   const [cardErrors, setCardErrors] = useState<Record<TitleModeId, boolean>>({
@@ -107,7 +118,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
 
   useEffect(() => {
     const onResize = () => {
-      setComposition(resolveComposition(window.innerWidth, window.innerHeight));
+      setViewport(resolveViewportMetrics(window.innerWidth, window.innerHeight));
     };
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
@@ -193,7 +204,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
     const hasError = cardErrors[mode];
 
     return (
-      <div key={mode} className="flex flex-col">
+      <div key={mode} className={`flex flex-col ${isPortrait ? 'items-center' : ''}`}>
         <button
           type="button"
           data-mode-card={mode}
@@ -208,7 +219,9 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           onMouseLeave={() => setHoveredMode((cur) => (cur === mode ? null : cur))}
           onFocus={() => setFocusedMode(mode)}
           onBlur={() => setFocusedMode((cur) => (cur === mode ? null : cur))}
-          className={`group relative w-full min-h-[76px] aspect-[732/304] rounded-xl p-0 border-0 bg-transparent transition-transform duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 cursor-pointer ${
+          className={`group relative ${
+            isPortrait ? 'w-full max-w-[164px]' : 'w-full'
+          } ${isMobileLandscape ? 'min-h-[44px]' : 'min-h-[54px]'} aspect-[732/304] rounded-xl p-0 border-0 bg-transparent transition-transform duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 cursor-pointer ${
             isLockedBius
               ? 'opacity-95 focus-visible:outline-[#94A3B8]'
               : mode === 'bius'
@@ -236,7 +249,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           ) : (
             /* Readable accessible fallback if card artwork fails to load */
             <div
-              className={`w-full h-full rounded-xl border-2 px-3.5 py-2.5 flex flex-col items-start justify-center text-left ${
+              className={`w-full h-full rounded-xl border-2 px-3 py-2 flex flex-col items-start justify-center text-left ${
                 isLockedBius
                   ? 'bg-[#202B36] border-[#4A5B6B] text-[#CBD5E1]'
                   : mode === 'bius'
@@ -246,12 +259,12 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                       : 'bg-[#102A44] border-[#38BDF8] text-[#F5F9FF]'
               }`}
             >
-              <span className="font-display text-base sm:text-lg font-extrabold tracking-tight leading-none">
+              <span className="font-display text-sm sm:text-base font-extrabold tracking-tight leading-none">
                 {title}
               </span>
-              <span className="text-xs font-semibold opacity-90 mt-1">{subtitle}</span>
+              <span className="text-[11px] font-semibold opacity-90 mt-1">{subtitle}</span>
               {isLockedBius && (
-                <span className="text-[10px] mt-1 inline-flex items-center gap-1 opacity-85">
+                <span className="text-[10px] mt-0.5 inline-flex items-center gap-1 opacity-85">
                   <Lock className="w-3 h-3" />
                   {MODE_CARD_ART.bius.lockRequirement}
                 </span>
@@ -264,9 +277,9 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
         {isLockedBius && (
           <div
             id="bius-lock-requirement"
-            className={`mt-1 px-1 text-[10px] font-semibold leading-tight text-center ${
+            className={`${isMobileLandscape ? 'mt-0.5 text-[9.5px] leading-[1.15]' : 'mt-1 text-[10px] leading-tight'} px-1 font-semibold text-center ${
               isPortrait
-                ? 'text-[#F1F5F9] drop-shadow-[0_1px_3px_rgba(0,0,0,0.8)]'
+                ? 'max-w-[220px] text-[#F1F5F9] drop-shadow-[0_1px_3px_rgba(0,0,0,0.85)]'
                 : isBiusTheme
                   ? 'text-[#B8D2E8]'
                   : 'text-[#2B3D4A]'
@@ -279,18 +292,20 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
     );
   };
 
-  const renderLogo = (maxWClass: string) => (
-    <div className="w-full flex flex-col items-start">
+  const renderLogo = (maxWClass: string, centered = false) => (
+    <div className={`w-full flex flex-col ${centered ? 'items-center text-center' : 'items-start'}`}>
       {!logoError ? (
         <img
           src={logo.src}
           alt={logo.alt}
           onError={() => setLogoError(true)}
-          className={`${maxWClass} h-auto object-contain select-none drop-shadow-[0_4px_14px_rgba(8,20,38,0.42)]`}
+          className={`${maxWClass} h-auto object-contain select-none drop-shadow-[0_6px_18px_rgba(8,20,38,0.45)]`}
         />
       ) : (
         <h1
-          className={`font-display text-4xl sm:text-5xl font-extrabold tracking-tight leading-[1.04] ${
+          className={`font-display ${
+            isMobileLandscape ? 'text-2xl' : 'text-5xl sm:text-6xl'
+          } font-extrabold tracking-tight leading-[1.02] ${
             isBiusTheme ? 'text-[#7DD3FC]' : 'text-[#143672]'
           }`}
         >
@@ -298,7 +313,9 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
         </h1>
       )}
       <div
-        className={`mt-1.5 text-xs font-semibold ${
+        className={`${
+          isMobileLandscape ? 'mt-0.5 text-[11px]' : 'mt-1.5 text-xs sm:text-sm'
+        } font-semibold tracking-tight ${
           isPortrait
             ? 'text-[#F5F7FA] drop-shadow-[0_1px_4px_rgba(8,18,32,0.85)]'
             : isBiusTheme
@@ -311,14 +328,29 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
     </div>
   );
 
+  const isCompactViewport = isPortrait || composition === 'tablet4x3' || isMobileLandscape;
+  const primaryBtnClass = isMobileLandscape
+    ? '!min-h-[34px] !py-1 !px-3 !text-xs font-bold'
+    : isCompactViewport
+      ? '!min-h-[38px] !py-1.5 !px-3.5 !text-xs font-bold'
+      : '!min-h-[42px] !py-2 !px-4 !text-sm font-bold';
+  const seedControlHeightClass = isMobileLandscape ? 'min-h-[30px]' : 'min-h-[34px]';
+  const seedBtnClass = isMobileLandscape
+    ? '!min-h-[30px] !py-0.5 !px-2 !gap-1 !text-[11px]'
+    : '!min-h-[34px] !py-1 !px-2 !gap-1 !text-[11px]';
+
   const renderSelectedModeTray = () => (
     <div
-      className={`w-full rounded-2xl border backdrop-blur-md p-3.5 sm:p-4 space-y-3 ui-theme-transition ${cardSurface}`}
+      className={`w-full rounded-2xl border backdrop-blur-md flex flex-col justify-start ui-theme-transition ${
+        isMobileLandscape
+          ? `p-2.5 gap-1.5 ${savedGame ? 'min-h-[138px]' : 'min-h-[126px]'}`
+          : `p-3 sm:p-3.5 gap-2.5 ${isPortrait ? 'min-h-[152px]' : 'min-h-[160px]'}`
+      } ${cardSurface}`}
     >
       {/* CLASSIC — TUTORIAL ISNIN */}
       {selectedMode === 'classic' && (
         <>
-          <div className="flex items-center justify-between gap-2 text-xs">
+          <div className={`flex items-center justify-between gap-2 ${isMobileLandscape ? 'text-[11px]' : 'text-xs'}`}>
             <span className={`font-medium ${isBiusTheme ? 'text-[#D0E5F7]' : 'text-[#2D3C46]'}`}>
               Syif Isnin berpandu (08:00–12:00) · RM 5,200
             </span>
@@ -330,15 +362,14 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             )}
           </div>
 
-          <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <AtlasButton
               theme={theme}
               skin="primary"
-              touchLarge
               icon="play"
-              iconSize={18}
+              iconSize={16}
               onClick={onStartClassicTutorial}
-              className="flex-1 min-w-[160px]"
+              className={`flex-1 min-w-[140px] ${primaryBtnClass}`}
             >
               <span>{profile.classicCompleted ? 'Ulang Classic' : 'Mula Classic'}</span>
             </AtlasButton>
@@ -347,11 +378,10 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               <AtlasButton
                 theme={theme}
                 skin="secondary"
-                touchLarge
                 icon="folder"
-                iconSize={18}
+                iconSize={15}
                 onClick={onContinueClassicTutorial}
-                className="flex-1 min-w-[150px]"
+                className={`flex-1 min-w-[130px] ${primaryBtnClass}`}
               >
                 <span>Sambung ({formatGameClock(savedClassicTutorial.state.tick)})</span>
               </AtlasButton>
@@ -364,34 +394,37 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
       {selectedMode === 'bius' && (
         <>
           {!biusTutorialUnlocked ? (
-            <div
-              role="status"
-              className={`flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs ${
-                lockNoticeVisible
-                  ? 'text-[#B45309] font-semibold'
-                  : isBiusTheme
-                    ? 'text-[#CBE2F5]'
-                    : 'text-[#2D3C46]'
-              }`}
-            >
-              <div className="flex items-center gap-2 font-semibold">
-                <Lock className="w-4 h-4 shrink-0" />
+            <>
+              <div
+                role="status"
+                className={`flex items-center gap-2 ${isMobileLandscape ? 'text-[11px]' : 'text-xs'} font-semibold ${
+                  lockNoticeVisible
+                    ? 'text-[#B45309]'
+                    : isBiusTheme
+                      ? 'text-[#CBE2F5]'
+                      : 'text-[#2D3C46]'
+                }`}
+              >
+                <Lock className="w-3.5 h-3.5 shrink-0" />
                 <span>{MODE_CARD_ART.bius.lockRequirement}</span>
               </div>
-              <AtlasButton
-                theme={theme}
-                skin="primary"
-                icon="play"
-                iconSize={16}
-                onClick={onStartClassicTutorial}
-                className="shrink-0 min-h-[42px]"
-              >
-                <span>Mula Classic</span>
-              </AtlasButton>
-            </div>
+
+              <div className="flex items-center gap-2">
+                <AtlasButton
+                  theme={theme}
+                  skin="primary"
+                  icon="play"
+                  iconSize={16}
+                  onClick={onStartClassicTutorial}
+                  className={`flex-1 ${primaryBtnClass}`}
+                >
+                  <span>Mula Classic</span>
+                </AtlasButton>
+              </div>
+            </>
           ) : (
             <>
-              <div className="flex items-center justify-between gap-2 text-xs">
+              <div className={`flex items-center justify-between gap-2 ${isMobileLandscape ? 'text-[11px]' : 'text-xs'}`}>
                 <span className={`inline-flex items-center gap-1.5 font-medium ${isBiusTheme ? 'text-[#D0E5F7]' : 'text-[#2D3C46]'}`}>
                   <Shield className="w-3.5 h-3.5 text-[#0EA5E9] shrink-0" />
                   Latihan taktikal 3 pusingan · Bandar Kangar
@@ -407,11 +440,10 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               <AtlasButton
                 theme="bius"
                 skin="primary"
-                touchLarge
                 icon="play"
-                iconSize={18}
+                iconSize={16}
                 onClick={onStartBiusTutorial}
-                className="w-full"
+                className={`w-full ${primaryBtnClass}`}
               >
                 <span>{profile.biusTutorialCompleted ? 'Ulang BIUS!' : 'Mula BIUS!'}</span>
               </AtlasButton>
@@ -423,7 +455,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
       {/* SURVIVE THE WEEK — FULL CAMPAIGN */}
       {selectedMode === 'survive' && (
         <>
-          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs">
+          <div className={`flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 ${isMobileLandscape ? 'text-[11px]' : 'text-xs'}`}>
             <span className={`font-medium ${isBiusTheme ? 'text-[#D0E5F7]' : 'text-[#2D3C46]'}`}>
               Kempen Isnin–Jumaat · 5 gelombang BIUS
             </span>
@@ -435,15 +467,14 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             )}
           </div>
 
-          <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <AtlasButton
               theme={theme}
               skin="primary"
-              touchLarge
               icon="play"
-              iconSize={18}
+              iconSize={16}
               onClick={() => onStartNewCampaign(Math.floor(Date.now() % 899999) + 100000)}
-              className="flex-1 min-w-[155px]"
+              className={`flex-1 min-w-[135px] ${primaryBtnClass}`}
             >
               <span>Kempen Baharu</span>
             </AtlasButton>
@@ -452,22 +483,21 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               <AtlasButton
                 theme={theme}
                 skin="secondary"
-                touchLarge
                 icon="folder"
-                iconSize={18}
+                iconSize={15}
                 onClick={onContinueCampaign}
-                className="flex-1 min-w-[140px]"
+                className={`flex-1 min-w-[120px] ${primaryBtnClass}`}
               >
                 <span className="truncate">Sambung</span>
               </AtlasButton>
             )}
           </div>
 
-          {/* Compact Deterministic Seed Row */}
-          <div className={`pt-2.5 border-t flex flex-wrap items-center gap-2 ${dividerBorder}`}>
+          {/* Compact Single-Line Deterministic Seed Row */}
+          <div className={`${isMobileLandscape ? 'pt-1.5' : 'pt-2'} border-t flex items-center gap-1.5 ${dividerBorder}`}>
             <label
               htmlFor="seed-input"
-              className={`text-xs font-semibold whitespace-nowrap ${subTextClass}`}
+              className={`text-[11px] font-semibold whitespace-nowrap shrink-0 ${subTextClass}`}
             >
               Kod Permainan
             </label>
@@ -477,7 +507,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               inputMode="numeric"
               value={seedInput}
               onChange={(e) => setSeedInput(e.target.value.replace(/[^0-9]/g, '').slice(0, 8))}
-              className={`w-24 min-h-[40px] sm:min-h-[36px] px-2.5 py-1 text-xs font-mono tabular-nums rounded-lg border focus-visible:outline-2 focus-visible:outline-offset-1 ${
+              className={`w-20 sm:w-22 min-w-0 ${seedControlHeightClass} px-2 py-0.5 text-xs font-mono tabular-nums rounded-lg border focus-visible:outline-2 focus-visible:outline-offset-1 ${
                 isBiusTheme
                   ? 'bg-[#071220] border-[#265D8A] text-[#EAF5FF] focus-visible:outline-[#38BDF8]'
                   : 'bg-white border-[#C8C0AF] text-[#1A242B] focus-visible:outline-[#1D4E9E]'
@@ -487,14 +517,14 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               theme={theme}
               skin="secondary"
               icon={copiedCode ? undefined : 'copy'}
-              iconSize={15}
+              iconSize={13}
               onClick={handleCopyCode}
               title="Salin Kod Permainan"
-              className="min-h-[40px] sm:min-h-[36px] !px-2.5"
+              className={seedBtnClass}
             >
               {copiedCode ? (
                 <>
-                  <Check className="w-3.5 h-3.5 text-[#1F6E61]" />
+                  <Check className="w-3 h-3 text-[#1F6E61]" />
                   <span>Disalin</span>
                 </>
               ) : (
@@ -505,13 +535,13 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               theme={theme}
               skin="secondary"
               icon="dice"
-              iconSize={15}
+              iconSize={13}
               onClick={() => onReplayCampaignSeed(parsedSeed())}
               title="Main semula dengan kod ini"
-              className="min-h-[40px] sm:min-h-[36px] !px-3"
+              className={seedBtnClass}
             >
-              <RotateCcw className="w-3.5 h-3.5 hidden" />
-              <span>Main Kod</span>
+              <RotateCcw className="w-3 h-3 hidden" />
+              <span>Main</span>
             </AtlasButton>
           </div>
         </>
@@ -577,7 +607,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
 
       {/* Top cobalt/cyan roof motif bar */}
       <div
-        className={`relative z-10 h-2 w-full shrink-0 ${
+        className={`relative z-10 ${isMobileLandscape ? 'h-1.5' : 'h-2'} w-full shrink-0 ${
           isBiusTheme
             ? 'bg-gradient-to-r from-[#0C3B66] via-[#38BDF8] to-[#0C3B66]'
             : 'bg-[#1D4E9E]'
@@ -588,7 +618,9 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
       <div
         className="fixed z-20 right-3 top-3 sm:right-5 sm:top-4 flex items-center gap-2"
         style={{
-          top: 'max(0.85rem, calc(env(safe-area-inset-top) + 0.5rem))',
+          top: isMobileLandscape
+            ? 'max(0.5rem, calc(env(safe-area-inset-top) + 0.35rem))'
+            : 'max(0.85rem, calc(env(safe-area-inset-top) + 0.5rem))',
           right: 'max(0.85rem, env(safe-area-inset-right))',
         }}
       >
@@ -598,7 +630,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           musicVolume={musicVolume}
           onToggleMute={onToggleMute}
           onChangeMusicVolume={onChangeMusicVolume}
-          compact={isPortrait}
+          compact={isPortrait || isMobileLandscape}
           className="shadow-md backdrop-blur-md"
         />
 
@@ -614,10 +646,10 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             onMouseLeave={() => setRecordsTooltipVisible(false)}
             onFocus={() => setRecordsTooltipVisible(true)}
             onBlur={() => setRecordsTooltipVisible(false)}
-            className="w-11 h-11 shadow-md"
+            className={`${isMobileLandscape ? 'w-9 h-9' : 'w-11 h-11'} shadow-md`}
           >
             <ClipboardPlus
-              className={`w-[19px] h-[19px] pointer-events-none ${
+              className={`${isMobileLandscape ? 'w-[17px] h-[17px]' : 'w-[19px] h-[19px]'} pointer-events-none ${
                 isBiusTheme ? 'text-[#7DD3FC]' : 'text-[#143672]'
               }`}
               aria-hidden="true"
@@ -641,30 +673,30 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
         </div>
       </div>
 
-      {/* Main Responsive Foreground Layout with Safe-Area Insets */}
+      {/* Main Responsive Foreground Layout with Fixed Vertical Anchors & Safe-Area Insets */}
       {isPortrait ? (
-        /* Portrait 9:16 Phone Composition: Logo over sky, open middle clinic artwork, single-column stacked mode cards + action tray */
+        /* Portrait 9:16 Phone Composition: Bold logo over sky, open middle clinic artwork, compact single-column mode cards + fixed-height action tray */
         <main
-          className="relative z-10 flex-1 flex flex-col justify-between gap-4 px-4 py-4"
+          className="relative z-10 flex-1 flex flex-col justify-between gap-3 px-4 py-3"
           style={{
-            paddingTop: 'max(1rem, env(safe-area-inset-top))',
-            paddingBottom: 'max(1.25rem, env(safe-area-inset-bottom))',
+            paddingTop: 'max(0.75rem, env(safe-area-inset-top))',
+            paddingBottom: 'max(1rem, env(safe-area-inset-bottom))',
             paddingLeft: 'max(1rem, env(safe-area-inset-left))',
             paddingRight: 'max(1rem, env(safe-area-inset-right))',
           }}
         >
-          <div className="w-full max-w-md mx-auto pt-12">
-            {renderLogo('w-[84%] max-w-[300px]')}
+          <div className="w-full max-w-[360px] mx-auto pt-12">
+            {renderLogo('w-[94%] max-w-[350px]', true)}
           </div>
 
           {/* Open breathing space over the central blue-roofed clinic + staff/mechas illustration */}
-          <div className="min-h-[140px] flex-1" aria-hidden="true" />
+          <div className="min-h-[84px] flex-1" aria-hidden="true" />
 
-          <div className="w-full max-w-md mx-auto space-y-2.5">
+          <div className="w-full max-w-[350px] mx-auto space-y-2.5">
             <div
               role="group"
               aria-label="Pilih Mod Permainan"
-              className="grid grid-cols-1 gap-2"
+              className="grid grid-cols-1 gap-1.5"
             >
               {renderModeCardButton('classic')}
               {renderModeCardButton('bius')}
@@ -675,29 +707,49 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           </div>
         </main>
       ) : (
-        /* Wide 16:9 Desktop & 4:3 Tablet Composition: Cropped Logo + 3 Equal Mode Cards + Compact Action Tray beside the clinic artwork */
+        /* Landscape Composition: Compact Mobile-Horizontal layout (h <= 540) or spacious Tablet 4:3 / Desktop 16:9 layout (zero vertical shift) */
         <main
-          className="relative z-10 flex-1 flex items-center"
+          className="relative z-10 flex-1 flex items-start"
           style={{
-            paddingTop: 'max(1.25rem, env(safe-area-inset-top))',
-            paddingBottom: 'max(1.5rem, env(safe-area-inset-bottom))',
-            paddingLeft: 'max(2rem, env(safe-area-inset-left))',
-            paddingRight: 'max(2rem, env(safe-area-inset-right))',
+            paddingTop: isMobileLandscape
+              ? 'max(0.6rem, min(4vh, 1.4rem))'
+              : composition === 'tablet4x3'
+                ? 'max(4.5rem, min(14vh, 7.5rem))'
+                : 'max(4.5rem, min(15vh, 9rem))',
+            paddingBottom: isMobileLandscape
+              ? 'max(0.6rem, env(safe-area-inset-bottom))'
+              : 'max(1.5rem, env(safe-area-inset-bottom))',
+            paddingLeft: isMobileLandscape
+              ? 'max(1rem, env(safe-area-inset-left))'
+              : 'max(2rem, env(safe-area-inset-left))',
+            paddingRight: isMobileLandscape
+              ? 'max(1rem, env(safe-area-inset-right))'
+              : 'max(2rem, env(safe-area-inset-right))',
           }}
         >
           <div className="w-full max-w-[1440px] mx-auto">
             <section
               className={`${
-                composition === 'tablet4x3' ? 'w-full max-w-[580px]' : 'w-full max-w-[640px]'
-              } flex flex-col gap-3`}
+                isMobileLandscape
+                  ? 'w-full max-w-[404px] gap-2'
+                  : composition === 'tablet4x3'
+                    ? 'w-full max-w-[460px] gap-3.5'
+                    : 'w-full max-w-[540px] gap-3.5'
+              } flex flex-col`}
             >
-              {renderLogo(composition === 'tablet4x3' ? 'w-full max-w-[340px]' : 'w-full max-w-[390px]')}
+              {renderLogo(
+                isMobileLandscape
+                  ? 'w-full max-w-[220px]'
+                  : composition === 'tablet4x3'
+                    ? 'w-full max-w-[420px]'
+                    : 'w-full max-w-[500px]'
+              )}
 
               {/* Three Main Mode Buttons in Exact Order: Classic, BIUS!, Survive The Week */}
               <div
                 role="group"
                 aria-label="Pilih Mod Permainan"
-                className="grid grid-cols-3 gap-2.5 items-start"
+                className={`grid grid-cols-3 ${isMobileLandscape ? 'gap-1.5' : 'gap-2'} items-start`}
               >
                 {renderModeCardButton('classic')}
                 {renderModeCardButton('bius')}

@@ -113,6 +113,8 @@ import {
   RECLINER_RECOVERY_BOOST,
   VENDING_PATIENCE_BOOST,
   VENDING_SELL_PRICE_RM,
+  VISIT_OPERATION_FEE_LABEL,
+  VISIT_OPERATION_FEE_RM,
   VITALS_TROLLEY_ROUTINE_SAVING,
   WAITING_PATIENCE_MIN_MULTIPLIER,
   WALL_FAN_PATIENCE_REDUCTION,
@@ -318,6 +320,39 @@ export function recordOutcomeOnce(
   patient.outcomeRecorded = true;
   if (patient.finishTick === null) {
     patient.finishTick = state.tick;
+  }
+  if (outcome === 'completed' && !patient.visitFeePaid) {
+    const feeRm = Math.max(
+      0,
+      Math.round(state.economy?.visitOperationFeeRm ?? VISIT_OPERATION_FEE_RM)
+    );
+    if (feeRm > 0) {
+      patient.visitFeePaid = true;
+      state.economy.visitOperationPaidCount = (state.economy.visitOperationPaidCount ?? 0) + 1;
+      state.economy.visitOperationEarnedRm = (state.economy.visitOperationEarnedRm ?? 0) + feeRm;
+      addLedger(
+        state,
+        'income',
+        `${VISIT_OPERATION_FEE_LABEL} (#${patient.queueNumber})`,
+        feeRm
+      );
+      recordOperatingIncome(state, feeRm);
+
+      if (!state.economy.firstVisitPayoutNotified) {
+        state.economy.firstVisitPayoutNotified = true;
+        addAlert(
+          state,
+          'info',
+          `${VISIT_OPERATION_FEE_LABEL} +RM ${feeRm} (Lawatan #${patient.queueNumber} selesai)`,
+          `Setiap lawatan selesai dibayar RM ${feeRm} terus ke Baki Tunai dan Lebihan Operasi (60 min). Bonus masa tunggu diselesaikan pada tamat syif.`
+        );
+        addPA(
+          state,
+          `${VISIT_OPERATION_FEE_LABEL} (+RM ${feeRm}) diterima bagi lawatan selesai pertama (#${patient.queueNumber}).`,
+          'routine'
+        );
+      }
+    }
   }
 }
 
@@ -2221,16 +2256,23 @@ export function stepSimulation(state: SimState): void {
         }
       }
 
-      // Pay Geran Prestasi PKD ONCE at daily/shift close
+      // Settle closing Geran Prestasi PKD (wait-time bonus + any unpaid legacy pre-update visits) ONCE at shift close
       if (!state.economy.grantPaid) {
         const grant = computeProjectedPkdGrant(state);
         state.economy.grantPaid = true;
         state.economy.grantEarnedRm = grant.totalProjectedRm;
         if (grant.totalProjectedRm > 0) {
+          const parts: string[] = [];
+          if (grant.legacyUnpaidVisits > 0) {
+            parts.push(`${grant.legacyUnpaidVisits} lawatan terdahulu`);
+          }
+          if (grant.waitBonusEligible) {
+            parts.push(`bonus masa tunggu (${grant.completedVisits} lawatan)`);
+          }
           addLedger(
             state,
             'income',
-            `Geran Prestasi PKD (${grant.completedVisits} lawatan${grant.waitBonusEligible ? ' + bonus masa tunggu' : ''})`,
+            `Geran Prestasi PKD (${parts.join(' + ')})`,
             grant.totalProjectedRm
           );
         }
@@ -3247,6 +3289,8 @@ export function applyCommand(state: SimState, cmd: SimCommand): CommandResult {
       state.lastOverheadHour = Math.floor(camp.hours.shiftStartMinute / 60);
       state.economy.grantPaid = false;
       state.economy.grantEarnedRm = 0;
+      state.economy.visitOperationPaidCount = 0;
+      state.economy.visitOperationEarnedRm = 0;
       state.nextPaTick = 22 * TICKS_PER_GAME_MINUTE;
       state.topologyVersion++;
       state.stationVersion++;
@@ -3282,6 +3326,9 @@ export function applyCommand(state: SimState, cmd: SimCommand): CommandResult {
 
 export interface ProjectedPkdGrant {
   completedVisits: number;
+  paidOperatingVisits: number;
+  legacyUnpaidVisits: number;
+  operatingVisitEarnedRm: number;
   medianWaitMinutes: number;
   perVisitRm: number;
   waitBonusRm: number;
@@ -3292,11 +3339,18 @@ export interface ProjectedPkdGrant {
 
 export function computeProjectedPkdGrant(state: SimState): ProjectedPkdGrant {
   let completedVisits = 0;
+  let paidOperatingVisits = 0;
+  let legacyUnpaidVisits = 0;
   const waitMinutesList: number[] = [];
   for (const p of state.patients) {
     const waitMin = p.totalWaitTicks / TICKS_PER_GAME_MINUTE;
     if (p.outcome === 'completed') {
       completedVisits++;
+      if (p.visitFeePaid) {
+        paidOperatingVisits++;
+      } else {
+        legacyUnpaidVisits++;
+      }
       waitMinutesList.push(waitMin);
     } else if (p.outcome === 'referred' || p.outcome === 'left') {
       waitMinutesList.push(waitMin);
@@ -3314,13 +3368,21 @@ export function computeProjectedPkdGrant(state: SimState): ProjectedPkdGrant {
         : waitMinutesList[mid];
   }
 
-  const perVisitRm = completedVisits * state.economy.grantPerVisitRm;
+  // Only unpaid legacy visits (from pre-update mid-shift saves) receive the old per-visit closing grant;
+  // current visits are already paid immediately via Bayaran Operasi PKD upon completion.
+  const perVisitRm = legacyUnpaidVisits * state.economy.grantPerVisitRm;
+  const waitMinVisits = state.economy.grantWaitMinVisits ?? 10;
   const waitBonusEligible =
-    completedVisits >= 10 && waitMinutesList.length > 0 && medianWaitMinutes < TARGET_MEDIAN_WAIT_MINUTES;
+    completedVisits >= waitMinVisits &&
+    waitMinutesList.length > 0 &&
+    medianWaitMinutes < TARGET_MEDIAN_WAIT_MINUTES;
   const waitBonusRm = waitBonusEligible ? state.economy.grantWaitBonusRm : 0;
 
   return {
     completedVisits,
+    paidOperatingVisits,
+    legacyUnpaidVisits,
+    operatingVisitEarnedRm: state.economy.visitOperationEarnedRm ?? 0,
     medianWaitMinutes: Math.round(medianWaitMinutes * 10) / 10,
     perVisitRm,
     waitBonusRm,
@@ -3546,6 +3608,7 @@ export function computeShiftReport(state: SimState): ShiftReport {
     remainingCash: state.cash,
     totalSpent,
     totalIncome,
+    visitOperationEarnedRm: state.economy.visitOperationEarnedRm ?? 0,
     grantEarnedRm: state.economy.grantEarnedRm,
     contractEarnedRm: state.economy.contractEarnedRm,
     vendingEarnedRm: state.economy.vendingEarnedRm,

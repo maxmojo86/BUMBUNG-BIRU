@@ -14,6 +14,8 @@ import {
   FastForward,
   RotateCcw,
   Home,
+  ListChecks,
+  X,
 } from 'lucide-react';
 import { ROLE_SHORT_LABELS } from '../sim/data';
 import { SimCommand } from '../sim/types';
@@ -22,6 +24,10 @@ import {
   syncMonsterAnimPlayback,
 } from '../bius/monsterSpriteCache';
 import {
+  ActiveCivilianWalk,
+  CIVILIAN_EVAC_FADE_SEC,
+  CIVILIAN_STEP_DURATION_SEC,
+  hitTestTacticalCivilian,
   renderTacticalBoard,
   screenToTacticalTile,
 } from '../bius/pixelArtRenderer';
@@ -60,6 +66,9 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const monsterPlaybackRef = useRef(createMonsterAnimPlayback());
+  const lastWalkSeqRef = useRef<number>(operation.civilianWalkSeq ?? 0);
+  const activeWalksRef = useRef<ActiveCivilianWalk[]>([]);
+  const toastTimerRef = useRef<number | null>(null);
   const [selectedUnitId, setSelectedUnitId] = useState<string | null>(
     operation.units[0]?.id ?? null
   );
@@ -68,6 +77,7 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
   const [hoveredIntentId, setHoveredIntentId] = useState<string | null>(null);
   const [skipAnim, setSkipAnim] = useState<boolean>(false);
   const [showLog, setShowLog] = useState<boolean>(false);
+  const [mobileForecastOpen, setMobileForecastOpen] = useState<boolean>(false);
   const [toast, setToast] = useState<{ text: string; ok: boolean } | null>(null);
 
   // Brief BIUS suit-up transition cue (respects prefers-reduced-motion)
@@ -82,6 +92,9 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
   // Reset animation playback cleanly when switching operations
   useEffect(() => {
     monsterPlaybackRef.current = createMonsterAnimPlayback();
+    lastWalkSeqRef.current = operation.civilianWalkSeq ?? 0;
+    activeWalksRef.current = [];
+    setMobileForecastOpen(false);
   }, [operation.instanceId]);
 
   useEffect(() => {
@@ -137,6 +150,41 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
     const draw = (now: number) => {
       const nowSec = now / 1000;
       syncMonsterAnimPlayback(monsterPlaybackRef.current, operation, nowSec);
+
+      // Sync newly recorded civilian step animations so each civilian visibly walks before disappearing
+      const recentWalks = operation.recentCivilianWalks ?? [];
+      if (recentWalks.length > 0) {
+        const unseen = recentWalks
+          .filter((ev) => ev.seq > lastWalkSeqRef.current)
+          .sort((a, b) => a.seq - b.seq);
+        if (unseen.length > 0) {
+          lastWalkSeqRef.current = unseen[unseen.length - 1].seq;
+          if (!skipAnim && !reducedMotion) {
+            for (const ev of unseen) {
+              activeWalksRef.current = [
+                ...activeWalksRef.current.filter((w) => w.civilianId !== ev.civilianId),
+                {
+                  seq: ev.seq,
+                  civilianId: ev.civilianId,
+                  label: ev.label,
+                  path: ev.path,
+                  evacuated: ev.evacuated,
+                  startTime: nowSec,
+                },
+              ];
+            }
+          }
+        }
+      }
+      if (activeWalksRef.current.length > 0) {
+        activeWalksRef.current = activeWalksRef.current.filter((w) => {
+          const steps = Math.max(1, w.path.length - 1);
+          const totalDur =
+            steps * CIVILIAN_STEP_DURATION_SEC + (w.evacuated ? CIVILIAN_EVAC_FADE_SEC : 0.08);
+          return nowSec <= w.startTime + totalDur;
+        });
+      }
+
       const canvas = canvasRef.current;
       if (canvas) {
         const dpr = window.devicePixelRatio || 1;
@@ -161,6 +209,7 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
             reducedMotion,
             skipAnim,
             monsterPlayback: monsterPlaybackRef.current,
+            activeCivilianWalks: activeWalksRef.current,
             threatHighlighted,
           });
         }
@@ -182,20 +231,53 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
     threatHighlighted,
   ]);
 
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
+
   const showNotice = (text: string, ok: boolean) => {
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
     setToast({ text, ok });
-    window.setTimeout(() => setToast(null), 2600);
+    toastTimerRef.current = window.setTimeout(() => {
+      toastTimerRef.current = null;
+      setToast(null);
+    }, 3200);
+  };
+
+  const resolveBoardPointerTarget = (
+    sx: number,
+    sy: number,
+    width: number,
+    height: number
+  ): { x: number; y: number } | null => {
+    // While Aina's Laluan Selamat is active, clicking or tapping anywhere on a visible civilian sprite
+    // resolves to that civilian's tile (while keeping direct floor-tile targeting available too).
+    if (
+      selectedUnit?.role === 'nurse' &&
+      actionMode === 'action' &&
+      !selectedUnit.actedThisRound
+    ) {
+      const civHit = hitTestTacticalCivilian(sx, sy, width, height, operation);
+      if (civHit) {
+        return { x: civHit.x, y: civHit.y };
+      }
+    }
+    return screenToTacticalTile(sx, sy, width, height, operation.width, operation.height);
   };
 
   const handleCanvasPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
-    const hit = screenToTacticalTile(
+    const hit = resolveBoardPointerTarget(
       e.clientX - rect.left,
       e.clientY - rect.top,
       rect.width,
-      rect.height,
-      operation.width,
-      operation.height
+      rect.height
     );
     setHoveredTile(hit);
   };
@@ -203,13 +285,11 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
   const handleCanvasClick = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (operation.status !== 'active') return;
     const rect = e.currentTarget.getBoundingClientRect();
-    const hit = screenToTacticalTile(
+    const hit = resolveBoardPointerTarget(
       e.clientX - rect.left,
       e.clientY - rect.top,
       rect.width,
-      rect.height,
-      operation.width,
-      operation.height
+      rect.height
     );
     if (!hit) return;
 
@@ -283,6 +363,238 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
   const debrisTile = getTacticalTile(operation, 7, 6);
   const routeCleared = Boolean(debrisTile && !debrisTile.debris);
   const civEvacuated = operation.evacuatedCount >= operation.evacuationTarget;
+  const razakUnit = operation.units.find((u) => u.role === 'general');
+  const razakAt75 = Boolean(razakUnit && razakUnit.x === 7 && razakUnit.y === 5);
+
+  const tutorialCoachText =
+    operation.round === 1
+      ? 'Pasang Perisai BIUS (Dr. Nadia) pada bumbung klinik atau bina Penghalang (Encik Razak), lalu tekan Tamat Giliran.'
+      : operation.round === 2
+        ? !routeCleared && !razakAt75
+          ? 'Pilih Encik Razak → tekan Gerak ke (7,5), kemudian Baiki Laluan pada runtuhan (7,6).'
+          : !routeCleared && razakAt75
+            ? 'Tekan Baiki Laluan pada Encik Razak dan pilih runtuhan (7,6) untuk membuka laluan.'
+            : !civEvacuated
+              ? 'Pilih Jururawat Aina → tekan Laluan Selamat dan klik Pak Cik Hamid di (6,6) untuk laluan (6,6) → (7,6) → (8,6).'
+              : 'Pak Cik Hamid selamat di Zon Selamat (8,6)! Lindungi klinik jika perlu, lalu tekan Tamat Giliran.'
+        : 'Lindungi klinik, selamatkan penduduk, dan stabilkan Hipertensi di Pad Penstabilan.';
+
+  const handleEndRound = () => {
+    setMobileForecastOpen(false);
+    const res = onCommand({ type: 'BIUS_END_ROUND' });
+    showNotice(res.message, res.ok);
+  };
+
+  const renderForecastContent = () => (
+    <>
+      {/* Projected Outcome Summary */}
+      <div className="grid grid-cols-2 gap-2 p-2.5 bg-[#0F1B29] border border-[#253B54] rounded-lg">
+        <div>
+          <div className="text-[10px] text-[#94A3B8]">Bangunan Selepas Giliran</div>
+          <div className="font-mono text-sm font-bold tabular-nums text-[#7DD3FC]">
+            {forecast.projectedBuildingsIntact}/{forecast.projectedTotalBuildings} utuh
+          </div>
+        </div>
+        {isTutorial || !isNcd ? (
+          <div>
+            <div className="text-[10px] text-[#94A3B8]">
+              {isTutorial ? 'Penduduk Selepas Giliran' : 'Penduduk / Bahaya'}
+            </div>
+            <div className="font-mono text-sm font-bold tabular-nums text-[#34D399]">
+              {forecast.projectedEvacuatedCount}/{operation.evacuationTarget} selamat
+              {!isTutorial && (
+                <span className="text-[#FDE047] font-normal text-[11px]">
+                  {' '}· {forecast.projectedSwarmCount} bahaya
+                </span>
+              )}
+            </div>
+          </div>
+        ) : (
+          <div>
+            <div className="text-[10px] text-[#94A3B8]">Arah Semasa Kaiju</div>
+            <div className="font-mono text-sm font-bold tabular-nums text-[#FB923C]">
+              Menghala {operation.kaiju.facing}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Planned Civilian Evacuation Routes */}
+      {Object.keys(forecast.civilianRoutes).length > 0 && (
+        <div className="space-y-1.5">
+          <div className="text-[11px] font-semibold text-[#94A3B8]">
+            Laluan Pemindahan Penduduk
+          </div>
+          {Object.values(forecast.civilianRoutes).map((route) => {
+            const civ = operation.civilians.find((c) => c.id === route.civilianId);
+            const move = forecast.projectedCivilianMoves.find(
+              (m) => m.civilianId === route.civilianId
+            );
+            const civLabel = civ?.label ?? move?.label ?? route.civilianId;
+            const stepsToPickup = Math.max(0, route.path.length - 1);
+            const pathText = route.path.map((p) => `(${p.x},${p.y})`).join(' → ');
+            return (
+              <div
+                key={route.civilianId}
+                className={`p-2 rounded-lg border text-[11px] space-y-1 ${
+                  route.reachable
+                    ? 'bg-[#0F2A27] border-[#1F6E61] text-[#D1FAE5]'
+                    : 'bg-[#2C181B] border-[#991B1B] text-[#FECACA]'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2 font-semibold">
+                  <span>{civLabel}</span>
+                  <span className="font-mono text-[10px]">
+                    {route.reachable
+                      ? move?.evacuated
+                        ? 'Tamat Giliran: Selamat!'
+                        : move && move.movedSteps > 0
+                          ? `Tamat Giliran: → (${move.to.x},${move.to.y})`
+                          : `${stepsToPickup} petak`
+                      : 'Tersekat'}
+                  </span>
+                </div>
+                {route.reachable ? (
+                  <div className="font-mono text-[10px] text-[#6EE7B7] leading-snug break-words">
+                    {pathText}
+                  </div>
+                ) : (
+                  <div className="text-[10px] text-[#FCA5A5] leading-snug">
+                    {route.blockedReasonBm ?? 'Tiada laluan selamat buat masa ini.'}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Ordered Enemy Intents */}
+      <div className="space-y-2">
+        <div className="text-[11px] font-semibold text-[#94A3B8]">
+          Tertib Serangan Diisytiharkan
+        </div>
+        {forecast.steps.map((step) => {
+          const isTileAnchored = step.anchorType === 'tile_anchored';
+          const realHits =
+            step.buildingHits.filter((b) => !b.blocked).length +
+            step.unitHits.filter((u) => !u.blocked).length +
+            step.civilianHits.filter((c) => !c.blocked).length;
+          return (
+            <div
+              key={step.intentId}
+              onMouseEnter={() => setHoveredIntentId(step.intentId)}
+              onMouseLeave={() => setHoveredIntentId(null)}
+              className={`p-2.5 rounded-lg border space-y-1.5 transition-colors ${
+                step.cancelled
+                  ? 'bg-[#132234] border-[#264D47] opacity-85'
+                  : hoveredIntentId === step.intentId
+                    ? 'bg-[#1D3552] border-[#60A5FA]'
+                    : 'bg-[#16283D] border-[#2A425E]'
+              }`}
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="font-bold text-white flex items-center gap-1.5">
+                  <span
+                    className={`inline-flex items-center justify-center w-5 h-5 border text-white font-mono text-[11px] rounded ${
+                      step.cancelled
+                        ? 'bg-[#114B42] border-[#34D399]'
+                        : 'bg-[#7F1D1D] border-[#F87171]'
+                    }`}
+                  >
+                    {step.order}
+                  </span>
+                  <span className={step.cancelled ? 'line-through text-[#94A3B8]' : ''}>
+                    {step.label}
+                  </span>
+                </div>
+                <span className="inline-flex items-center gap-1 font-mono text-[10px] text-[#CBD5E1] shrink-0">
+                  {isTileAnchored ? (
+                    <>
+                      <Anchor className="w-3 h-3 text-[#FACC15]" />
+                      Petak Tetap
+                    </>
+                  ) : (
+                    <>
+                      <Compass className="w-3 h-3 text-[#38BDF8]" />
+                      Ikut Kaiju
+                    </>
+                  )}
+                </span>
+              </div>
+
+              <div
+                className={`text-[11px] font-medium ${
+                  step.cancelled
+                    ? 'text-[#34D399]'
+                    : realHits > 0
+                      ? 'text-[#FCA5A5]'
+                      : 'text-[#6EE7B7]'
+                }`}
+              >
+                {step.summaryLine}
+              </div>
+
+              {step.buildingHits.map((bh, i) => (
+                <div key={i} className="text-[11px] text-[#E2E8F0]">
+                  · {bh.label}:{' '}
+                  {bh.blocked ? (
+                    <span className="text-[#7DD3FC] font-semibold">Dilindungi (0)</span>
+                  ) : (
+                    <span className="text-[#F87171] font-mono font-semibold">-{bh.damage} HP</span>
+                  )}
+                </div>
+              ))}
+              {step.unitHits.map((uh, i) => (
+                <div key={i} className="text-[11px] text-[#E2E8F0]">
+                  · Skuad {uh.name}:{' '}
+                  {uh.blocked ? (
+                    <span className="text-[#7DD3FC] font-semibold">Ditahan Caj</span>
+                  ) : (
+                    <span className="text-[#F87171] font-mono font-semibold">-{uh.damage} HP</span>
+                  )}
+                </div>
+              ))}
+              {step.civilianHits.map((ch, i) => (
+                <div key={i} className="text-[11px] text-[#FDE68A]">
+                  · Penduduk {ch.label}: -{ch.damage} HP
+                </div>
+              ))}
+              {step.displacements.map((d, i) => (
+                <div key={i} className="text-[11px] text-[#FCD34D]">
+                  · Tolakan: {d.label} ({d.from.x},{d.from.y}) → ({d.to.x},{d.to.y})
+                </div>
+              ))}
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Collapsible Turn Log */}
+      <div className="border-t border-[#253B54] pt-2.5">
+        <button
+          type="button"
+          onClick={() => setShowLog((v) => !v)}
+          className="w-full flex items-center justify-between text-[11px] font-semibold text-[#94A3B8] hover:text-white cursor-pointer"
+        >
+          <span>Log Operasi ({operation.turnLog.length})</span>
+          <span>{showLog ? 'Sembunyi' : 'Lihat'}</span>
+        </button>
+        {showLog && (
+          <div className="mt-1.5 space-y-1 max-h-36 overflow-y-auto pr-1">
+            {[...operation.turnLog].reverse().slice(0, 8).map((line, i) => (
+              <div
+                key={i}
+                className="text-[11px] text-[#CBD5E1] leading-snug py-1 border-b border-[#1E334B] last:border-0"
+              >
+                {line}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </>
+  );
 
   return (
     <div
@@ -312,29 +624,30 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
       )}
 
       {/* Top Tactical Header */}
-      <header className="h-13 px-4 bg-[#122234] border-b border-[#253B54] flex items-center justify-between gap-3 shrink-0">
-        <div className="flex items-center gap-2 min-w-0">
+      <header className="min-h-11 md:h-13 px-2.5 md:px-4 py-1 md:py-0 bg-[#122234] border-b border-[#253B54] flex items-center justify-between gap-2 md:gap-3 shrink-0">
+        <div className="flex items-center gap-1.5 md:gap-2 min-w-0">
           <Shield className="w-4 h-4 text-[#38BDF8] shrink-0" />
-          <span className="font-display font-extrabold text-sm tracking-tight text-white truncate">
+          <span className="font-display font-extrabold text-xs md:text-sm tracking-tight text-white truncate">
             {operation.title}
           </span>
           {operation.escalated && (
-            <span className="font-mono text-[10px] font-bold text-[#FCA5A5] uppercase whitespace-nowrap">
+            <span className="hidden sm:inline font-mono text-[10px] font-bold text-[#FCA5A5] uppercase whitespace-nowrap">
               · Meningkat
             </span>
           )}
           {operation.isFridayFinale && (
-            <span className="font-mono text-[10px] font-bold text-[#FDE047] uppercase whitespace-nowrap">
+            <span className="hidden sm:inline font-mono text-[10px] font-bold text-[#FDE047] uppercase whitespace-nowrap">
               · Kemuncak
             </span>
           )}
         </div>
 
         {/* Unboxed Tabular Objectives Readout + Skip Animation Toggle */}
-        <div className="flex items-center gap-4 text-xs shrink-0">
-          <div className="flex items-baseline gap-1.5 whitespace-nowrap">
-            <span className="text-[#94A3B8]">Pusingan</span>
-            <span className="font-mono text-sm font-bold tabular-nums text-[#FDE047]">
+        <div className="flex items-center gap-2 md:gap-4 text-[11px] md:text-xs shrink-0">
+          <div className="flex items-baseline gap-1 whitespace-nowrap">
+            <span className="hidden md:inline text-[#94A3B8]">Pusingan</span>
+            <span className="md:hidden text-[#94A3B8]">P</span>
+            <span className="font-mono text-xs md:text-sm font-bold tabular-nums text-[#FDE047]">
               {operation.round}/{operation.maxRounds}
             </span>
           </div>
@@ -343,16 +656,18 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
 
           {isTutorial ? (
             <>
-              <div className="flex items-baseline gap-1.5 whitespace-nowrap">
-                <span className="text-[#94A3B8]">Klinik Utuh</span>
-                <span className="font-mono text-sm font-bold tabular-nums text-[#7DD3FC]">
+              <div className="flex items-baseline gap-1 whitespace-nowrap">
+                <span className="hidden md:inline text-[#94A3B8]">Klinik Utuh</span>
+                <span className="md:hidden text-[#94A3B8]">K</span>
+                <span className="font-mono text-xs md:text-sm font-bold tabular-nums text-[#7DD3FC]">
                   {intactBuildings}/{buildingTiles.length}
                 </span>
               </div>
               <span className="text-[#334155]">·</span>
-              <div className="flex items-baseline gap-1.5 whitespace-nowrap">
-                <span className="text-[#94A3B8]">Penduduk</span>
-                <span className="font-mono text-sm font-bold tabular-nums text-[#34D399]">
+              <div className="flex items-baseline gap-1 whitespace-nowrap">
+                <span className="hidden md:inline text-[#94A3B8]">Penduduk</span>
+                <span className="md:hidden text-[#94A3B8]">W</span>
+                <span className="font-mono text-xs md:text-sm font-bold tabular-nums text-[#34D399]">
                   {operation.evacuatedCount}/{operation.evacuationTarget}
                 </span>
               </div>
@@ -366,57 +681,63 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
             </>
           ) : isNcd ? (
             <>
-              <div className="flex items-baseline gap-1.5 whitespace-nowrap">
-                <span className="text-[#94A3B8]">Penstabilan</span>
-                <span className="font-mono text-sm font-bold tabular-nums text-[#34D399]">
+              <div className="flex items-baseline gap-1 whitespace-nowrap">
+                <span className="hidden md:inline text-[#94A3B8]">Penstabilan</span>
+                <span className="md:hidden text-[#94A3B8]">S</span>
+                <span className="font-mono text-xs md:text-sm font-bold tabular-nums text-[#34D399]">
                   {operation.stabilisationProgress}/{operation.stabilisationTarget}
                 </span>
               </div>
               <span className="text-[#334155]">·</span>
-              <div className="flex items-baseline gap-1.5 whitespace-nowrap">
-                <span className="text-[#94A3B8]">Bangunan Utuh</span>
-                <span className="font-mono text-sm font-bold tabular-nums text-[#7DD3FC]">
+              <div className="flex items-baseline gap-1 whitespace-nowrap">
+                <span className="hidden md:inline text-[#94A3B8]">Bangunan Utuh</span>
+                <span className="md:hidden text-[#94A3B8]">B</span>
+                <span className="font-mono text-xs md:text-sm font-bold tabular-nums text-[#7DD3FC]">
                   {intactBuildings}/{buildingTiles.length}
                 </span>
               </div>
             </>
           ) : (
             <>
-              <div className="flex items-baseline gap-1.5 whitespace-nowrap">
-                <span className="text-[#94A3B8]">Dipindahkan</span>
-                <span className="font-mono text-sm font-bold tabular-nums text-[#34D399]">
+              <div className="flex items-baseline gap-1 whitespace-nowrap">
+                <span className="hidden md:inline text-[#94A3B8]">Dipindahkan</span>
+                <span className="md:hidden text-[#94A3B8]">W</span>
+                <span className="font-mono text-xs md:text-sm font-bold tabular-nums text-[#34D399]">
                   {operation.evacuatedCount}/{operation.evacuationTarget}
                 </span>
               </div>
               <span className="text-[#334155]">·</span>
-              <div className="flex items-baseline gap-1.5 whitespace-nowrap">
-                <span className="text-[#94A3B8]">Bahaya Aktif</span>
+              <div className="flex items-baseline gap-1 whitespace-nowrap">
+                <span className="hidden md:inline text-[#94A3B8]">Bahaya Aktif</span>
+                <span className="md:hidden text-[#94A3B8]">B</span>
                 <span
-                  className={`font-mono text-sm font-bold tabular-nums ${
+                  className={`font-mono text-xs md:text-sm font-bold tabular-nums ${
                     activeHazards <= operation.swarmTargetMax ? 'text-[#34D399]' : 'text-[#F87171]'
                   }`}
                 >
-                  {activeHazards} (&le;{operation.swarmTargetMax})
+                  {activeHazards}
+                  <span className="hidden sm:inline"> (&le;{operation.swarmTargetMax})</span>
                 </span>
               </div>
             </>
           )}
 
-          <MusicVolumeControl
-            theme="bius"
-            muted={muted}
-            musicVolume={musicVolume}
-            onToggleMute={onToggleMute}
-            onChangeMusicVolume={onChangeMusicVolume}
-            compact
-            className="hidden md:inline-flex"
-          />
+          <div className="hidden md:flex items-center">
+            <MusicVolumeControl
+              theme="bius"
+              muted={muted}
+              musicVolume={musicVolume}
+              onToggleMute={onToggleMute}
+              onChangeMusicVolume={onChangeMusicVolume}
+              compact
+            />
+          </div>
 
           <button
             type="button"
             onClick={() => setSkipAnim((v) => !v)}
             title="Langkau animasi serangan & impak raksasa"
-            className={`inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold rounded border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            className={`hidden sm:inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold rounded border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               skipAnim
                 ? 'bg-[#1D4E9E] border-[#60A5FA] text-white'
                 : 'bg-[#16283D] border-[#2C4766] text-[#CBD5E1] hover:bg-[#1E3552]'
@@ -434,7 +755,7 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
               className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold rounded border bg-[#16283D] border-[#2C4766] text-[#E2E8F0] hover:bg-[#1E3552] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Home className="w-3 h-3" />
-              <span>Menu</span>
+              <span className="hidden sm:inline">Menu</span>
             </button>
           ) : (
             <div className="hidden 2xl:flex items-center gap-1 text-[11px] text-[#94A3B8] whitespace-nowrap">
@@ -447,20 +768,19 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
 
       {/* Guided 3-Round BIUS! Tutorial Taktikal Coach Bar */}
       {isTutorial && operation.status === 'active' && (
-        <div className="bg-[#112B45] border-b border-[#2A6294] px-4 py-1.5 text-xs flex flex-wrap items-center justify-between gap-2 shrink-0">
-          <div className="min-w-0 flex-1 flex items-center gap-2">
-            <span className="font-mono text-[10px] font-bold text-[#7DD3FC] shrink-0">
+        <div
+          data-testid="bius-tutorial-coach"
+          className="bg-[#112B45] border-b border-[#2A6294] px-2.5 md:px-4 py-1.5 text-xs flex flex-wrap items-center justify-between gap-1.5 md:gap-2 shrink-0"
+        >
+          <div className="min-w-0 flex-1 flex items-start md:items-center gap-1.5 md:gap-2">
+            <span className="font-mono text-[10px] font-bold text-[#7DD3FC] shrink-0 mt-0.5 md:mt-0">
               P{operation.round}/3
             </span>
-            <span className="text-[11px] text-[#E2E8F0] truncate">
-              {operation.round === 1
-                ? 'Pasang Perisai BIUS (Dr. Nadia) pada bumbung klinik atau bina Penghalang (En. Razak), lalu tekan Tamat Giliran.'
-                : operation.round === 2
-                  ? 'Gerakkan En. Razak untuk bersihkan runtuhan (7,6), lalu gunakan Jururawat Aina untuk iringi Pak Cik Hamid ke (8,6).'
-                  : 'Lindungi klinik, selamatkan penduduk, dan stabilkan Hipertensi di Pad Penstabilan.'}
+            <span className="text-[11px] text-[#E2E8F0] leading-snug">
+              {tutorialCoachText}
             </span>
           </div>
-          <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono shrink-0">
+          <div className="hidden sm:flex flex-wrap items-center gap-2 text-[11px] font-mono shrink-0">
             {operation.round === 1 && (
               <span
                 className={`inline-flex items-center gap-1 px-2 py-1 rounded border ${
@@ -514,15 +834,16 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
           <div className="flex-1 relative min-h-0">
             <canvas
               ref={canvasRef}
+              data-testid="bius-tactical-canvas"
               onPointerMove={handleCanvasPointerMove}
               onPointerDown={handleCanvasClick}
-              className="block w-full h-full cursor-pointer"
+              className="block w-full h-full cursor-pointer touch-none"
             />
 
             {/* Compact Top-Left Kaiju & Hovered Tile Readout */}
-            <div className="pointer-events-none absolute top-3 left-3 bg-[#0F1B29]/85 border border-[#273E57] rounded-lg px-2.5 py-1.5 text-[11px] text-[#CBD5E1] space-y-1 max-w-xs">
+            <div className="pointer-events-none absolute top-2 left-2 md:top-3 md:left-3 bg-[#0F1B29]/85 border border-[#273E57] rounded-lg px-2 py-1 md:px-2.5 md:py-1.5 text-[10px] md:text-[11px] text-[#CBD5E1] space-y-0.5 md:space-y-1 max-w-[210px] md:max-w-xs">
               <div className="font-semibold text-[#F8FAFC] flex items-center justify-between gap-2">
-                <span>
+                <span className="truncate">
                   {operation.kaiju.name} · {operation.kaiju.category}
                 </span>
                 {operation.escalated && (
@@ -530,7 +851,7 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
                 )}
               </div>
               {hoveredTileObj && (
-                <div className="pt-1 border-t border-[#253B54] text-[#E2E8F0]">
+                <div className="pt-0.5 md:pt-1 border-t border-[#253B54] text-[#E2E8F0]">
                   Petak ({hoveredTileObj.x},{hoveredTileObj.y}):{' '}
                   <span className="font-semibold text-[#7DD3FC]">
                     {hoveredTileObj.buildingLabel ??
@@ -570,7 +891,8 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
             {/* Action Feedback Toast */}
             {toast && (
               <div
-                className={`pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 px-4 py-2 rounded-md text-xs font-semibold border shadow-md ${
+                data-testid="bius-toast"
+                className={`pointer-events-none absolute bottom-2.5 md:bottom-3 left-1/2 -translate-x-1/2 max-w-[92%] text-center px-3.5 py-2 rounded-md text-xs font-semibold border shadow-md ${
                   toast.ok
                     ? 'bg-[#113D36] border-[#267A6B] text-white'
                     : 'bg-[#7F1D1D] border-[#DC2626] text-white'
@@ -582,8 +904,9 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
           </div>
 
           {/* Bottom Squad Action Control Dock */}
-          <div className="bg-[#122234] border-t border-[#253B54] p-3 shrink-0">
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+          <div className="bg-[#122234] border-t border-[#253B54] p-2 md:p-3 shrink-0">
+            {/* Desktop 3-Column Full Squad Cards */}
+            <div className="hidden md:grid md:grid-cols-3 gap-2.5">
               {operation.units.map((u) => {
                 const isSelected = u.id === selectedUnitId;
                 const roleMeta = ROLE_TACTICAL_ACTIONS[u.role];
@@ -682,11 +1005,130 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
                 );
               })}
             </div>
+
+            {/* Phone / Compact Dock: 3-unit selector + selected-unit actions + Ramalan toggle & Tamat Giliran */}
+            <div className="md:hidden space-y-2">
+              <div className="grid grid-cols-3 gap-1.5">
+                {operation.units.map((u) => {
+                  const isSelected = u.id === selectedUnitId;
+                  const isDown = u.hp <= 0;
+                  return (
+                    <button
+                      key={u.id}
+                      type="button"
+                      disabled={isDown}
+                      onClick={() => {
+                        setSelectedUnitId(u.id);
+                        if (u.movedThisRound && !u.actedThisRound) setActionMode('action');
+                        else setActionMode('move');
+                      }}
+                      className={`px-2 py-1.5 rounded-lg border text-left transition-colors cursor-pointer ${
+                        isDown
+                          ? 'bg-[#17212D] border-[#2B3746] opacity-55'
+                          : isSelected
+                            ? 'bg-[#1A3352] border-[#38BDF8]'
+                            : 'bg-[#16283D] border-[#29405B]'
+                      }`}
+                    >
+                      <div className="text-[11px] font-bold text-white truncate">{u.name}</div>
+                      <div className="flex items-center justify-between text-[10px] font-mono text-[#94A3B8] mt-0.5">
+                        <span className="text-[#34D399]">HP {u.hp}</span>
+                        <span>
+                          <span className={u.movedThisRound ? 'text-[#475569]' : 'text-[#38BDF8]'}>G</span>
+                          {'·'}
+                          <span className={u.actedThisRound ? 'text-[#475569]' : 'text-[#FACC15]'}>T</span>
+                        </span>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {selectedUnit && selectedUnit.hp > 0 && (
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={selectedUnit.movedThisRound || operation.status !== 'active'}
+                    onClick={() => setActionMode('move')}
+                    className={`flex-1 inline-flex items-center justify-center gap-1 px-2 py-1.5 text-[11px] font-semibold rounded transition-colors cursor-pointer ${
+                      selectedUnit.movedThisRound
+                        ? 'bg-[#1E2E42] text-[#64748B] cursor-not-allowed'
+                        : actionMode === 'move'
+                          ? 'bg-[#0284C7] text-white'
+                          : 'bg-[#213B5C] text-[#E0F2FE]'
+                    }`}
+                  >
+                    <Footprints className="w-3.5 h-3.5" />
+                    {selectedUnit.movedThisRound ? 'Sudah Gerak' : `Gerak (${selectedUnit.moveRange})`}
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={selectedUnit.actedThisRound || operation.status !== 'active'}
+                    onClick={() => setActionMode('action')}
+                    className={`flex-1 inline-flex items-center justify-center gap-1 px-2 py-1.5 text-[11px] font-semibold rounded transition-colors cursor-pointer ${
+                      selectedUnit.actedThisRound
+                        ? 'bg-[#1E2E42] text-[#64748B] cursor-not-allowed'
+                        : actionMode === 'action'
+                          ? 'bg-[#CA8A04] text-[#0F172A]'
+                          : 'bg-[#213B5C] text-[#FEF08A]'
+                    }`}
+                  >
+                    <Crosshair className="w-3.5 h-3.5" />
+                    {selectedUnit.actedThisRound
+                      ? 'Selesai'
+                      : ROLE_TACTICAL_ACTIONS[selectedUnit.role].nameBm}
+                  </button>
+
+                  {selectedUnit.movedThisRound &&
+                    !selectedUnit.actedThisRound &&
+                    selectedUnit.moveStartPos && (
+                      <button
+                        type="button"
+                        title="Batal Pergerakan"
+                        onClick={() => {
+                          const res = onCommand({
+                            type: 'BIUS_TACTICAL_UNDO_MOVE',
+                            unitId: selectedUnit.id,
+                          });
+                          showNotice(res.message, res.ok);
+                        }}
+                        className="p-1.5 bg-[#263C56] text-[#E2E8F0] rounded cursor-pointer"
+                      >
+                        <Undo2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                </div>
+              )}
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  data-testid="bius-mobile-forecast-toggle"
+                  aria-expanded={mobileForecastOpen}
+                  onClick={() => setMobileForecastOpen((v) => !v)}
+                  className="inline-flex items-center justify-center gap-1.5 px-3 py-2 bg-[#16283D] border border-[#2C4766] text-[#E2E8F0] text-xs font-semibold rounded-lg cursor-pointer shrink-0"
+                >
+                  <ListChecks className="w-3.5 h-3.5 text-[#38BDF8]" />
+                  <span>Ramalan ({forecast.steps.length})</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="bius-mobile-end-round-btn"
+                  disabled={operation.status !== 'active'}
+                  onClick={handleEndRound}
+                  className="flex-1 py-2 px-3 bg-[#1D4E9E] hover:bg-[#2563EB] disabled:bg-[#334155] text-white font-semibold text-xs rounded-lg transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <Play className="w-3.5 h-3.5" />
+                  Tamat Giliran
+                </button>
+              </div>
+            </div>
           </div>
         </div>
 
-        {/* Right Forecast, Declared Attacks & End-Round Sidebar */}
-        <aside className="w-76 lg:w-80 bg-[#122234] border-l border-[#253B54] flex flex-col shrink-0">
+        {/* Desktop Right Forecast, Declared Attacks & End-Round Sidebar */}
+        <aside className="hidden md:flex w-76 lg:w-80 bg-[#122234] border-l border-[#253B54] flex-col shrink-0">
           <div className="px-4 py-2.5 border-b border-[#253B54]">
             <h2 className="font-display font-bold text-sm text-white">
               Ramalan Giliran
@@ -694,165 +1136,16 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
           </div>
 
           <div className="flex-1 overflow-y-auto p-4 space-y-4 text-xs">
-            {/* Projected Outcome Summary */}
-            <div className="grid grid-cols-2 gap-2 p-2.5 bg-[#0F1B29] border border-[#253B54] rounded-lg">
-              <div>
-                <div className="text-[10px] text-[#94A3B8]">Bangunan Selepas Giliran</div>
-                <div className="font-mono text-sm font-bold tabular-nums text-[#7DD3FC]">
-                  {forecast.projectedBuildingsIntact}/{forecast.projectedTotalBuildings} utuh
-                </div>
-              </div>
-              {!isNcd ? (
-                <div>
-                  <div className="text-[10px] text-[#94A3B8]">Bahaya Selepas Giliran</div>
-                  <div className="font-mono text-sm font-bold tabular-nums text-[#FDE047]">
-                    {forecast.projectedSwarmCount} petak
-                  </div>
-                </div>
-              ) : (
-                <div>
-                  <div className="text-[10px] text-[#94A3B8]">Arah Semasa Kaiju</div>
-                  <div className="font-mono text-sm font-bold tabular-nums text-[#FB923C]">
-                    Menghala {operation.kaiju.facing}
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {/* Ordered Enemy Intents */}
-            <div className="space-y-2">
-              <div className="text-[11px] font-semibold text-[#94A3B8]">
-                Tertib Serangan Diisytiharkan
-              </div>
-              {forecast.steps.map((step) => {
-                const isTileAnchored = step.anchorType === 'tile_anchored';
-                const realHits =
-                  step.buildingHits.filter((b) => !b.blocked).length +
-                  step.unitHits.filter((u) => !u.blocked).length +
-                  step.civilianHits.filter((c) => !c.blocked).length;
-                return (
-                  <div
-                    key={step.intentId}
-                    onMouseEnter={() => setHoveredIntentId(step.intentId)}
-                    onMouseLeave={() => setHoveredIntentId(null)}
-                    className={`p-2.5 rounded-lg border space-y-1.5 transition-colors ${
-                      step.cancelled
-                        ? 'bg-[#132234] border-[#264D47] opacity-85'
-                        : hoveredIntentId === step.intentId
-                          ? 'bg-[#1D3552] border-[#60A5FA]'
-                          : 'bg-[#16283D] border-[#2A425E]'
-                    }`}
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="font-bold text-white flex items-center gap-1.5">
-                        <span
-                          className={`inline-flex items-center justify-center w-5 h-5 border text-white font-mono text-[11px] rounded ${
-                            step.cancelled
-                              ? 'bg-[#114B42] border-[#34D399]'
-                              : 'bg-[#7F1D1D] border-[#F87171]'
-                          }`}
-                        >
-                          {step.order}
-                        </span>
-                        <span className={step.cancelled ? 'line-through text-[#94A3B8]' : ''}>
-                          {step.label}
-                        </span>
-                      </div>
-                      <span className="inline-flex items-center gap-1 font-mono text-[10px] text-[#CBD5E1] shrink-0">
-                        {isTileAnchored ? (
-                          <>
-                            <Anchor className="w-3 h-3 text-[#FACC15]" />
-                            Petak Tetap
-                          </>
-                        ) : (
-                          <>
-                            <Compass className="w-3 h-3 text-[#38BDF8]" />
-                            Ikut Kaiju
-                          </>
-                        )}
-                      </span>
-                    </div>
-
-                    <div
-                      className={`text-[11px] font-medium ${
-                        step.cancelled
-                          ? 'text-[#34D399]'
-                          : realHits > 0
-                            ? 'text-[#FCA5A5]'
-                            : 'text-[#6EE7B7]'
-                      }`}
-                    >
-                      {step.summaryLine}
-                    </div>
-
-                    {step.buildingHits.map((bh, i) => (
-                      <div key={i} className="text-[11px] text-[#E2E8F0]">
-                        · {bh.label}:{' '}
-                        {bh.blocked ? (
-                          <span className="text-[#7DD3FC] font-semibold">Dilindungi (0)</span>
-                        ) : (
-                          <span className="text-[#F87171] font-mono font-semibold">-{bh.damage} HP</span>
-                        )}
-                      </div>
-                    ))}
-                    {step.unitHits.map((uh, i) => (
-                      <div key={i} className="text-[11px] text-[#E2E8F0]">
-                        · Skuad {uh.name}:{' '}
-                        {uh.blocked ? (
-                          <span className="text-[#7DD3FC] font-semibold">Ditahan Caj</span>
-                        ) : (
-                          <span className="text-[#F87171] font-mono font-semibold">-{uh.damage} HP</span>
-                        )}
-                      </div>
-                    ))}
-                    {step.civilianHits.map((ch, i) => (
-                      <div key={i} className="text-[11px] text-[#FDE68A]">
-                        · Penduduk {ch.label}: -{ch.damage} HP
-                      </div>
-                    ))}
-                    {step.displacements.map((d, i) => (
-                      <div key={i} className="text-[11px] text-[#FCD34D]">
-                        · Tolakan: {d.label} ({d.from.x},{d.from.y}) → ({d.to.x},{d.to.y})
-                      </div>
-                    ))}
-                  </div>
-                );
-              })}
-            </div>
-
-            {/* Collapsible Turn Log */}
-            <div className="border-t border-[#253B54] pt-2.5">
-              <button
-                type="button"
-                onClick={() => setShowLog((v) => !v)}
-                className="w-full flex items-center justify-between text-[11px] font-semibold text-[#94A3B8] hover:text-white cursor-pointer"
-              >
-                <span>Log Operasi ({operation.turnLog.length})</span>
-                <span>{showLog ? 'Sembunyi' : 'Lihat'}</span>
-              </button>
-              {showLog && (
-                <div className="mt-1.5 space-y-1 max-h-36 overflow-y-auto pr-1">
-                  {[...operation.turnLog].reverse().slice(0, 8).map((line, i) => (
-                    <div
-                      key={i}
-                      className="text-[11px] text-[#CBD5E1] leading-snug py-1 border-b border-[#1E334B] last:border-0"
-                    >
-                      {line}
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
+            {renderForecastContent()}
           </div>
 
           {/* End Round Primary CTA */}
           <div className="p-3 border-t border-[#253B54] bg-[#0F1B29]">
             <button
+              type="button"
+              data-testid="bius-end-round-btn"
               disabled={operation.status !== 'active'}
-              onClick={() => {
-                const res = onCommand({ type: 'BIUS_END_ROUND' });
-                showNotice(res.message, res.ok);
-              }}
+              onClick={handleEndRound}
               className="w-full py-2.5 px-4 bg-[#1D4E9E] hover:bg-[#2563EB] disabled:bg-[#334155] text-white font-semibold text-sm rounded-lg transition-colors flex items-center justify-center gap-2 cursor-pointer"
             >
               <Play className="w-4 h-4" />
@@ -861,6 +1154,48 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
           </div>
         </aside>
       </div>
+
+      {/* Phone Collapsible Ramalan Giliran Bottom Drawer */}
+      {mobileForecastOpen && (
+        <div
+          className="md:hidden fixed inset-0 z-40 bg-[#070E17]/65 flex flex-col justify-end"
+          onClick={() => setMobileForecastOpen(false)}
+        >
+          <div
+            data-testid="bius-mobile-forecast-panel"
+            onClick={(e) => e.stopPropagation()}
+            className="bg-[#122234] border-t-2 border-[#38BDF8] rounded-t-xl max-h-[72vh] flex flex-col shadow-2xl"
+          >
+            <div className="px-4 py-2.5 border-b border-[#253B54] flex items-center justify-between">
+              <h2 className="font-display font-bold text-sm text-white">
+                Ramalan Giliran
+              </h2>
+              <button
+                type="button"
+                aria-label="Tutup Ramalan Giliran"
+                onClick={() => setMobileForecastOpen(false)}
+                className="p-1 text-[#94A3B8] hover:text-white rounded cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto p-3.5 space-y-3 text-xs">
+              {renderForecastContent()}
+            </div>
+            <div className="p-3 border-t border-[#253B54] bg-[#0F1B29]">
+              <button
+                type="button"
+                disabled={operation.status !== 'active'}
+                onClick={handleEndRound}
+                className="w-full py-2.5 px-4 bg-[#1D4E9E] hover:bg-[#2563EB] disabled:bg-[#334155] text-white font-semibold text-sm rounded-lg transition-colors flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <Play className="w-4 h-4" />
+                Tamat Giliran (Laksana Ramalan)
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Operation Completion Result Modal */}
       {operation.status !== 'active' && operation.resultSummary && (

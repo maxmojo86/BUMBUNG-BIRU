@@ -12,7 +12,7 @@ export const BIUS_INITIAL_PKD_BUDGET_RM = 1500;
 export const BIUS_SHIFT_DURATION_MINUTES = 240;
 
 // Kempen Lima Hari tuned qualification & facility unlock parameters so a well-run clinic opens BIUS before Wave 1 escalates
-export const CAMPAIGN_BIUS_SURPLUS_THRESHOLD_RM_PER_MIN = 3.0;
+export const CAMPAIGN_BIUS_SURPLUS_THRESHOLD_RM_PER_MIN = 2.5;
 export const CAMPAIGN_BIUS_SUSTAIN_MINUTES = 15;
 export const CAMPAIGN_BIUS_FACILITY_COST_RM = 950;
 
@@ -118,8 +118,9 @@ export function getNextScreeningBatch(
 }
 
 /**
- * Record realised operating income (vending sales) in the current in-game minute.
- * Starting allocation, capex, projected grants, and one-off BIUS rewards are NEVER passed here.
+ * Record realised operating income (Bayaran Operasi PKD upon completed visit, vending sales)
+ * in the current in-game minute.
+ * Starting allocation, capex, projected closing bonuses, and one-off BIUS rewards are NEVER passed here.
  */
 export function recordOperatingIncome(state: SimState, amountRm: number): void {
   if (amountRm <= 0 || !state.bius) return;
@@ -214,7 +215,12 @@ export function recomputeRollingOperatingRate(state: SimState, advanceStreak: bo
   const recentIncome = recentSlice.reduce((acc, s) => acc + s.incomeRm, 0);
 
   if (advanceStreak) {
-    if (bius.windowComplete && bius.rollingSurplusPerMin >= bius.thresholdRmPerMin && recentIncome > 0) {
+    // Require the full 60-minute window to be established first, then count consecutive sustain minutes after it
+    if (
+      totalSamples > winMins &&
+      bius.rollingSurplusPerMin >= bius.thresholdRmPerMin &&
+      recentIncome > 0
+    ) {
       bius.consecutiveQualifiedMinutes++;
       if (!bius.qualified && bius.consecutiveQualifiedMinutes >= bius.sustainMinutesRequired) {
         bius.qualified = true;

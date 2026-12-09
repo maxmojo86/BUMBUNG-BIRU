@@ -249,8 +249,8 @@ export const BiusCommandDrawer: React.FC<BiusCommandDrawerProps> = ({
 
           <div className={`text-[10px] leading-snug ${pal.mutedText}`}>
             Tetingkap bergulir {rolling.samplesCollected}/{bius.windowMinutes} minit. Hanya hasil operasi nyata
-            (saringan dibayar &amp; mesin layan diri) tolak kos berulang dikira — baki awal, binaan &amp; hasil
-            belum diterima dikecualikan.
+            (Bayaran Operasi PKD setiap lawatan selesai, kontrak saringan &amp; mesin layan diri) tolak kos
+            berulang dikira — baki awal, perbelanjaan peluasan &amp; bonus tamat syif dikecualikan.
           </div>
 
           {/* Qualification progress bar — live dynamic value over clean atlas track */}
@@ -285,8 +285,8 @@ export const BiusCommandDrawer: React.FC<BiusCommandDrawerProps> = ({
               />
               {!bius.windowComplete && (
                 <div className={`text-[10px] ${pal.mutedText}`}>
-                  Menunggu tetingkap penuh 60 minit pertama ({rolling.samplesCollected}/60 min). Jalankan
-                  Program Saringan Komuniti &amp; Mesin Layan Diri untuk membina lebihan mampan.
+                  Menunggu tetingkap penuh 60 minit pertama ({rolling.samplesCollected}/60 min). Selesaikan
+                  lawatan pesakit dengan lancar (dan tambah kontrak saringan atau mesin layan diri jika mahu).
                 </div>
               )}
             </div>

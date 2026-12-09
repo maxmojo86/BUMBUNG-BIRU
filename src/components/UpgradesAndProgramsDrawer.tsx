@@ -9,8 +9,10 @@ import {
   UPGRADE_CATALOGUE,
   UpgradeCategory,
   VENDING_SELL_PRICE_RM,
+  VISIT_OPERATION_FEE_LABEL,
+  VISIT_OPERATION_FEE_RM,
 } from '../sim/upgrades';
-import { FOLLOWUP_SCREENING_BATCHES } from '../bius/economy';
+import { FOLLOWUP_SCREENING_BATCHES, getRollingOperatingBreakdown } from '../bius/economy';
 import { THEME_PALETTE, VisualTheme } from '../ui/theme';
 import { AtlasButton, AtlasIcon, AtlasProgressBar } from './SkinnedUi';
 
@@ -193,12 +195,13 @@ export const UpgradesAndProgramsDrawer: React.FC<UpgradesAndProgramsDrawerProps>
 
   // mode === 'programs' -> Program & Hasil
   const grant = computeProjectedPkdGrant(state);
+  const rolling = getRollingOperatingBreakdown(state);
   const contract = state.economy.contract;
   const forecast = computeArrivalForecast(state);
   const vendingMachines = state.fixtures.filter((f) => f.kind === 'vending_machine');
   const pendingGrantRm = grant.paid ? 0 : grant.totalProjectedRm;
   const pendingContractRm = contract.status === 'active' ? contract.payoutRm : 0;
-  const totalPendingRm = pendingGrantRm + pendingContractRm;
+  const visitFeeRm = state.economy.visitOperationFeeRm ?? VISIT_OPERATION_FEE_RM;
 
   const vendingEntry = UPGRADE_CATALOGUE.find((u) => u.kind === 'vending_machine')!;
   const afterVendingBuy = state.cash - vendingEntry.priceRm;
@@ -212,7 +215,7 @@ export const UpgradesAndProgramsDrawer: React.FC<UpgradesAndProgramsDrawerProps>
             Program &amp; Hasil Klinik
           </h2>
           <div className={`text-[11px] ${pal.mutedText}`}>
-            Geran PKD, kontrak saringan &amp; ramalan ketibaan
+            Bayaran operasi lawatan, bonus tamat syif &amp; kontrak saringan
           </div>
         </div>
         <button
@@ -226,25 +229,49 @@ export const UpgradesAndProgramsDrawer: React.FC<UpgradesAndProgramsDrawerProps>
       </div>
 
       <div className="flex-1 overflow-y-auto p-3.5 space-y-4 text-xs">
-        {/* Cash vs Pending Income Summary */}
-        <div className={`grid grid-cols-2 gap-2.5 p-3 border rounded-lg ${pal.cardSurface}`}>
-          <div>
-            <div className={`text-[11px] ${pal.mutedText}`}>Tunai Semasa</div>
-            <div
-              className={`font-mono text-base font-bold tabular-nums ${
-                state.cash < 0 ? pal.dangerText : pal.titleText
-              }`}
-            >
-              RM {state.cash.toLocaleString('en-MY')}
+        {/* Baki Tunai vs Lebihan Operasi (60m) vs Anggaran Bonus Tutup */}
+        <div className={`p-3 border rounded-lg space-y-2.5 ${pal.cardSurface}`}>
+          <div className="grid grid-cols-3 gap-2">
+            <div>
+              <div className={`text-[10px] ${pal.mutedText}`}>Baki Tunai</div>
+              <div
+                className={`font-mono text-sm font-bold tabular-nums ${
+                  state.cash < 0 ? pal.dangerText : pal.titleText
+                }`}
+              >
+                RM {state.cash.toLocaleString('en-MY')}
+              </div>
+              <div className={`text-[10px] ${pal.mutedText}`}>Tunai semasa</div>
             </div>
-            <div className={`text-[10px] ${pal.mutedText}`}>Boleh dibelanja sekarang</div>
+            <div className={`border-l pl-2 ${pal.borderSubtle}`}>
+              <div className={`text-[10px] ${pal.mutedText}`}>Lebihan (60m)</div>
+              <div
+                className={`font-mono text-sm font-bold tabular-nums ${
+                  state.bius.rollingSurplusPerMin > 0
+                    ? pal.positiveText
+                    : state.bius.rollingSurplusPerMin < 0
+                      ? pal.dangerText
+                      : pal.titleText
+                }`}
+              >
+                {state.bius.rollingSurplusPerMin >= 0 ? '+' : ''}RM {state.bius.rollingSurplusPerMin.toFixed(1)}/m
+              </div>
+              <div className={`text-[10px] ${pal.mutedText}`}>
+                +RM {rolling.windowIncomeRm.toFixed(0)} / -RM {rolling.windowExpenseRm.toFixed(0)}
+              </div>
+            </div>
+            <div className={`border-l pl-2 ${pal.borderSubtle}`}>
+              <div className={`text-[10px] ${pal.mutedText}`}>Bonus Tutup</div>
+              <div className={`font-mono text-sm font-bold tabular-nums ${pal.positiveText}`}>
+                +RM {pendingGrantRm.toLocaleString('en-MY')}
+              </div>
+              <div className={`text-[10px] ${pal.mutedText}`}>
+                {pendingContractRm > 0 ? `+RM ${pendingContractRm} kontrak` : grant.paid ? 'Sudah dibayar' : 'Masa tunggu'}
+              </div>
+            </div>
           </div>
-          <div className={`border-l pl-2.5 ${pal.borderSubtle}`}>
-            <div className={`text-[11px] ${pal.mutedText}`}>Hasil Belum Diterima</div>
-            <div className={`font-mono text-base font-bold tabular-nums ${pal.positiveText}`}>
-              +RM {totalPendingRm.toLocaleString('en-MY')}
-            </div>
-            <div className={`text-[10px] ${pal.mutedText}`}>Anggaran geran &amp; kontrak</div>
+          <div className={`text-[10px] leading-snug pt-2 border-t ${pal.borderSubtle} ${pal.mutedText}`}>
+            Bilik dan peralatan ialah perbelanjaan peluasan (dikecualikan daripada kadar Lebihan Operasi 60 minit).
           </div>
         </div>
 
@@ -311,28 +338,39 @@ export const UpgradesAndProgramsDrawer: React.FC<UpgradesAndProgramsDrawerProps>
           )}
         </section>
 
-        {/* Geran Prestasi PKD */}
+        {/* Bayaran Operasi PKD & Bonus Prestasi Tamat Syif */}
         <section className={`p-3 border rounded-lg space-y-2 ${pal.cardSurface}`}>
           <div className="flex items-center justify-between gap-2">
-            <div className="font-bold">Geran Prestasi PKD</div>
-            <span className={`text-[10px] font-semibold ${grant.paid ? pal.positiveText : pal.accentText}`}>
-              {grant.paid ? 'Telah Dibayar' : 'Dibayar Tamat Syif'}
+            <div className="font-bold">{VISIT_OPERATION_FEE_LABEL}</div>
+            <span className={`text-[10px] font-semibold ${pal.positiveText}`}>
+              Dibayar Semasa Syif
             </span>
           </div>
           <p className={`text-[11px] leading-snug ${pal.bodyText}`}>
-            RM {state.economy.grantPerVisitRm} bagi setiap lawatan selesai, ditambah bonus RM{' '}
-            {state.economy.grantWaitBonusRm} jika &ge; 10 lawatan selesai dan median menunggu &lt; 25 minit.
+            RM {visitFeeRm} dikreditkan serta-merta ke Baki Tunai &amp; Lebihan Operasi setiap kali satu
+            lawatan pesakit selesai. Bonus masa tunggu RM {state.economy.grantWaitBonusRm} dibayar pada
+            tamat syif jika &ge; {state.economy.grantWaitMinVisits} lawatan selesai dan median menunggu &lt; 25 minit.
           </p>
           <div className={`space-y-1 pt-1 border-t text-[11px] ${pal.borderSubtle}`}>
             <div className="flex justify-between">
               <span className={pal.mutedText}>
-                Lawatan selesai ({grant.completedVisits} × RM {state.economy.grantPerVisitRm})
+                {VISIT_OPERATION_FEE_LABEL} ({grant.paidOperatingVisits} × RM {visitFeeRm})
               </span>
-              <span className="font-mono font-semibold tabular-nums">RM {grant.perVisitRm}</span>
+              <span className={`font-mono font-semibold tabular-nums ${pal.positiveText}`}>
+                +RM {grant.operatingVisitEarnedRm.toLocaleString('en-MY')}
+              </span>
             </div>
+            {grant.legacyUnpaidVisits > 0 && (
+              <div className="flex justify-between">
+                <span className={pal.mutedText}>
+                  Lawatan simpanan terdahulu ({grant.legacyUnpaidVisits} × RM {state.economy.grantPerVisitRm})
+                </span>
+                <span className="font-mono font-semibold tabular-nums">RM {grant.perVisitRm}</span>
+              </div>
+            )}
             <div className="flex justify-between">
               <span className={pal.mutedText}>
-                Bonus masa tunggu (median {grant.medianWaitMinutes} min)
+                Bonus masa tunggu tamat syif (median {grant.medianWaitMinutes} min)
               </span>
               <span
                 className={`font-mono font-semibold tabular-nums ${
@@ -343,7 +381,7 @@ export const UpgradesAndProgramsDrawer: React.FC<UpgradesAndProgramsDrawerProps>
               </span>
             </div>
             <div className={`flex justify-between pt-1 border-t font-semibold ${pal.borderSubtle} ${pal.titleText}`}>
-              <span>{grant.paid ? 'Jumlah Diterima' : 'Anggaran Geran'}</span>
+              <span>{grant.paid ? 'Bonus Tutup Diterima' : 'Anggaran Bonus Tamat Syif'}</span>
               <span className="font-mono tabular-nums">RM {grant.totalProjectedRm}</span>
             </div>
           </div>

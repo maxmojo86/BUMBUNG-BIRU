@@ -365,9 +365,16 @@ export function getCombinationFixtureForPair(a: MaladyId, b: MaladyId): UpgradeC
   );
 }
 
+export const VISIT_OPERATION_FEE_RM = 90;
+export const VISIT_OPERATION_FEE_LABEL = 'Bayaran Operasi PKD';
+
 export function createDefaultEconomyState(scenarioId: ScenarioId | string): EconomyState {
   const isGabungan = scenarioId === 'isnin_pagi_gabungan';
   return {
+    visitOperationFeeRm: VISIT_OPERATION_FEE_RM,
+    visitOperationPaidCount: 0,
+    visitOperationEarnedRm: 0,
+    firstVisitPayoutNotified: false,
     grantPerVisitRm: 25,
     grantWaitBonusRm: 350,
     grantWaitMinVisits: 10,

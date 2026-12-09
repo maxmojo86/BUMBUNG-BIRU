@@ -322,7 +322,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 <>
                   <div className={`grid grid-cols-2 gap-3 pb-3 border-b ${pal.borderSubtle}`}>
                     <div>
-                      <div className={`text-[11px] ${pal.mutedText}`}>Tunai Semasa</div>
+                      <div className={`text-[11px] ${pal.mutedText}`}>Baki Tunai</div>
                       <div
                         className={`font-mono text-base font-bold tabular-nums ${
                           state.cash < 0 ? pal.dangerText : pal.titleText
@@ -332,21 +332,32 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                       </div>
                     </div>
                     <div>
-                      <div className={`text-[11px] ${pal.mutedText}`}>Hasil Belum Diterima</div>
-                      <div className={`font-mono text-base font-bold tabular-nums ${pal.positiveText}`}>
+                      <div className={`text-[11px] ${pal.mutedText}`}>Lebihan Operasi (60m)</div>
+                      <div
+                        className={`font-mono text-base font-bold tabular-nums ${
+                          state.bius.rollingSurplusPerMin > 0
+                            ? pal.positiveText
+                            : state.bius.rollingSurplusPerMin < 0
+                              ? pal.dangerText
+                              : pal.titleText
+                        }`}
+                      >
+                        {state.bius.rollingSurplusPerMin >= 0 ? '+' : ''}RM{' '}
+                        {state.bius.rollingSurplusPerMin.toFixed(2)}/m
+                      </div>
+                    </div>
+                    <div>
+                      <div className={`text-[11px] ${pal.mutedText}`}>Anggaran Bonus Tutup</div>
+                      <div className={`font-mono text-xs font-semibold tabular-nums ${pal.positiveText}`}>
                         +RM {pendingRm.toLocaleString('en-MY')}
                       </div>
                     </div>
                     <div>
-                      <div className={`text-[11px] ${pal.mutedText}`}>Jumlah Dibelanja</div>
-                      <div className={`font-mono text-xs font-semibold tabular-nums ${pal.dangerText}`}>
-                        -RM {totalSpent.toLocaleString('en-MY')}
-                      </div>
-                    </div>
-                    <div>
-                      <div className={`text-[11px] ${pal.mutedText}`}>Hasil Diterima</div>
-                      <div className={`font-mono text-xs font-semibold tabular-nums ${pal.positiveText}`}>
-                        +RM {totalIncomeReceived.toLocaleString('en-MY')}
+                      <div className={`text-[11px] ${pal.mutedText}`}>Hasil Diterima / Dibelanja</div>
+                      <div className="font-mono text-xs font-semibold tabular-nums">
+                        <span className={pal.positiveText}>+RM {totalIncomeReceived.toLocaleString('en-MY')}</span>
+                        {' / '}
+                        <span className={pal.dangerText}>-RM {totalSpent.toLocaleString('en-MY')}</span>
                       </div>
                     </div>
                   </div>
