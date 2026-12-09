@@ -73,8 +73,8 @@ export const MusicVolumeControl: React.FC<MusicVolumeControlProps> = ({
         />
         <span
           className={`text-[11px] font-semibold whitespace-nowrap ${
-            isBius ? 'text-[#B5D6F0]' : 'text-[#334450]'
-          }`}
+            compact ? 'hidden sm:inline' : ''
+          } ${isBius ? 'text-[#B5D6F0]' : 'text-[#334450]'}`}
         >
           Muzik
         </span>
@@ -88,7 +88,7 @@ export const MusicVolumeControl: React.FC<MusicVolumeControlProps> = ({
           aria-valuetext={`${pct}%`}
           onChange={(e) => onChangeMusicVolume(Number(e.target.value) / 100)}
           className={`h-1.5 rounded-lg cursor-pointer accent-current ${
-            compact ? 'w-14 sm:w-16' : 'w-20'
+            compact ? 'w-12 sm:w-16' : 'w-20'
           } ${
             muted
               ? 'opacity-45'

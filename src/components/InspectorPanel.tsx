@@ -107,7 +107,11 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   return (
     <aside
       data-ui-theme={theme}
-      className={`pointer-events-auto fixed right-3 sm:right-4 top-20 bottom-24 z-20 w-80 max-w-[calc(100vw-1.5rem)] backdrop-blur-sm border rounded-xl shadow-sm flex flex-col overflow-hidden ui-theme-transition ${pal.panelSurface}`}
+      data-testid="inspector-panel"
+      className={`pointer-events-auto fixed right-2 sm:right-4 top-[66px] z-30 w-80 sm:w-96 max-w-[calc(100vw-1rem)] backdrop-blur-sm border rounded-xl shadow-md flex flex-col overflow-hidden ui-theme-transition ${pal.panelSurface}`}
+      style={{
+        bottom: 'calc(4.75rem + env(safe-area-inset-bottom))',
+      }}
     >
       {/* Upgrades Catalogue & Clinic Funding Programs Drawers */}
       {(drawer === 'upgrades' || drawer === 'programs') && (
@@ -135,13 +139,13 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
       {/* Staff & Relief Roster Drawer */}
       {drawer === 'staff' && (
         <>
-          <div className={`px-4 py-3 border-b flex items-center justify-between ${pal.borderSubtle}`}>
+          <div className={`px-4 py-2 border-b flex items-center justify-between ${pal.borderSubtle}`}>
             <h2 className={`font-display font-bold text-sm ${pal.titleText}`}>Staf &amp; Gantian</h2>
             <button
               type="button"
               onClick={onClose}
               aria-label="Tutup panel staf"
-              className={`p-1 rounded cursor-pointer ${pal.mutedText} hover:opacity-100`}
+              className={`min-w-[44px] min-h-[44px] -mr-2 flex items-center justify-center rounded cursor-pointer ${pal.mutedText} hover:opacity-100`}
             >
               <X className="w-4 h-4" />
             </button>

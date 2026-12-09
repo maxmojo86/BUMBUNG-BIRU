@@ -35,29 +35,55 @@ interface AtlasButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement>
   touchLarge?: boolean;
 }
 
-export const AtlasButton: React.FC<AtlasButtonProps> = ({
-  theme,
-  skin = 'secondary',
-  active = false,
-  icon,
-  iconSize = 18,
-  touchLarge = false,
-  className = '',
-  children,
-  disabled,
-  type = 'button',
-  ...rest
-}) => {
-  const isBius = theme === 'bius';
+export const AtlasButton = React.forwardRef<HTMLButtonElement, AtlasButtonProps>(
+  (
+    {
+      theme,
+      skin = 'secondary',
+      active = false,
+      icon,
+      iconSize = 18,
+      touchLarge = false,
+      className = '',
+      children,
+      disabled,
+      type = 'button',
+      ...rest
+    },
+    ref
+  ) => {
+    const isBius = theme === 'bius';
 
-  if (skin === 'circle') {
+    if (skin === 'circle') {
+      return (
+        <button
+          ref={ref}
+          type={type}
+          disabled={disabled}
+          className={`atlas-circle-btn ${isBius ? 'atlas-circle-bius' : 'atlas-circle-classic'} ${
+            active ? 'atlas-btn-active' : ''
+          } inline-flex items-center justify-center shrink-0 cursor-pointer disabled:cursor-not-allowed transition-transform duration-150 ${className}`}
+          {...rest}
+        >
+          {icon && <AtlasIcon theme={theme} name={icon} size={iconSize} />}
+          {children}
+        </button>
+      );
+    }
+
+    const themeClass = isBius ? 'atlas-btn-bius' : 'atlas-btn-classic';
+    const variantClass =
+      skin === 'primary' || active ? 'atlas-btn-emphasis' : 'atlas-btn-standard';
+    const sizeClass = touchLarge
+      ? 'min-h-[46px] px-4 py-2.5 text-sm font-bold'
+      : 'min-h-[34px] px-3 py-1.5 text-xs font-semibold';
+
     return (
       <button
+        ref={ref}
         type={type}
         disabled={disabled}
-        className={`atlas-circle-btn ${isBius ? 'atlas-circle-bius' : 'atlas-circle-classic'} ${
-          active ? 'atlas-btn-active' : ''
-        } inline-flex items-center justify-center shrink-0 cursor-pointer disabled:cursor-not-allowed transition-transform duration-150 ${className}`}
+        className={`atlas-btn ${themeClass} ${variantClass} ${sizeClass} inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-not-allowed ${className}`}
         {...rest}
       >
         {icon && <AtlasIcon theme={theme} name={icon} size={iconSize} />}
@@ -65,26 +91,8 @@ export const AtlasButton: React.FC<AtlasButtonProps> = ({
       </button>
     );
   }
-
-  const themeClass = isBius ? 'atlas-btn-bius' : 'atlas-btn-classic';
-  const variantClass =
-    skin === 'primary' || active ? 'atlas-btn-emphasis' : 'atlas-btn-standard';
-  const sizeClass = touchLarge
-    ? 'min-h-[46px] px-4 py-2.5 text-sm font-bold'
-    : 'min-h-[34px] px-3 py-1.5 text-xs font-semibold';
-
-  return (
-    <button
-      type={type}
-      disabled={disabled}
-      className={`atlas-btn ${themeClass} ${variantClass} ${sizeClass} inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-not-allowed ${className}`}
-      {...rest}
-    >
-      {icon && <AtlasIcon theme={theme} name={icon} size={iconSize} />}
-      {children}
-    </button>
-  );
-};
+);
+AtlasButton.displayName = 'AtlasButton';
 
 interface AtlasProgressBarProps {
   theme: VisualTheme;

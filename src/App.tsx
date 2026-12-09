@@ -19,7 +19,7 @@ import {
 } from './bius/tacticsEngine';
 import { TacticalOperationState } from './bius/types';
 import { BiusTacticalView } from './components/BiusTacticalView';
-import { BuildToolbar, DrawerMode } from './components/BuildToolbar';
+import { BuildToolbar, DockSheetMode, DrawerMode } from './components/BuildToolbar';
 import { CampaignCertificateModal } from './components/CampaignCertificateModal';
 import { ClassicTutorialGuide } from './components/ClassicTutorialGuide';
 import { DailyCloseModal } from './components/DailyCloseModal';
@@ -96,6 +96,7 @@ export default function App() {
   const [simVersion, setSimVersion] = useState(0); // triggers React HUD sync
   const [tool, setTool] = useState<ToolMode>({ type: 'select' });
   const [drawer, setDrawer] = useState<DrawerMode>('none');
+  const [activeSheet, setActiveSheet] = useState<DockSheetMode>('none');
   const [selection, setSelection] = useState<SelectionState>({ kind: 'none' });
   const [muted, setMuted] = useState<boolean>(() => loadAudioSettings().muted);
   const [musicVolume, setMusicVolume] = useState<number>(() => loadAudioSettings().musicVolume);
@@ -281,6 +282,7 @@ export default function App() {
     lastProcessedCueIdRef.current = null;
     setTool({ type: 'select' });
     setDrawer('none');
+    setActiveSheet('none');
     setSelection({ kind: 'none' });
     setShowOnboarding(true);
     setShowCertificateOverride(false);
@@ -311,6 +313,7 @@ export default function App() {
     lastProcessedCueIdRef.current = cues.length > 0 ? cues[cues.length - 1].id : null;
     setTool({ type: 'select' });
     setDrawer('none');
+    setActiveSheet('none');
     setSelection({ kind: 'none' });
     setShowOnboarding(false);
     setShowCertificateOverride(false);
@@ -343,6 +346,7 @@ export default function App() {
     lastProcessedCueIdRef.current = null;
     setTool({ type: 'select' });
     setDrawer('none');
+    setActiveSheet('none');
     setSelection({ kind: 'none' });
     setShowOnboarding(false);
     setShowCertificateOverride(false);
@@ -377,6 +381,7 @@ export default function App() {
     lastProcessedCueIdRef.current = cues.length > 0 ? cues[cues.length - 1].id : null;
     setTool({ type: 'select' });
     setDrawer('none');
+    setActiveSheet('none');
     setSelection({ kind: 'none' });
     setShowOnboarding(false);
     setShowCertificateOverride(false);
@@ -517,7 +522,9 @@ export default function App() {
       } else if (key === 'escape') {
         hoverRef.current.dragStart = null;
         setTool({ type: 'select' });
+        setActiveSheet('none');
         setDrawer('none');
+        setSelection({ kind: 'none' });
       }
     };
 
@@ -727,6 +734,9 @@ export default function App() {
     }
     if (sel.kind !== 'none') {
       setDrawer('none');
+      setActiveSheet('none');
+    } else if (activeSheet !== 'none') {
+      setActiveSheet('none');
     }
   };
 
@@ -954,6 +964,7 @@ export default function App() {
         onDispatchMop={() => executeCommand({ type: 'DISPATCH_MOP' })}
         onDismissAlert={(alertId) => executeCommand({ type: 'DISMISS_ALERT', alertId }, true)}
         onFocusAlertTarget={(actionType, targetId) => {
+          setActiveSheet('none');
           if (actionType === 'focus_staff' && targetId) {
             setDrawer('none');
             setSelection({ kind: 'staff', id: targetId });
@@ -965,14 +976,30 @@ export default function App() {
             setDrawer('bius');
           }
         }}
-        onToggleAlertsDrawer={() => setDrawer((d) => (d === 'alerts' ? 'none' : 'alerts'))}
-        onOpenBiusDrawer={() => setDrawer((d) => (d === 'bius' ? 'none' : 'bius'))}
+        onToggleAlertsDrawer={() => {
+          setActiveSheet('none');
+          setDrawer((d) => (d === 'alerts' ? 'none' : 'alerts'));
+        }}
+        onOpenProgramsDrawer={() => {
+          setActiveSheet('none');
+          setDrawer((d) => (d === 'programs' ? 'none' : 'programs'));
+        }}
+        onOpenBiusDrawer={() => {
+          setActiveSheet('none');
+          setDrawer((d) => (d === 'bius' ? 'none' : 'bius'));
+        }}
         onOpenCertificate={() => setShowCertificateOverride(true)}
       />
 
       {/* Classic Guided Monday Tutorial Overlay OR Gentle Morning Onboarding Checklist */}
       {isClassicTutorial && classicStepView && !state.shiftEnded && !state.bius.activeOperation ? (
-        <ClassicTutorialGuide stepView={classicStepView} />
+        <ClassicTutorialGuide
+          stepView={classicStepView}
+          offsetForUrgentBanner={
+            state.tiles.some((t) => t.flooded) ||
+            state.alerts.some((a) => !a.dismissed)
+          }
+        />
       ) : (
         showOnboarding &&
         !state.shiftEnded &&
@@ -1079,17 +1106,39 @@ export default function App() {
         tutorialHighlight={classicStepView?.uiHighlight ?? 'none'}
         tool={tool}
         drawer={drawer}
+        activeSheet={activeSheet}
         cash={state.cash}
         zoom={cameraZoomDisplay}
         biusReady={state.bius.qualified && !state.bius.facilityUnlocked}
         biusUnlocked={state.bius.facilityUnlocked}
+        activeWaveCount={
+          state.campaign?.active
+            ? state.campaign.incidents.filter(
+                (inc) => inc.status === 'alerted' || inc.status === 'escalated'
+              ).length
+            : 0
+        }
         feedbackToast={feedbackToast}
         onSelectTool={(nextTool) => {
           hoverRef.current.dragStart = null;
           setTool(nextTool);
+          if (nextTool.type !== 'select') {
+            setDrawer('none');
+            setSelection({ kind: 'none' });
+          }
         }}
         onRotateFixture={handleRotateFixture}
-        onToggleDrawer={(d) => setDrawer(d)}
+        onToggleDrawer={(d) => {
+          setActiveSheet('none');
+          setDrawer(d);
+        }}
+        onChangeSheet={(sheet) => {
+          setActiveSheet(sheet);
+          if (sheet !== 'none') {
+            setDrawer('none');
+            setSelection({ kind: 'none' });
+          }
+        }}
         onZoomIn={() => adjustZoom(1.16)}
         onZoomOut={() => adjustZoom(0.86)}
         onResetCamera={resetCamera}

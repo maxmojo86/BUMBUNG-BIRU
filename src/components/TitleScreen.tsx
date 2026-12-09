@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { Check, CheckCircle2, ClipboardPlus, Lock, RotateCcw, Shield } from 'lucide-react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Check, CheckCircle2, CircleHelp, ClipboardPlus, Lock, RotateCcw, Shield } from 'lucide-react';
 import { formatDayClockFromMinuteOfDay, getDayNameBm } from '../bius/campaign';
 import { formatGameClock, TICKS_PER_GAME_MINUTE } from '../sim/data';
 import { PlayerProfile } from '../sim/profile';
@@ -11,6 +11,7 @@ import {
   TITLE_LOGOS,
 } from '../ui/theme';
 import { AtlasButton } from './SkinnedUi';
+import { HowToPlayModal } from './HowToPlayModal';
 import { MusicVolumeControl } from './MusicVolumeControl';
 
 export type TitleModeId = 'classic' | 'bius' | 'survive';
@@ -97,9 +98,20 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
     onSelectMode?.(mode);
   };
   const [recordsTooltipVisible, setRecordsTooltipVisible] = useState(false);
+  const [howToPlayTooltipVisible, setHowToPlayTooltipVisible] = useState(false);
+  const [howToPlayOpen, setHowToPlayOpen] = useState(false);
+  const howToPlayBtnRef = useRef<HTMLButtonElement | null>(null);
   const [lockNoticeVisible, setLockNoticeVisible] = useState(false);
   const [seedInput, setSeedInput] = useState(String(defaultSeed));
   const [copiedCode, setCopiedCode] = useState(false);
+
+  const handleCloseHowToPlay = useCallback(() => {
+    setHowToPlayOpen(false);
+    setHowToPlayTooltipVisible(false);
+    window.requestAnimationFrame(() => {
+      howToPlayBtnRef.current?.focus();
+    });
+  }, []);
 
   // Derive Title Screen splash/logo theme strictly from resumable campaign's BIUS facility ownership
   const theme = deriveVisualTheme(savedGame?.state.bius?.facilityUnlocked);
@@ -614,14 +626,14 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
         }`}
       />
 
-      {/* Persistent Audio Controls + Rekod Pesakit Circular Icon Button respecting safe areas */}
+      {/* Persistent Audio Controls + Rekod Pesakit & Cara Bermain Circular Icon Buttons respecting safe areas */}
       <div
-        className="fixed z-20 right-3 top-3 sm:right-5 sm:top-4 flex items-center gap-2"
+        className="fixed z-20 right-2 top-3 sm:right-5 sm:top-4 flex items-center gap-1.5 sm:gap-2"
         style={{
           top: isMobileLandscape
             ? 'max(0.5rem, calc(env(safe-area-inset-top) + 0.35rem))'
-            : 'max(0.85rem, calc(env(safe-area-inset-top) + 0.5rem))',
-          right: 'max(0.85rem, env(safe-area-inset-right))',
+            : 'max(0.75rem, calc(env(safe-area-inset-top) + 0.4rem))',
+          right: 'max(0.5rem, env(safe-area-inset-right))',
         }}
       >
         <MusicVolumeControl
@@ -646,10 +658,10 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             onMouseLeave={() => setRecordsTooltipVisible(false)}
             onFocus={() => setRecordsTooltipVisible(true)}
             onBlur={() => setRecordsTooltipVisible(false)}
-            className={`${isMobileLandscape ? 'w-9 h-9' : 'w-11 h-11'} shadow-md`}
+            className="w-11 h-11 shadow-md"
           >
             <ClipboardPlus
-              className={`${isMobileLandscape ? 'w-[17px] h-[17px]' : 'w-[19px] h-[19px]'} pointer-events-none ${
+              className={`w-[19px] h-[19px] pointer-events-none ${
                 isBiusTheme ? 'text-[#7DD3FC]' : 'text-[#143672]'
               }`}
               aria-hidden="true"
@@ -669,6 +681,50 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             }`}
           >
             REKOD PESAKIT
+          </span>
+        </div>
+
+        <div className="relative inline-flex items-center">
+          <AtlasButton
+            ref={howToPlayBtnRef}
+            theme={theme}
+            skin="circle"
+            aria-label="Cara Bermain"
+            aria-describedby="tooltip-cara-bermain"
+            aria-haspopup="dialog"
+            aria-expanded={howToPlayOpen}
+            data-action="open-cara-bermain"
+            onClick={() => {
+              setHowToPlayTooltipVisible(false);
+              setHowToPlayOpen(true);
+            }}
+            onMouseEnter={() => setHowToPlayTooltipVisible(true)}
+            onMouseLeave={() => setHowToPlayTooltipVisible(false)}
+            onFocus={() => setHowToPlayTooltipVisible(true)}
+            onBlur={() => setHowToPlayTooltipVisible(false)}
+            className="w-11 h-11 shadow-md"
+          >
+            <CircleHelp
+              className={`w-[19px] h-[19px] pointer-events-none ${
+                isBiusTheme ? 'text-[#7DD3FC]' : 'text-[#143672]'
+              }`}
+              aria-hidden="true"
+            />
+          </AtlasButton>
+
+          <span
+            id="tooltip-cara-bermain"
+            role="tooltip"
+            aria-hidden={!howToPlayTooltipVisible}
+            className={`pointer-events-none absolute right-0 top-full mt-2 px-2.5 py-1 rounded-md text-[11px] font-bold tracking-wide whitespace-nowrap border shadow-lg transition-opacity duration-150 ${
+              howToPlayTooltipVisible ? 'opacity-100' : 'opacity-0'
+            } ${
+              isBiusTheme
+                ? 'bg-[#07182B] border-[#38BDF8] text-[#EAF5FF]'
+                : 'bg-[#143672] border-[#1D4E9E] text-[#FCFBF7]'
+            }`}
+          >
+            CARA BERMAIN
           </span>
         </div>
       </div>
@@ -761,6 +817,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           </div>
         </main>
       )}
+      {howToPlayOpen && <HowToPlayModal theme={theme} onClose={handleCloseHowToPlay} />}
     </div>
   );
 };
