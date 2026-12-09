@@ -595,101 +595,175 @@ function extractStrict4x4(filePath, alphaThresh = 24, minComponentPixels = 500, 
   return cells;
 }
 
-function computeFloorPlateMetrics(corners) {
-  const anchorX = Math.round(((corners.left[0] + corners.right[0]) / 2) * 10) / 10;
-  const anchorY = Math.round(((corners.left[1] + corners.right[1]) / 2) * 10) / 10;
-  const extent = ([cx, cy]) => Math.abs(cx - anchorX) / 34 + Math.abs(cy - anchorY) / 17;
-  const rawMaxExtent = Math.max(extent(corners.left), extent(corners.right), extent(corners.near));
-  const maxExtent = Math.ceil(rawMaxExtent * 10000) / 10000;
-  return { anchorX, anchorY, maxExtent, floorPlate: corners };
+/**
+ * Verified floor contact points (actual feet, casters, or base corners — never overhanging
+ * cushions, armrests, footrests, or cabinets) and authored floor-edge directions per crop.
+ *
+ * For rectilinear props:
+ *   left  -> near follows authored slopeDown (> 0, aligned to +X = +0.5)
+ *   near  -> right follows authored slopeUp  (< 0, aligned to -Y = -0.5)
+ *   stretchY = 1 / (slopeDown - slopeUp)
+ *   shearY   = 0.5 - stretchY * slopeDown
+ *   Transform relative to ground pivot (anchorX, anchorY):
+ *     x' = x
+ *     y' = shearY * x + stretchY * y
+ *
+ * For rounded/radial stands (wall_fan, obs_monitor):
+ *   rounded: true -> shearY = 0, stretchY = 1; calibrated ground contact centre & radial bounds.
+ */
+const PROP_GROUND_CALIBRATION = {
+  registration_counter: {
+    front: { left: [8, 252], near: [60, 278], right: [221, 219] },
+    rear: { left: [15, 259], near: [45, 274], right: [231, 206] },
+  },
+  fast_reg_terminal: {
+    front: { left: [5, 227], near: [59.5, 250.5], right: [146, 212] },
+    rear: { left: [5, 225], near: [63.5, 251], right: [154, 210] },
+  },
+  consultation_desk: {
+    front: { left: [17.5, 211], near: [72, 236], right: [223, 182] },
+    rear: { left: [14.5, 207], near: [59.5, 229], right: [221, 172] },
+  },
+  vitals_trolley: {
+    front: { left: [21.5, 255], near: [70, 278], right: [139.5, 251] },
+    rear: { left: [15.5, 252], near: [68.5, 278], right: [135, 253] },
+  },
+  exam_bed: {
+    front: { left: [16, 204], near: [72, 229], right: [233.5, 157] },
+    rear: { left: [17, 191], near: [76.5, 218], right: [247, 143] },
+  },
+  obs_bed: {
+    front: { left: [26, 206], near: [107, 239], right: [240, 174] },
+    rear: { left: [17, 174], near: [100.5, 210], right: [244.5, 141] },
+  },
+  pharmacy_counter: {
+    front: { left: [8, 259], near: [55.5, 285], right: [272, 220] },
+    rear: { left: [16, 230], near: [63, 257], right: [256, 201] },
+  },
+  med_shelf: {
+    front: { left: [12.5, 263], near: [48.5, 284], right: [164.5, 250] },
+    rear: { left: [13, 264], near: [46, 284], right: [164.5, 248] },
+  },
+  queue_sign: {
+    front: { left: [6, 240], near: [49.5, 259.5], right: [121, 232.5] },
+    rear: { left: [7, 245.5], near: [44.5, 262], right: [122, 234.5] },
+  },
+  vending_machine: {
+    front: { left: [18.5, 244], near: [57.5, 261], right: [161.5, 230] },
+    rear: { left: [19.5, 245], near: [60.5, 264], right: [164, 230] },
+  },
+  recliner_chair: {
+    // Verified chair frame feet (excludes extended overhanging footrest on front crop)
+    front: { left: [21.5, 216], near: [100.5, 254], right: [202, 218.5] },
+    rear: { left: [27.5, 205], near: [90, 234], right: [205.5, 201] },
+  },
+  wall_fan: {
+    // Rounded circular pedestal stand — calibrated ground contact centre
+    front: { rounded: true, anchor: [55.5, 264], left: [4, 264], near: [55.5, 284], right: [107, 264] },
+    rear: { rounded: true, anchor: [84, 266], left: [34, 266], near: [84, 286], right: [134, 266] },
+  },
+  waste_bin: {
+    front: { left: [15, 215], near: [78.5, 245], right: [154, 212] },
+    rear: { left: [15, 219.5], near: [69, 246], right: [154, 213.5] },
+  },
+  mop_bucket: {
+    front: { left: [33.5, 261], near: [81.5, 280], right: [162, 248] },
+    rear: { left: [28, 248], near: [78.5, 269], right: [160, 234] },
+  },
+  bench_base: {
+    // Verified tubular leg foot bottoms (actual rubber feet contact centers)
+    front: { left: [17, 141], near: [83.5, 179], right: [213, 132] },
+    rear: { left: [17.5, 140], near: [78, 172], right: [212.5, 124] },
+  },
+  rest_table: {
+    front: { left: [20, 170], near: [92, 206], right: [171, 164] },
+    rear: { left: [18, 172], near: [88, 208], right: [170, 163] },
+  },
+  obs_monitor: {
+    // Rounded 5-star caster rolling stand — calibrated ground contact hub
+    front: { rounded: true, anchor: [58.5, 250], left: [4, 250], near: [58.5, 275], right: [113, 250] },
+    rear: { rounded: true, anchor: [67.5, 249], left: [16, 249], near: [67.5, 273], right: [119, 249] },
+  },
+  bius_console: {
+    front: { left: [20.5, 247], near: [78, 274], right: [166.5, 247] },
+    rear: { left: [25, 246], near: [74.5, 274], right: [162, 248] },
+  },
+  bius_beacon: {
+    front: { left: [21, 212], near: [60, 233], right: [141, 207] },
+    rear: { left: [20, 210], near: [61.5, 233], right: [141, 205] },
+  },
+  waiting_bench: {
+    front: { left: [15.5, 207], near: [82, 243], right: [190.5, 192] },
+    rear: { left: [17.5, 195], near: [72, 231], right: [193, 184] },
+  },
+};
+
+function round4(n) {
+  return Math.round(n * 10000) / 10000;
 }
 
-function measureFloorPlateFromCrop(cell, propId) {
-  const { w, h, rgba } = cell;
+function computeFloorPlateMetrics(cal) {
+  const { left, near, right, rounded, anchor } = cal;
+  const anchorX = rounded && anchor ? anchor[0] : round4((left[0] + right[0]) / 2);
+  const anchorY = rounded && anchor ? anchor[1] : round4((left[1] + right[1]) / 2);
 
-  // Pedestal/circular/star-wheeled vertical stands: measure horizontal base span in bottom 22%
-  if (propId === 'wall_fan' || propId === 'obs_monitor') {
-    const bandTop = Math.round(h * 0.78);
-    let minX = w;
-    let maxX = -1;
-    let maxY = 0;
-    for (let y = bandTop; y < h; y++) {
-      for (let x = 0; x < w; x++) {
-        if (rgba[(y * w + x) * 4 + 3] >= 120) {
-          if (x < minX) minX = x;
-          if (x > maxX) maxX = x;
-          if (y > maxY) maxY = y;
-        }
-      }
-    }
-    const baseSpanY = propId === 'wall_fan' ? Math.round(maxY - 21) : Math.round(maxY - 25);
-    const midX = Math.round((minX + maxX) / 2);
-    return computeFloorPlateMetrics({
-      left: [minX, baseSpanY],
-      right: [maxX, baseSpanY],
-      near: [midX, maxY],
-    });
+  let slopeDown;
+  let slopeUp;
+  let stretchY = 1;
+  let shearY = 0;
+
+  if (!rounded) {
+    slopeDown = (near[1] - left[1]) / (near[0] - left[0]);
+    slopeUp = (right[1] - near[1]) / (right[0] - near[0]);
+    stretchY = 1 / (slopeDown - slopeUp);
+    shearY = 0.5 - stretchY * slopeDown;
   }
 
-  const botYByX = new Int32Array(w).fill(-1);
-  for (let x = 0; x < w; x++) {
-    for (let y = h - 1; y >= 0; y--) {
-      if (rgba[(y * w + x) * 4 + 3] >= 120) {
-        botYByX[x] = y;
-        break;
-      }
-    }
-  }
+  const far = [left[0] + right[0] - near[0], left[1] + right[1] - near[1]];
+  const transformedExtent = ([cx, cy]) => {
+    const rx = cx - anchorX;
+    const ry = cy - anchorY;
+    const tx = rx;
+    const ty = shearY * rx + stretchY * ry;
+    return Math.abs(tx) / 34 + Math.abs(ty) / 17;
+  };
+  const rawMaxExtent = Math.max(
+    transformedExtent(left),
+    transformedExtent(right),
+    transformedExtent(near),
+    transformedExtent(far)
+  );
+  const maxExtent = Math.ceil(rawMaxExtent * 10000) / 10000;
 
-  let maxY = 0;
-  for (let x = 0; x < w; x++) {
-    if (botYByX[x] > maxY) maxY = botYByX[x];
-  }
-  let nxSum = 0;
-  let nxCnt = 0;
-  for (let x = 0; x < w; x++) {
-    if (botYByX[x] >= maxY - 2) {
-      nxSum += x;
-      nxCnt++;
-    }
-  }
-  const nearX = Math.round(nxSum / Math.max(1, nxCnt));
-  const nearY = maxY;
+  return {
+    anchorX,
+    anchorY,
+    maxExtent,
+    rounded: Boolean(rounded),
+    slopeDown: slopeDown !== undefined ? round4(slopeDown) : undefined,
+    slopeUp: slopeUp !== undefined ? round4(slopeUp) : undefined,
+    shearY: round4(shearY),
+    stretchY: round4(stretchY),
+    floorPlate: { left, right, near },
+  };
+}
 
-  let bestLScore = Infinity;
-  let leftX = 0;
-  let leftY = maxY;
-  let bestRScore = -Infinity;
-  let rightX = w - 1;
-  let rightY = maxY;
-  const minGroundY = Math.round(h * 0.45);
-
-  for (let x = 0; x < w; x++) {
-    const y = botYByX[x];
-    if (y < minGroundY) continue;
-    if (x <= nearX) {
-      const sc = x - 1.25 * y;
-      if (sc < bestLScore) {
-        bestLScore = sc;
-        leftX = x;
-        leftY = y;
-      }
-    }
-    if (x >= nearX) {
-      const sc = x + 1.25 * y;
-      if (sc > bestRScore) {
-        bestRScore = sc;
-        rightX = x;
-        rightY = y;
-      }
-    }
+function measureFloorPlateFromCrop(cell, propId, view) {
+  const calibrated = PROP_GROUND_CALIBRATION[propId]?.[view];
+  if (calibrated) {
+    return computeFloorPlateMetrics(calibrated);
   }
-
-  return computeFloorPlateMetrics({
-    left: [leftX, leftY],
-    right: [rightX, rightY],
-    near: [nearX, nearY],
-  });
+  // Structural / non-furniture crops (clinic_door, half_wall, floor_tile, bench_backrest)
+  const { w, h } = cell;
+  return {
+    anchorX: Math.round((w / 2) * 10) / 10,
+    anchorY: Math.round((h * 0.85) * 10) / 10,
+    maxExtent: Math.ceil((w / 68) * 10000) / 10000,
+    rounded: false,
+    shearY: 0,
+    stretchY: 1,
+    floorPlate: { left: [0, Math.round(h * 0.85)], right: [w, Math.round(h * 0.85)], near: [Math.round(w / 2), h] },
+  };
 }
 
 console.log('3. Extracting 3 new 4x4 clinic prop sheets (Service, Waiting Room, Utility)...');
@@ -785,8 +859,8 @@ for (const view of ['front', 'rear']) {
         propManifest.props[entry.id] = { id: entry.id };
       }
 
-      const metrics = measureFloorPlateFromCrop(cell, entry.id);
-      propManifest.props[entry.id][view] = {
+      const metrics = measureFloorPlateFromCrop(cell, entry.id, view);
+      const entryRect = {
         x: curX,
         y: drawY,
         w: cell.w,
@@ -794,8 +868,14 @@ for (const view of ['front', 'rear']) {
         anchorX: metrics.anchorX,
         anchorY: metrics.anchorY,
         maxExtent: metrics.maxExtent,
+        shearY: metrics.shearY,
+        stretchY: metrics.stretchY,
         floorPlate: metrics.floorPlate,
       };
+      if (metrics.rounded) entryRect.rounded = true;
+      if (metrics.slopeDown !== undefined) entryRect.slopeDown = metrics.slopeDown;
+      if (metrics.slopeUp !== undefined) entryRect.slopeUp = metrics.slopeUp;
+      propManifest.props[entry.id][view] = entryRect;
       packedCells.push(cell);
       curX += cell.w + GAP;
     }
@@ -808,97 +888,99 @@ for (const view of ['front', 'rear']) {
   console.log(`   [OK] clinic_props_${view}.png (${maxRowW}x${totalH}, 24 sprites)`);
 }
 
-// Calibrated mounting points for Waiting Room Row 4 split bench parts (padded crop coordinates)
+// Calibrated dual-point socket/post anchors and cushion sitting point for Waiting Room Row 4 split bench parts
+// All coordinates are verified in padded crop space relative to each crop's top-left corner.
 const BENCH_SPRITE_MOUNT = {
   front: {
-    // Base top silver U-sockets: left x=33.3 y=37..57, right x=134.8 y=4..24 (padded) -> bottom-seat midpoint (84.1, 43.5)
-    baseMountX: 84.1,
-    baseMountY: 43.5,
-    // Backrest bottom silver posts: left x=40.6 y=130..165, right x=159.7 y=88..122 (padded) -> bottom midpoint (100.2, 143.5)
-    backrestMountX: 100.2,
-    backrestMountY: 143.5,
-    // Exact span ratio: base socket span 106.73 / backrest post span 126.46
-    backrestScaleRatio: 0.844,
-    // Measured blue cushion top centre Y in padded base crop
-    cushionTopY: 64 + PROP_PAD,
+    // Verified silver U-socket seat points on bench_base.front: left [33.5, 48.0], right [135.5, 15.0]
+    baseSockets: [
+      [33.5, 48.0],
+      [135.5, 15.0],
+    ],
+    // Verified silver backrest post bottoms on bench_backrest.front: left [40.5, 162.0], right [159.0, 119.0]
+    backrestPosts: [
+      [40.5, 162.0],
+      [159.0, 119.0],
+    ],
+    // Verified blue cushion top-surface sitting centre on bench_base.front (where pelvis lands)
+    cushionAnchor: [118.0, 68.0],
   },
   rear: {
-    // Base near-edge silver sockets: left x=102.5 y=82..115, right x=199.0 y=46..80 (padded) -> seated bracket bottom (150.8, 94.0)
-    baseMountX: 150.8,
-    baseMountY: 94.0,
-    // Backrest bottom silver brackets: left x=44.9 y=120..166, right x=174.0 y=80..122 (padded) -> bottom midpoint (109.5, 144.0)
-    backrestMountX: 109.5,
-    backrestMountY: 144.0,
-    // Exact span ratio: base socket span 102.82 / backrest bracket span 135.76
-    backrestScaleRatio: 0.757,
-    // Measured blue cushion top centre Y in padded base crop
-    cushionTopY: 54 + PROP_PAD,
+    // Verified near-edge silver bracket seat points on bench_base.rear: left [101.5, 104.0], right [199.5, 68.0]
+    baseSockets: [
+      [101.5, 104.0],
+      [199.5, 68.0],
+    ],
+    // Verified silver backrest post bottoms on bench_backrest.rear: left [44.0, 163.0], right [173.5, 119.0]
+    backrestPosts: [
+      [44.0, 163.0],
+      [173.5, 119.0],
+    ],
+    // Verified blue cushion top-surface sitting centre on bench_base.rear (where pelvis lands)
+    cushionAnchor: [116.0, 56.0],
   },
 };
 
-// Measured wall & door inner face quads (padded crop coordinates) for affine quad mapping
+// Interior-only texture quads (strictly excluding baked dark borders, bevels, and blue trims!)
+// Projected grid diamonds & wall quads provide the sole visible boundaries, trims, and thresholds.
 const CONSTRUCTION_ART_QUADS = {
   wallPlusY: {
-    // V edge: p1 (upper-right) -> p2 (lower-left)
-    exterior: {
-      p1Bot: [187 + PROP_PAD, 160 + PROP_PAD],
-      p2Bot: [25 + PROP_PAD, 231 + PROP_PAD],
-      p1Top: [187 + PROP_PAD, 3 + PROP_PAD],
-    },
-    interior: {
-      p1Bot: [187 + PROP_PAD, 160 + PROP_PAD],
-      p2Bot: [25 + PROP_PAD, 231 + PROP_PAD],
-      p1Top: [187 + PROP_PAD, 42 + PROP_PAD],
+    // Interior cream plaster of half_wall.front (y cream at x=40 is [107..209], at x=175 is [50..150])
+    interiorPlaster: {
+      p1Bot: [170, 144],
+      p2Bot: [46, 200],
+      p1Top: [170, 58],
     },
   },
   wallPlusX: {
-    // H edge: p1 (upper-left) -> p2 (lower-right)
-    exterior: {
-      p1Bot: [25 + PROP_PAD, 161 + PROP_PAD],
-      p2Bot: [185 + PROP_PAD, 231 + PROP_PAD],
-      p1Top: [25 + PROP_PAD, 2 + PROP_PAD],
-    },
-    interior: {
-      p1Bot: [25 + PROP_PAD, 161 + PROP_PAD],
-      p2Bot: [185 + PROP_PAD, 231 + PROP_PAD],
-      p1Top: [25 + PROP_PAD, 44 + PROP_PAD],
+    // Interior cream plaster of half_wall.rear (y cream at x=40 is [52..149], at x=175 is [110..208])
+    interiorPlaster: {
+      p1Bot: [46, 143],
+      p2Bot: [170, 200],
+      p1Top: [46, 58],
     },
   },
   doorPlusY: {
+    // Interior cream jamb faces of clinic_door.front (excludes dark outlines & blue bottom base)
     jamb0: {
-      p1Bot: [171 + PROP_PAD, 210 + PROP_PAD],
-      p2Bot: [152 + PROP_PAD, 215 + PROP_PAD],
-      p1Top: [171 + PROP_PAD, 6 + PROP_PAD],
+      p1Bot: [172, 184],
+      p2Bot: [154, 190],
+      p1Top: [172, 26],
     },
     jamb1: {
-      p1Bot: [30 + PROP_PAD, 265 + PROP_PAD],
-      p2Bot: [9 + PROP_PAD, 264 + PROP_PAD],
-      p1Top: [30 + PROP_PAD, 50 + PROP_PAD],
+      p1Bot: [30, 232],
+      p2Bot: [12, 232],
+      p1Top: [30, 64],
     },
+    // Interior ribbed cobalt threshold strip of clinic_door.front (strictly inside sill bevels)
     threshold: {
-      p1Bot: [152 + PROP_PAD, 215 + PROP_PAD],
-      p2Bot: [30 + PROP_PAD, 265 + PROP_PAD],
-      p1Top: [152 + PROP_PAD, 198 + PROP_PAD],
+      p1Bot: [148, 222],
+      p2Bot: [36, 263],
+      p1Top: [148, 212],
     },
   },
   doorPlusX: {
+    // Interior cream jamb faces of clinic_door.rear (excludes dark outlines & blue bottom base)
     jamb0: {
-      p1Bot: [9 + PROP_PAD, 209 + PROP_PAD],
-      p2Bot: [27 + PROP_PAD, 214 + PROP_PAD],
-      p1Top: [9 + PROP_PAD, 7 + PROP_PAD],
+      p1Bot: [12, 184],
+      p2Bot: [30, 190],
+      p1Top: [12, 26],
     },
     jamb1: {
-      p1Bot: [151 + PROP_PAD, 265 + PROP_PAD],
-      p2Bot: [169 + PROP_PAD, 264 + PROP_PAD],
-      p1Top: [151 + PROP_PAD, 52 + PROP_PAD],
+      p1Bot: [154, 232],
+      p2Bot: [171, 232],
+      p1Top: [154, 64],
     },
+    // Interior ribbed cobalt threshold strip of clinic_door.rear (strictly inside sill bevels)
     threshold: {
-      p1Bot: [27 + PROP_PAD, 214 + PROP_PAD],
-      p2Bot: [151 + PROP_PAD, 265 + PROP_PAD],
-      p1Top: [27 + PROP_PAD, 198 + PROP_PAD],
+      p1Bot: [36, 222],
+      p2Bot: [148, 263],
+      p1Top: [36, 212],
     },
   },
-  floorTileInsetPx: PROP_PAD,
+  // Interior terrazzo diamond inset on floor_tile (253x157, baked outline ends at x=6/246, y=5/151)
+  floorTileInsetX: 16,
+  floorTileInsetY: 11,
 };
 
 // Write typed src/render/propSpriteManifest.ts
@@ -944,13 +1026,23 @@ export interface PropCropRect {
   y: number;
   w: number;
   h: number;
-  /** Calibrated floor-plate centre X inside crop (average of left & right plate corners) */
+  /** Verified ground contact pivot X inside crop */
   anchorX: number;
-  /** Calibrated floor-plate centre Y inside crop (average of left & right plate corners) */
+  /** Verified ground contact pivot Y inside crop */
   anchorY: number;
-  /** Max isometric diamond extent (|dx|/34 + |dy|/17) of the calibrated floor-plate corners */
+  /** Max isometric diamond extent (|tx|/34 + |ty|/17) of the shear-corrected floor contact corners */
   maxExtent?: number;
-  /** Calibrated left, right, and nearest floor-plate corners relative to crop top-left */
+  /** Vertical shear factor applied around ground pivot so floor edges match +/-0.5 grid slopes while posts stay vertical */
+  shearY: number;
+  /** Vertical scale factor applied around ground pivot so floor edges match +/-0.5 grid slopes */
+  stretchY: number;
+  /** True for rounded/radial stands calibrated by ground contact centre without rectangle-edge shear */
+  rounded?: boolean;
+  /** Authored downward floor edge slope (left -> near) before correction */
+  slopeDown?: number;
+  /** Authored upward floor edge slope (near -> right) before correction */
+  slopeUp?: number;
+  /** Verified left, right, and nearest floor contact points (feet, casters, or base corners) relative to crop top-left */
   floorPlate?: FloorPlateCorners;
 }
 
@@ -969,12 +1061,12 @@ export interface FixtureSpriteBinding {
 }
 
 export interface BenchMountCalibration {
-  baseMountX: number;
-  baseMountY: number;
-  backrestMountX: number;
-  backrestMountY: number;
-  backrestScaleRatio: number;
-  cushionTopY: number;
+  /** Verified [left, right] socket anchor points in the bench_base crop */
+  baseSockets: readonly [readonly [number, number], readonly [number, number]];
+  /** Verified [left, right] post bottom anchor points in the bench_backrest crop */
+  backrestPosts: readonly [readonly [number, number], readonly [number, number]];
+  /** Verified cushion top-surface sitting point in the bench_base crop */
+  cushionAnchor: readonly [number, number];
 }
 
 export interface AffineSourceTri {

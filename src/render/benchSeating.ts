@@ -71,116 +71,62 @@ export function resetVisualBenchSeating(): void {
 
 export function getBenchSlotGeometry(fixture: Fixture): BenchSlotGeometry {
   const { id, x, y, rotation } = fixture;
-  const spritePlacement = computeBenchSpritePlacement(rotation, 1, fixture.kind === 'backrest_bench');
-  // Calibrate pelvis height directly from the Waiting Room Row 4 bench_base blue cushion contour
-  const frontSeatHeightPx = Math.round((spritePlacement.cushionElevationAtZoom1 - 4.2) * 10) / 10;
-  const rearSeatHeightPx = Math.round((spritePlacement.cushionElevationAtZoom1 - 2.0) * 10) / 10;
+  const spritePlacement = computeBenchSpritePlacement(
+    rotation,
+    1,
+    fixture.kind === 'backrest_bench'
+  );
+  const { x: seatDx, y: seatDy } = spritePlacement.seatOffsetAtZoom1;
+
+  // Solve (seatGx, seatGy, seatHeightPx) so that:
+  //   seatGx + seatGy === seatDepth (preserves exact isometric painter's sort order)
+  //   gridToScreen(seatGx, seatGy, cam) - (0, seatHeightPx * cam.zoom)
+  //     === gridToScreen(x + 0.5, y + 0.5, cam) + seatOffsetAtZoom1 * cam.zoom
+  const buildFromDepth = (
+    facing: Direction,
+    backrestInFront: boolean,
+    seatDepth: number,
+    standGx: number,
+    standGy: number,
+    backrestDepth: number
+  ): BenchSlotGeometry => {
+    const seatDiff = x - y + seatDx / 34;
+    const seatGx = 0.5 * (seatDepth + seatDiff);
+    const seatGy = 0.5 * (seatDepth - seatDiff);
+    const seatHeightPx = (seatDepth - (x + y + 1)) * 17 - seatDy;
+    const standDepth = standGx + standGy;
+    return {
+      benchId: id,
+      x,
+      y,
+      rotation,
+      facing,
+      backrestInFront,
+      seatGx,
+      seatGy,
+      seatHeightPx,
+      standGx,
+      standGy,
+      baseDepth: Math.min(seatDepth, standDepth) - 0.04,
+      standDepth,
+      seatDepth,
+      backrestDepth,
+    };
+  };
 
   switch (rotation) {
-    case 0: {
+    case 0:
       // Backrest on North edge (behind patient), patient sits facing South (lower-left, mirrored front pose)
-      const seatGx = x + 0.50;
-      const seatGy = y + 0.44;
-      const standGx = x + 0.50;
-      const standGy = y + 0.72;
-      const seatDepth = seatGx + seatGy;
-      const standDepth = standGx + standGy;
-      return {
-        benchId: id,
-        x,
-        y,
-        rotation,
-        facing: 'S',
-        backrestInFront: false,
-        seatGx,
-        seatGy,
-        seatHeightPx: frontSeatHeightPx,
-        standGx,
-        standGy,
-        baseDepth: Math.min(seatDepth, standDepth) - 0.04,
-        standDepth,
-        seatDepth,
-        backrestDepth: x + 0.50 + (y + 0.25),
-      };
-    }
-    case 180: {
+      return buildFromDepth('S', false, x + y + 0.94, x + 0.5, y + 0.72, x + y + 0.75);
+    case 180:
       // Backrest on South edge (foreground), patient sits facing North (upper-right, rear pose)
-      const seatGx = x + 0.50;
-      const seatGy = y + 0.56;
-      const standGx = x + 0.50;
-      const standGy = y + 0.28;
-      const seatDepth = seatGx + seatGy;
-      const standDepth = standGx + standGy;
-      return {
-        benchId: id,
-        x,
-        y,
-        rotation,
-        facing: 'N',
-        backrestInFront: true,
-        seatGx,
-        seatGy,
-        seatHeightPx: rearSeatHeightPx,
-        standGx,
-        standGy,
-        baseDepth: Math.min(seatDepth, standDepth) - 0.04,
-        standDepth,
-        seatDepth,
-        backrestDepth: x + 0.50 + (y + 0.73),
-      };
-    }
-    case 90: {
+      return buildFromDepth('N', true, x + y + 1.06, x + 0.5, y + 0.28, x + y + 1.23);
+    case 90:
       // Backrest on East edge (foreground), patient sits facing West (upper-left, mirrored rear pose)
-      const seatGx = x + 0.56;
-      const seatGy = y + 0.50;
-      const standGx = x + 0.28;
-      const standGy = y + 0.50;
-      const seatDepth = seatGx + seatGy;
-      const standDepth = standGx + standGy;
-      return {
-        benchId: id,
-        x,
-        y,
-        rotation,
-        facing: 'W',
-        backrestInFront: true,
-        seatGx,
-        seatGy,
-        seatHeightPx: rearSeatHeightPx,
-        standGx,
-        standGy,
-        baseDepth: Math.min(seatDepth, standDepth) - 0.04,
-        standDepth,
-        seatDepth,
-        backrestDepth: x + 0.73 + (y + 0.50),
-      };
-    }
-    case 270: {
+      return buildFromDepth('W', true, x + y + 1.06, x + 0.28, y + 0.5, x + y + 1.23);
+    case 270:
       // Backrest on West edge (behind patient), patient sits facing East (lower-right, front pose)
-      const seatGx = x + 0.44;
-      const seatGy = y + 0.50;
-      const standGx = x + 0.72;
-      const standGy = y + 0.50;
-      const seatDepth = seatGx + seatGy;
-      const standDepth = standGx + standGy;
-      return {
-        benchId: id,
-        x,
-        y,
-        rotation,
-        facing: 'E',
-        backrestInFront: false,
-        seatGx,
-        seatGy,
-        seatHeightPx: frontSeatHeightPx,
-        standGx,
-        standGy,
-        baseDepth: Math.min(seatDepth, standDepth) - 0.04,
-        standDepth,
-        seatDepth,
-        backrestDepth: x + 0.25 + (y + 0.50),
-      };
-    }
+      return buildFromDepth('E', false, x + y + 0.94, x + 0.72, y + 0.5, x + y + 0.75);
   }
 }
 

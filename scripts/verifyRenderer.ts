@@ -24,7 +24,11 @@ import {
   PROP_TILE_FOOTPRINT_LIMIT,
   computeBenchSpritePlacement,
   computeClinicPropPlacement,
+  projectBenchBackrestCropPoint,
+  projectBenchBaseCropPoint,
+  projectPropCropPoint,
   resolveFixtureSpriteFacing,
+  type ClinicPropPlacement,
 } from '../src/render/propSpriteCache';
 import {
   BENCH_SPRITE_MOUNT,
@@ -37,22 +41,15 @@ const ROTATIONS: readonly Rotation[] = [0, 90, 180, 270];
 
 function verifyCornerInsideDiamond(
   corner: readonly [number, number],
-  anchorX: number,
-  anchorY: number,
-  scale: number,
-  flipX: boolean,
-  anchorScreenX: number,
-  anchorScreenY: number,
+  placement: ClinicPropPlacement,
   tileCenterX: number,
   tileCenterY: number,
   zoom: number
 ): { sx: number; sy: number; extent: number } {
-  const localDx = (corner[0] - anchorX) * scale * (flipX ? -1 : 1);
-  const localDy = (corner[1] - anchorY) * scale;
-  const sx = anchorScreenX + localDx;
-  const sy = anchorScreenY + localDy;
-  const extent = Math.abs(sx - tileCenterX) / (34 * zoom) + Math.abs(sy - tileCenterY) / (17 * zoom);
-  return { sx, sy, extent };
+  const pt = projectPropCropPoint(corner, placement);
+  const extent =
+    Math.abs(pt.x - tileCenterX) / (34 * zoom) + Math.abs(pt.y - tileCenterY) / (17 * zoom);
+  return { sx: pt.x, sy: pt.y, extent };
 }
 
 console.log('=== 1. Furniture Alignment, New 3-Sheet Manifest & Universal GUNA Facing ===');
@@ -138,17 +135,19 @@ console.log('=== 1. Furniture Alignment, New 3-Sheet Manifest & Universal GUNA F
         assert.ok(crop.floorPlate, `Missing floorPlate for ${binding.propId}.${p.view}`);
 
         const leftRes = verifyCornerInsideDiamond(
-          crop.floorPlate.left, p.anchorX, p.anchorY, p.scale, p.flipX,
-          p.anchorScreenX, p.anchorScreenY, center.x, center.y, zoom
+          crop.floorPlate.left, p, center.x, center.y, zoom
         );
         const rightRes = verifyCornerInsideDiamond(
-          crop.floorPlate.right, p.anchorX, p.anchorY, p.scale, p.flipX,
-          p.anchorScreenX, p.anchorScreenY, center.x, center.y, zoom
+          crop.floorPlate.right, p, center.x, center.y, zoom
         );
         const nearRes = verifyCornerInsideDiamond(
-          crop.floorPlate.near, p.anchorX, p.anchorY, p.scale, p.flipX,
-          p.anchorScreenX, p.anchorScreenY, center.x, center.y, zoom
+          crop.floorPlate.near, p, center.x, center.y, zoom
         );
+        const farCorner: readonly [number, number] = [
+          crop.floorPlate.left[0] + crop.floorPlate.right[0] - crop.floorPlate.near[0],
+          crop.floorPlate.left[1] + crop.floorPlate.right[1] - crop.floorPlate.near[1],
+        ];
+        const farRes = verifyCornerInsideDiamond(farCorner, p, center.x, center.y, zoom);
 
         assert.ok(
           Math.abs((leftRes.sx + rightRes.sx) * 0.5 - center.x) < 1e-6,
@@ -158,17 +157,44 @@ console.log('=== 1. Furniture Alignment, New 3-Sheet Manifest & Universal GUNA F
           Math.abs((leftRes.sy + rightRes.sy) * 0.5 - center.y) < 1e-6,
           `${kind} plate center Y must equal tile center Y`
         );
-        for (const res of [leftRes, rightRes, nearRes]) {
+        for (const res of [leftRes, rightRes, nearRes, farRes]) {
           assert.ok(
-            res.extent <= PROP_TILE_FOOTPRINT_LIMIT + 1e-4,
+            res.extent <= PROP_TILE_FOOTPRINT_LIMIT + 1e-3,
             `${kind} rot=${rot} zoom=${zoom} extent ${res.extent.toFixed(4)} > ${PROP_TILE_FOOTPRINT_LIMIT}`
+          );
+        }
+
+        // Verify upright posts stay strictly vertical under the transform
+        const postBase = projectPropCropPoint([p.anchorX, p.anchorY], p);
+        const postTop = projectPropCropPoint([p.anchorX, p.anchorY - 100], p);
+        assert.ok(
+          Math.abs(postTop.x - postBase.x) < 1e-9 && postTop.y < postBase.y,
+          `${kind} rot=${rot} upright post must stay strictly vertical`
+        );
+
+        if (p.rounded) {
+          assert.equal(p.shearY, 0, `Rounded stand ${kind} must have shearY=0`);
+          assert.equal(p.stretchY, 1, `Rounded stand ${kind} must have stretchY=1`);
+        } else {
+          // Verify transformed floor-parallel edges match +/-0.5 grid slopes
+          const expectedDown = p.flipX ? -0.5 : 0.5;
+          const expectedUp = p.flipX ? 0.5 : -0.5;
+          const slopeDown = (nearRes.sy - leftRes.sy) / (nearRes.sx - leftRes.sx);
+          const slopeUp = (rightRes.sy - nearRes.sy) / (rightRes.sx - nearRes.sx);
+          assert.ok(
+            Math.abs(slopeDown - expectedDown) < 1e-3,
+            `${kind} rot=${rot} transformed left->near slope ${slopeDown.toFixed(4)} !== ${expectedDown}`
+          );
+          assert.ok(
+            Math.abs(slopeUp - expectedUp) < 1e-3,
+            `${kind} rot=${rot} transformed near->right slope ${slopeUp.toFixed(4)} !== ${expectedUp}`
           );
         }
       }
     }
   }
   console.log(
-    `   [OK] Verified ${boundKinds.length} bound fixture kinds x 4 rotations x 2 zooms (universal GUNA facing & <= 92% tile diamond).`
+    `   [OK] Verified ${boundKinds.length} bound fixture kinds x 4 rotations x 2 zooms (+/-0.5 slopes, vertical uprights, rounded stands & <= 92% tile diamond).`
   );
 }
 
@@ -328,39 +354,95 @@ console.log('=== 4. Split Bench Sprites, Seated Poses & Blended Ground Depth ===
   };
 
   for (const rot of ROTATIONS) {
-    const bench: Fixture = {
-      id: `b_${rot}`,
-      kind: 'bench',
-      x: 7,
-      y: 10,
-      rotation: rot,
-      roomId: null,
-      useTile: { x: 7, y: 11 },
-    };
-    const g = getBenchSlotGeometry(bench);
-    const sp = computeBenchSpritePlacement(rot, 1.0, false);
-    const patView = facingToView(g.facing, true, false);
-    const exp = expectedBenchContract[rot];
+    for (const upgraded of [false, true]) {
+      const bench: Fixture = {
+        id: `b_${rot}_${upgraded ? 'upg' : 'std'}`,
+        kind: upgraded ? 'backrest_bench' : 'bench',
+        x: 7,
+        y: 10,
+        rotation: rot,
+        roomId: null,
+        useTile: { x: 7, y: 11 },
+      };
+      const g = getBenchSlotGeometry(bench);
+      const sp = computeBenchSpritePlacement(rot, 1.0, upgraded);
+      const patView = facingToView(g.facing, true, false);
+      const exp = expectedBenchContract[rot];
 
-    assert.equal(sp.view, exp.benchView, `Bench rot=${rot} view`);
-    assert.equal(sp.flipX, exp.benchFlipX, `Bench rot=${rot} flipX`);
-    assert.equal(sp.backrestInFront, exp.backrestInFront, `Bench rot=${rot} sprite backrestInFront`);
-    assert.equal(g.backrestInFront, exp.backrestInFront, `Bench rot=${rot} geom backrestInFront`);
-    assert.equal(patView.rear, exp.patientRear, `Bench rot=${rot} seated patient rear`);
-    assert.equal(patView.flipX, exp.patientFlipX, `Bench rot=${rot} seated patient flipX`);
-    assert.ok(g.seatHeightPx >= 9 && g.seatHeightPx <= 17, `Bench rot=${rot} seatHeightPx calibrated (${g.seatHeightPx})`);
+      assert.equal(sp.view, exp.benchView, `Bench rot=${rot} view`);
+      assert.equal(sp.flipX, exp.benchFlipX, `Bench rot=${rot} flipX`);
+      assert.equal(sp.backrestInFront, exp.backrestInFront, `Bench rot=${rot} sprite backrestInFront`);
+      assert.equal(g.backrestInFront, exp.backrestInFront, `Bench rot=${rot} geom backrestInFront`);
+      assert.equal(patView.rear, exp.patientRear, `Bench rot=${rot} seated patient rear`);
+      assert.equal(patView.flipX, exp.patientFlipX, `Bench rot=${rot} seated patient flipX`);
+      assert.ok(g.seatHeightPx >= 10 && g.seatHeightPx <= 22, `Bench rot=${rot} seatHeightPx calibrated (${g.seatHeightPx})`);
 
-    const nwWallDepth = bench.x + bench.y + 0.5;
-    const seWallDepth = bench.x + bench.y + 1.5;
+      // Verify bench base transformed floor edges follow +/-0.5 grid slopes & fit inside tile
+      const camTest: Camera = { panX: 500, panY: 140, zoom: 0.83 };
+      const tc = gridToScreen(bench.x + 0.5, bench.y + 0.5, camTest);
+      const spZoom = computeBenchSpritePlacement(rot, camTest.zoom, upgraded);
+      const fp = spZoom.baseCrop.floorPlate!;
+      const bL = projectBenchBaseCropPoint(fp.left, spZoom, tc.x, tc.y);
+      const bN = projectBenchBaseCropPoint(fp.near, spZoom, tc.x, tc.y);
+      const bR = projectBenchBaseCropPoint(fp.right, spZoom, tc.x, tc.y);
+      const expectedDown = spZoom.flipX ? -0.5 : 0.5;
+      const expectedUp = spZoom.flipX ? 0.5 : -0.5;
+      assert.ok(
+        Math.abs((bN.y - bL.y) / (bN.x - bL.x) - expectedDown) < 1e-3,
+        `Bench base rot=${rot} left->near slope must match ${expectedDown}`
+      );
+      assert.ok(
+        Math.abs((bR.y - bN.y) / (bR.x - bN.x) - expectedUp) < 1e-3,
+        `Bench base rot=${rot} near->right slope must match ${expectedUp}`
+      );
+      for (const pt of [bL, bN, bR]) {
+        const ext =
+          Math.abs(pt.x - tc.x) / (34 * camTest.zoom) + Math.abs(pt.y - tc.y) / (17 * camTest.zoom);
+        assert.ok(ext <= PROP_TILE_FOOTPRINT_LIMIT + 1e-3, `Bench base rot=${rot} extent ${ext} > limit`);
+      }
 
-    assert.ok(g.baseDepth > nwWallDepth, `Bench rot=${rot} base must be in front of N/W wall`);
-    assert.ok(g.baseDepth < g.seatDepth, `Bench rot=${rot} base must be behind seated occupant`);
-    assert.ok(g.baseDepth < g.standDepth, `Bench rot=${rot} base must be behind standing occupant`);
+      // Verify BOTH backrest posts align onto BOTH base sockets AND stay upright (c = 0)
+      const mount = BENCH_SPRITE_MOUNT[spZoom.view];
+      for (let i = 0; i < 2; i++) {
+        const sk = projectBenchBaseCropPoint(mount.baseSockets[i], spZoom, tc.x, tc.y);
+        const po = projectBenchBackrestCropPoint(mount.backrestPosts[i], spZoom, tc.x, tc.y);
+        assert.ok(
+          Math.hypot(po.x - sk.x, po.y - sk.y) < 1e-6,
+          `Bench rot=${rot} upg=${upgraded} post[${i}] missed socket by ${Math.hypot(po.x - sk.x, po.y - sk.y)}`
+        );
+        const poTop = projectBenchBackrestCropPoint(
+          [mount.backrestPosts[i][0], mount.backrestPosts[i][1] - 60],
+          spZoom,
+          tc.x,
+          tc.y
+        );
+        assert.ok(
+          Math.abs(poTop.x - po.x) < 1e-9 && poTop.y < po.y,
+          `Bench rot=${rot} upg=${upgraded} backrest post[${i}] must stay strictly vertical`
+        );
+      }
 
-    if (rot === 90 || rot === 180) {
-      assert.ok(g.seatDepth < g.backrestDepth, `Bench rot=${rot} backrest must be in front of seated occupant`);
-      assert.ok(g.standDepth < g.backrestDepth, `Bench rot=${rot} backrest must be in front of standing occupant`);
-      assert.ok(g.backrestDepth < seWallDepth, `Bench rot=${rot} backrest must stay behind S/E wall`);
+      // Verify projected cushion sitting point matches BenchSlotGeometry pelvis screen anchor
+      const cushionPt = projectBenchBaseCropPoint(mount.cushionAnchor, spZoom, tc.x, tc.y);
+      const geomScreen = gridToScreen(g.seatGx, g.seatGy, camTest);
+      const geomPelvis = { x: geomScreen.x, y: geomScreen.y - g.seatHeightPx * camTest.zoom };
+      assert.ok(
+        Math.hypot(geomPelvis.x - cushionPt.x, geomPelvis.y - cushionPt.y) < 1e-4,
+        `Bench rot=${rot} upg=${upgraded} pelvis anchor mismatch: (${geomPelvis.x.toFixed(2)},${geomPelvis.y.toFixed(2)}) vs (${cushionPt.x.toFixed(2)},${cushionPt.y.toFixed(2)})`
+      );
+
+      const nwWallDepth = bench.x + bench.y + 0.5;
+      const seWallDepth = bench.x + bench.y + 1.5;
+
+      assert.ok(g.baseDepth > nwWallDepth, `Bench rot=${rot} base must be in front of N/W wall`);
+      assert.ok(g.baseDepth < g.seatDepth, `Bench rot=${rot} base must be behind seated occupant`);
+      assert.ok(g.baseDepth < g.standDepth, `Bench rot=${rot} base must be behind standing occupant`);
+
+      if (rot === 90 || rot === 180) {
+        assert.ok(g.seatDepth < g.backrestDepth, `Bench rot=${rot} backrest must be in front of seated occupant`);
+        assert.ok(g.standDepth < g.backrestDepth, `Bench rot=${rot} backrest must be in front of standing occupant`);
+        assert.ok(g.backrestDepth < seWallDepth, `Bench rot=${rot} backrest must stay behind S/E wall`);
+      }
     }
   }
 

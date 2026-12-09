@@ -40,13 +40,23 @@ export interface PropCropRect {
   y: number;
   w: number;
   h: number;
-  /** Calibrated floor-plate centre X inside crop (average of left & right plate corners) */
+  /** Verified ground contact pivot X inside crop */
   anchorX: number;
-  /** Calibrated floor-plate centre Y inside crop (average of left & right plate corners) */
+  /** Verified ground contact pivot Y inside crop */
   anchorY: number;
-  /** Max isometric diamond extent (|dx|/34 + |dy|/17) of the calibrated floor-plate corners */
+  /** Max isometric diamond extent (|tx|/34 + |ty|/17) of the shear-corrected floor contact corners */
   maxExtent?: number;
-  /** Calibrated left, right, and nearest floor-plate corners relative to crop top-left */
+  /** Vertical shear factor applied around ground pivot so floor edges match +/-0.5 grid slopes while posts stay vertical */
+  shearY: number;
+  /** Vertical scale factor applied around ground pivot so floor edges match +/-0.5 grid slopes */
+  stretchY: number;
+  /** True for rounded/radial stands calibrated by ground contact centre without rectangle-edge shear */
+  rounded?: boolean;
+  /** Authored downward floor edge slope (left -> near) before correction */
+  slopeDown?: number;
+  /** Authored upward floor edge slope (near -> right) before correction */
+  slopeUp?: number;
+  /** Verified left, right, and nearest floor contact points (feet, casters, or base corners) relative to crop top-left */
   floorPlate?: FloorPlateCorners;
 }
 
@@ -65,12 +75,12 @@ export interface FixtureSpriteBinding {
 }
 
 export interface BenchMountCalibration {
-  baseMountX: number;
-  baseMountY: number;
-  backrestMountX: number;
-  backrestMountY: number;
-  backrestScaleRatio: number;
-  cushionTopY: number;
+  /** Verified [left, right] socket anchor points in the bench_base crop */
+  baseSockets: readonly [readonly [number, number], readonly [number, number]];
+  /** Verified [left, right] post bottom anchor points in the bench_backrest crop */
+  backrestPosts: readonly [readonly [number, number], readonly [number, number]];
+  /** Verified cushion top-surface sitting point in the bench_base crop */
+  cushionAnchor: readonly [number, number];
 }
 
 export interface AffineSourceTri {
@@ -93,22 +103,26 @@ export const CLINIC_PROP_MANIFEST: Record<ClinicPropSpriteId, ClinicPropEntry> =
       "w": 241,
       "h": 281,
       "anchorX": 114.5,
-      "anchorY": 236,
-      "maxExtent": 4.1324,
+      "anchorY": 235.5,
+      "maxExtent": 4.7353,
+      "shearY": -0.0771,
+      "stretchY": 1.1541,
       "floorPlate": {
         "left": [
           8,
-          253
+          252
         ],
         "right": [
           221,
           219
         ],
         "near": [
-          62,
+          60,
           278
         ]
-      }
+      },
+      "slopeDown": 0.5,
+      "slopeUp": -0.3665
     },
     "rear": {
       "x": 8,
@@ -116,8 +130,10 @@ export const CLINIC_PROP_MANIFEST: Record<ClinicPropSpriteId, ClinicPropEntry> =
       "w": 239,
       "h": 277,
       "anchorX": 123,
-      "anchorY": 233,
-      "maxExtent": 4.7059,
+      "anchorY": 232.5,
+      "maxExtent": 5.4706,
+      "shearY": -0.0776,
+      "stretchY": 1.1553,
       "floorPlate": {
         "left": [
           15,
@@ -125,13 +141,15 @@ export const CLINIC_PROP_MANIFEST: Record<ClinicPropSpriteId, ClinicPropEntry> =
         ],
         "right": [
           231,
-          207
+          206
         ],
         "near": [
           45,
           274
         ]
-      }
+      },
+      "slopeDown": 0.5,
+      "slopeUp": -0.3656
     }
   },
   "fast_reg_terminal": {
@@ -141,12 +159,14 @@ export const CLINIC_PROP_MANIFEST: Record<ClinicPropSpriteId, ClinicPropEntry> =
       "y": 35,
       "w": 151,
       "h": 254,
-      "anchorX": 75,
+      "anchorX": 75.5,
       "anchorY": 219.5,
-      "maxExtent": 2.5295,
+      "maxExtent": 2.5442,
+      "shearY": 0.0079,
+      "stretchY": 1.1412,
       "floorPlate": {
         "left": [
-          4,
+          5,
           227
         ],
         "right": [
@@ -154,22 +174,26 @@ export const CLINIC_PROP_MANIFEST: Record<ClinicPropSpriteId, ClinicPropEntry> =
           212
         ],
         "near": [
-          60,
-          251
+          59.5,
+          250.5
         ]
-      }
+      },
+      "slopeDown": 0.4312,
+      "slopeUp": -0.4451
     },
     "rear": {
       "x": 255,
       "y": 36,
       "w": 158,
       "h": 254,
-      "anchorX": 79,
+      "anchorX": 79.5,
       "anchorY": 217.5,
-      "maxExtent": 2.6471,
+      "maxExtent": 2.6618,
+      "shearY": 0.0048,
+      "stretchY": 1.1142,
       "floorPlate": {
         "left": [
-          4,
+          5,
           225
         ],
         "right": [
@@ -177,10 +201,12 @@ export const CLINIC_PROP_MANIFEST: Record<ClinicPropSpriteId, ClinicPropEntry> =
           210
         ],
         "near": [
-          63,
+          63.5,
           251
         ]
-      }
+      },
+      "slopeDown": 0.4444,
+      "slopeUp": -0.453
     }
   },
   "consultation_desk": {
@@ -190,46 +216,54 @@ export const CLINIC_PROP_MANIFEST: Record<ClinicPropSpriteId, ClinicPropEntry> =
       "y": 49,
       "w": 241,
       "h": 240,
-      "anchorX": 120,
-      "anchorY": 195.5,
-      "maxExtent": 4.0295,
+      "anchorX": 120.25,
+      "anchorY": 196.5,
+      "maxExtent": 4.4412,
+      "shearY": -0.0619,
+      "stretchY": 1.225,
       "floorPlate": {
         "left": [
-          12,
-          210
+          17.5,
+          211
         ],
         "right": [
-          228,
-          181
+          223,
+          182
         ],
         "near": [
-          73,
+          72,
           236
         ]
-      }
+      },
+      "slopeDown": 0.4587,
+      "slopeUp": -0.3576
     },
     "rear": {
       "x": 421,
       "y": 57,
       "w": 238,
       "h": 233,
-      "anchorX": 117.5,
-      "anchorY": 188,
-      "maxExtent": 4.1912,
+      "anchorX": 117.75,
+      "anchorY": 189.5,
+      "maxExtent": 4.75,
+      "shearY": -0.0807,
+      "stretchY": 1.1879,
       "floorPlate": {
         "left": [
-          9,
-          205
+          14.5,
+          207
         ],
         "right": [
-          226,
-          171
+          221,
+          172
         ],
         "near": [
-          59,
+          59.5,
           229
         ]
-      }
+      },
+      "slopeDown": 0.4889,
+      "slopeUp": -0.3529
     }
   },
   "vitals_trolley": {
@@ -239,46 +273,54 @@ export const CLINIC_PROP_MANIFEST: Record<ClinicPropSpriteId, ClinicPropEntry> =
       "y": 8,
       "w": 156,
       "h": 281,
-      "anchorX": 82.5,
-      "anchorY": 250,
-      "maxExtent": 2.1618,
+      "anchorX": 80.5,
+      "anchorY": 253,
+      "maxExtent": 2.0442,
+      "shearY": -0.0497,
+      "stretchY": 1.1591,
       "floorPlate": {
         "left": [
-          15,
-          253
+          21.5,
+          255
         ],
         "right": [
-          150,
-          247
+          139.5,
+          251
         ],
         "near": [
-          71,
+          70,
           278
         ]
-      }
+      },
+      "slopeDown": 0.4742,
+      "slopeUp": -0.3885
     },
     "rear": {
       "x": 667,
       "y": 8,
       "w": 161,
       "h": 282,
-      "anchorX": 77.5,
-      "anchorY": 249,
-      "maxExtent": 2.103,
+      "anchorX": 75.25,
+      "anchorY": 252.5,
+      "maxExtent": 1.9559,
+      "shearY": -0.0661,
+      "stretchY": 1.1541,
       "floorPlate": {
         "left": [
-          8,
-          250
+          15.5,
+          252
         ],
         "right": [
-          147,
-          248
+          135,
+          253
         ],
         "near": [
-          69,
+          68.5,
           278
         ]
-      }
+      },
+      "slopeDown": 0.4906,
+      "slopeUp": -0.3759
     }
   },
   "exam_bed": {
@@ -288,46 +330,54 @@ export const CLINIC_PROP_MANIFEST: Record<ClinicPropSpriteId, ClinicPropEntry> =
       "y": 56,
       "w": 254,
       "h": 233,
-      "anchorX": 125.5,
-      "anchorY": 178.5,
-      "maxExtent": 4.8089,
+      "anchorX": 124.75,
+      "anchorY": 180.5,
+      "maxExtent": 4.75,
+      "shearY": -0.0003,
+      "stretchY": 1.1208,
       "floorPlate": {
         "left": [
-          9,
-          202
+          16,
+          204
         ],
         "right": [
-          242,
-          155
+          233.5,
+          157
         ],
         "near": [
           72,
           229
         ]
-      }
+      },
+      "slopeDown": 0.4464,
+      "slopeUp": -0.4458
     },
     "rear": {
       "x": 836,
       "y": 68,
       "w": 266,
       "h": 222,
-      "anchorX": 132.5,
-      "anchorY": 165.5,
+      "anchorX": 132,
+      "anchorY": 167,
       "maxExtent": 5.0148,
+      "shearY": -0.0078,
+      "stretchY": 1.119,
       "floorPlate": {
         "left": [
-          11,
-          190
+          17,
+          191
         ],
         "right": [
-          254,
-          141
+          247,
+          143
         ],
         "near": [
-          76,
+          76.5,
           218
         ]
-      }
+      },
+      "slopeDown": 0.4538,
+      "slopeUp": -0.4399
     }
   },
   "obs_bed": {
@@ -338,45 +388,53 @@ export const CLINIC_PROP_MANIFEST: Record<ClinicPropSpriteId, ClinicPropEntry> =
       "w": 260,
       "h": 243,
       "anchorX": 133,
-      "anchorY": 188.5,
-      "maxExtent": 4.3236,
+      "anchorY": 190,
+      "maxExtent": 3.9118,
+      "shearY": 0.0454,
+      "stretchY": 1.1159,
       "floorPlate": {
         "left": [
-          19,
-          205
+          26,
+          206
         ],
         "right": [
-          247,
-          172
+          240,
+          174
         ],
         "near": [
           107,
           239
         ]
-      }
+      },
+      "slopeDown": 0.4074,
+      "slopeUp": -0.4887
     },
     "rear": {
       "x": 1110,
       "y": 76,
       "w": 269,
       "h": 214,
-      "anchorX": 130.5,
-      "anchorY": 155,
-      "maxExtent": 4.603,
+      "anchorX": 130.75,
+      "anchorY": 157.5,
+      "maxExtent": 4.2353,
+      "shearY": 0.0264,
+      "stretchY": 1.0985,
       "floorPlate": {
         "left": [
-          8,
-          172
+          17,
+          174
         ],
         "right": [
-          253,
-          138
+          244.5,
+          141
         ],
         "near": [
-          101,
+          100.5,
           210
         ]
-      }
+      },
+      "slopeDown": 0.4311,
+      "slopeUp": -0.4792
     }
   },
   "pharmacy_counter": {
@@ -386,46 +444,54 @@ export const CLINIC_PROP_MANIFEST: Record<ClinicPropSpriteId, ClinicPropEntry> =
       "y": 297,
       "w": 283,
       "h": 288,
-      "anchorX": 140.5,
-      "anchorY": 240,
-      "maxExtent": 5.1324,
+      "anchorX": 140,
+      "anchorY": 239.5,
+      "maxExtent": 6.3677,
+      "shearY": -0.1458,
+      "stretchY": 1.1798,
       "floorPlate": {
         "left": [
-          9,
-          260
+          8,
+          259
         ],
         "right": [
           272,
           220
         ],
         "near": [
-          56,
+          55.5,
           285
         ]
-      }
+      },
+      "slopeDown": 0.5474,
+      "slopeUp": -0.3002
     },
     "rear": {
       "x": 8,
       "y": 328,
       "w": 264,
       "h": 261,
-      "anchorX": 135,
-      "anchorY": 216,
-      "maxExtent": 4.5,
+      "anchorX": 136,
+      "anchorY": 215.5,
+      "maxExtent": 5.6765,
+      "shearY": -0.1644,
+      "stretchY": 1.1566,
       "floorPlate": {
         "left": [
-          15,
+          16,
           230
         ],
         "right": [
-          255,
-          202
+          256,
+          201
         ],
         "near": [
-          64,
+          63,
           257
         ]
-      }
+      },
+      "slopeDown": 0.5745,
+      "slopeUp": -0.2902
     }
   },
   "med_shelf": {
@@ -435,46 +501,54 @@ export const CLINIC_PROP_MANIFEST: Record<ClinicPropSpriteId, ClinicPropEntry> =
       "y": 298,
       "w": 180,
       "h": 287,
-      "anchorX": 88,
-      "anchorY": 255.5,
-      "maxExtent": 2.853,
+      "anchorX": 88.5,
+      "anchorY": 256.5,
+      "maxExtent": 3.4118,
+      "shearY": -0.1656,
+      "stretchY": 1.141,
       "floorPlate": {
         "left": [
-          6,
-          262
+          12.5,
+          263
         ],
         "right": [
-          170,
-          249
+          164.5,
+          250
         ],
         "near": [
-          48,
+          48.5,
           284
         ]
-      }
+      },
+      "slopeDown": 0.5833,
+      "slopeUp": -0.2931
     },
     "rear": {
       "x": 280,
       "y": 301,
       "w": 178,
       "h": 288,
-      "anchorX": 88.5,
-      "anchorY": 255,
-      "maxExtent": 2.9265,
+      "anchorX": 88.75,
+      "anchorY": 256,
+      "maxExtent": 3.4853,
+      "shearY": -0.1661,
+      "stretchY": 1.0991,
       "floorPlate": {
         "left": [
-          8,
-          263
+          13,
+          264
         ],
         "right": [
-          169,
-          247
+          164.5,
+          248
         ],
         "near": [
-          47,
+          46,
           284
         ]
-      }
+      },
+      "slopeDown": 0.6061,
+      "slopeUp": -0.3038
     }
   },
   "queue_sign": {
@@ -485,22 +559,26 @@ export const CLINIC_PROP_MANIFEST: Record<ClinicPropSpriteId, ClinicPropEntry> =
       "w": 129,
       "h": 263,
       "anchorX": 63.5,
-      "anchorY": 236,
-      "maxExtent": 1.9559,
+      "anchorY": 236.25,
+      "maxExtent": 2.103,
+      "shearY": -0.0428,
+      "stretchY": 1.2108,
       "floorPlate": {
         "left": [
-          5,
+          6,
           240
         ],
         "right": [
-          122,
-          232
+          121,
+          232.5
         ],
         "near": [
-          50,
-          260
+          49.5,
+          259.5
         ]
-      }
+      },
+      "slopeDown": 0.4483,
+      "slopeUp": -0.3776
     },
     "rear": {
       "x": 466,
@@ -508,22 +586,26 @@ export const CLINIC_PROP_MANIFEST: Record<ClinicPropSpriteId, ClinicPropEntry> =
       "w": 129,
       "h": 266,
       "anchorX": 64.5,
-      "anchorY": 239.5,
-      "maxExtent": 2.0442,
+      "anchorY": 240,
+      "maxExtent": 2.2795,
+      "shearY": -0.0536,
+      "stretchY": 1.2581,
       "floorPlate": {
         "left": [
-          6,
-          245
+          7,
+          245.5
         ],
         "right": [
-          123,
-          234
+          122,
+          234.5
         ],
         "near": [
-          45,
+          44.5,
           262
         ]
-      }
+      },
+      "slopeDown": 0.44,
+      "slopeUp": -0.3548
     }
   },
   "vending_machine": {
@@ -534,45 +616,53 @@ export const CLINIC_PROP_MANIFEST: Record<ClinicPropSpriteId, ClinicPropEntry> =
       "w": 183,
       "h": 264,
       "anchorX": 90,
-      "anchorY": 235.5,
-      "maxExtent": 2.7059,
+      "anchorY": 237,
+      "maxExtent": 3.0589,
+      "shearY": -0.0939,
+      "stretchY": 1.3624,
       "floorPlate": {
         "left": [
-          11,
-          242
+          18.5,
+          244
         ],
         "right": [
-          169,
-          229
+          161.5,
+          230
         ],
         "near": [
-          58,
+          57.5,
           261
         ]
-      }
+      },
+      "slopeDown": 0.4359,
+      "slopeUp": -0.2981
     },
     "rear": {
       "x": 603,
       "y": 322,
       "w": 185,
       "h": 267,
-      "anchorX": 92,
-      "anchorY": 236.5,
-      "maxExtent": 2.7648,
+      "anchorX": 91.75,
+      "anchorY": 237.5,
+      "maxExtent": 3.0442,
+      "shearY": -0.0852,
+      "stretchY": 1.2628,
       "floorPlate": {
         "left": [
-          13,
-          244
+          19.5,
+          245
         ],
         "right": [
-          171,
-          229
+          164,
+          230
         ],
         "near": [
-          61,
+          60.5,
           264
         ]
-      }
+      },
+      "slopeDown": 0.4634,
+      "slopeUp": -0.3285
     }
   },
   "recliner_chair": {
@@ -582,46 +672,54 @@ export const CLINIC_PROP_MANIFEST: Record<ClinicPropSpriteId, ClinicPropEntry> =
       "y": 328,
       "w": 229,
       "h": 257,
-      "anchorX": 118.5,
-      "anchorY": 216.5,
-      "maxExtent": 3.1324,
+      "anchorX": 111.75,
+      "anchorY": 217.25,
+      "maxExtent": 2.9853,
+      "shearY": -0.079,
+      "stretchY": 1.2037,
       "floorPlate": {
         "left": [
-          15,
-          215
+          21.5,
+          216
         ],
         "right": [
-          222,
-          218
+          202,
+          218.5
         ],
         "near": [
-          100,
+          100.5,
           254
         ]
-      }
+      },
+      "slopeDown": 0.481,
+      "slopeUp": -0.3498
     },
     "rear": {
       "x": 796,
       "y": 351,
       "w": 228,
       "h": 238,
-      "anchorX": 117,
-      "anchorY": 201.5,
-      "maxExtent": 2.9706,
+      "anchorX": 116.5,
+      "anchorY": 203,
+      "maxExtent": 3.3971,
+      "shearY": -0.1189,
+      "stretchY": 1.3338,
       "floorPlate": {
         "left": [
-          21,
-          204
+          27.5,
+          205
         ],
         "right": [
-          213,
-          199
+          205.5,
+          201
         ],
         "near": [
           90,
           234
         ]
-      }
+      },
+      "slopeDown": 0.464,
+      "slopeUp": -0.2857
     }
   },
   "wall_fan": {
@@ -632,45 +730,51 @@ export const CLINIC_PROP_MANIFEST: Record<ClinicPropSpriteId, ClinicPropEntry> =
       "w": 141,
       "h": 288,
       "anchorX": 55.5,
-      "anchorY": 263,
+      "anchorY": 264,
       "maxExtent": 1.5148,
+      "shearY": 0,
+      "stretchY": 1,
       "floorPlate": {
         "left": [
           4,
-          263
+          264
         ],
         "right": [
           107,
-          263
+          264
         ],
         "near": [
-          56,
+          55.5,
           284
         ]
-      }
+      },
+      "rounded": true
     },
     "rear": {
       "x": 1032,
       "y": 298,
       "w": 138,
       "h": 291,
-      "anchorX": 84.5,
+      "anchorX": 84,
       "anchorY": 266,
-      "maxExtent": 1.4853,
+      "maxExtent": 1.4706,
+      "shearY": 0,
+      "stretchY": 1,
       "floorPlate": {
         "left": [
           34,
           266
         ],
         "right": [
-          135,
+          134,
           266
         ],
         "near": [
-          85,
-          287
+          84,
+          286
         ]
-      }
+      },
+      "rounded": true
     }
   },
   "waste_bin": {
@@ -680,23 +784,27 @@ export const CLINIC_PROP_MANIFEST: Record<ClinicPropSpriteId, ClinicPropEntry> =
       "y": 628,
       "w": 172,
       "h": 249,
-      "anchorX": 85,
+      "anchorX": 84.5,
       "anchorY": 213.5,
-      "maxExtent": 2.1471,
+      "maxExtent": 2.2206,
+      "shearY": -0.0194,
+      "stretchY": 1.0995,
       "floorPlate": {
         "left": [
           15,
           215
         ],
         "right": [
-          155,
+          154,
           212
         ],
         "near": [
-          79,
+          78.5,
           245
         ]
-      }
+      },
+      "slopeDown": 0.4724,
+      "slopeUp": -0.4371
     },
     "rear": {
       "x": 8,
@@ -704,22 +812,26 @@ export const CLINIC_PROP_MANIFEST: Record<ClinicPropSpriteId, ClinicPropEntry> =
       "w": 168,
       "h": 250,
       "anchorX": 84.5,
-      "anchorY": 216,
-      "maxExtent": 2.25,
+      "anchorY": 216.5,
+      "maxExtent": 2.5,
+      "shearY": -0.0621,
+      "stretchY": 1.1454,
       "floorPlate": {
         "left": [
-          14,
-          219
+          15,
+          219.5
         ],
         "right": [
-          155,
-          213
+          154,
+          213.5
         ],
         "near": [
-          70,
+          69,
           246
         ]
-      }
+      },
+      "slopeDown": 0.4907,
+      "slopeUp": -0.3824
     }
   },
   "mop_bucket": {
@@ -729,46 +841,54 @@ export const CLINIC_PROP_MANIFEST: Record<ClinicPropSpriteId, ClinicPropEntry> =
       "y": 593,
       "w": 193,
       "h": 284,
-      "anchorX": 96,
-      "anchorY": 252.5,
-      "maxExtent": 2.4412,
+      "anchorX": 97.75,
+      "anchorY": 254.5,
+      "maxExtent": 2.3677,
+      "shearY": 0.0011,
+      "stretchY": 1.2605,
       "floorPlate": {
         "left": [
-          24,
-          258
+          33.5,
+          261
         ],
         "right": [
-          168,
-          247
+          162,
+          248
         ],
         "near": [
-          81,
+          81.5,
           280
         ]
-      }
+      },
+      "slopeDown": 0.3958,
+      "slopeUp": -0.3975
     },
     "rear": {
       "x": 184,
       "y": 602,
       "w": 192,
       "h": 272,
-      "anchorX": 93.5,
-      "anchorY": 238.5,
-      "maxExtent": 2.5442,
+      "anchorX": 94,
+      "anchorY": 241,
+      "maxExtent": 2.3971,
+      "shearY": 0.008,
+      "stretchY": 1.183,
       "floorPlate": {
         "left": [
-          20,
-          245
+          28,
+          248
         ],
         "right": [
-          167,
-          232
+          160,
+          234
         ],
         "near": [
-          78,
+          78.5,
           269
         ]
-      }
+      },
+      "slopeDown": 0.4158,
+      "slopeUp": -0.4294
     }
   },
   "bench_base": {
@@ -778,23 +898,27 @@ export const CLINIC_PROP_MANIFEST: Record<ClinicPropSpriteId, ClinicPropEntry> =
       "y": 694,
       "w": 231,
       "h": 183,
-      "anchorX": 114.5,
-      "anchorY": 134,
-      "maxExtent": 3.5736,
+      "anchorX": 115,
+      "anchorY": 136.5,
+      "maxExtent": 3.8089,
+      "shearY": -0.1116,
+      "stretchY": 1.0702,
       "floorPlate": {
         "left": [
-          7,
-          138
+          17,
+          141
         ],
         "right": [
-          222,
-          130
+          213,
+          132
         ],
         "near": [
-          83,
+          83.5,
           179
         ]
-      }
+      },
+      "slopeDown": 0.5714,
+      "slopeUp": -0.3629
     },
     "rear": {
       "x": 384,
@@ -802,22 +926,26 @@ export const CLINIC_PROP_MANIFEST: Record<ClinicPropSpriteId, ClinicPropEntry> =
       "w": 228,
       "h": 176,
       "anchorX": 115,
-      "anchorY": 130.5,
-      "maxExtent": 3.5589,
+      "anchorY": 132,
+      "maxExtent": 3.9559,
+      "shearY": -0.0971,
+      "stretchY": 1.1289,
       "floorPlate": {
         "left": [
-          9,
-          138
+          17.5,
+          140
         ],
         "right": [
-          221,
-          123
+          212.5,
+          124
         ],
         "near": [
           78,
           172
         ]
-      }
+      },
+      "slopeDown": 0.5289,
+      "slopeUp": -0.3569
     }
   },
   "bench_backrest": {
@@ -827,21 +955,23 @@ export const CLINIC_PROP_MANIFEST: Record<ClinicPropSpriteId, ClinicPropEntry> =
       "y": 707,
       "w": 197,
       "h": 170,
-      "anchorX": 100,
-      "anchorY": 141,
-      "maxExtent": 3.3236,
+      "anchorX": 98.5,
+      "anchorY": 144.5,
+      "maxExtent": 2.8971,
+      "shearY": 0,
+      "stretchY": 1,
       "floorPlate": {
         "left": [
-          31,
-          163
+          0,
+          145
         ],
         "right": [
-          169,
-          119
+          197,
+          145
         ],
         "near": [
-          38,
-          166
+          99,
+          170
         ]
       }
     },
@@ -850,21 +980,23 @@ export const CLINIC_PROP_MANIFEST: Record<ClinicPropSpriteId, ClinicPropEntry> =
       "y": 703,
       "w": 209,
       "h": 171,
-      "anchorX": 94,
-      "anchorY": 132,
-      "maxExtent": 3.6471,
+      "anchorX": 104.5,
+      "anchorY": 145.4,
+      "maxExtent": 3.0736,
+      "shearY": 0,
+      "stretchY": 1,
       "floorPlate": {
         "left": [
-          5,
+          0,
           145
         ],
         "right": [
-          183,
-          119
+          209,
+          145
         ],
         "near": [
-          42,
-          168
+          105,
+          171
         ]
       }
     }
@@ -876,46 +1008,54 @@ export const CLINIC_PROP_MANIFEST: Record<ClinicPropSpriteId, ClinicPropEntry> =
       "y": 667,
       "w": 194,
       "h": 210,
-      "anchorX": 96,
-      "anchorY": 165.5,
-      "maxExtent": 2.5589,
+      "anchorX": 95.5,
+      "anchorY": 167,
+      "maxExtent": 2.3236,
+      "shearY": 0.0153,
+      "stretchY": 0.9693,
       "floorPlate": {
         "left": [
-          14,
-          168
+          20,
+          170
         ],
         "right": [
-          178,
-          163
+          171,
+          164
         ],
         "near": [
           92,
           206
         ]
-      }
+      },
+      "slopeDown": 0.5,
+      "slopeUp": -0.5316
     },
     "rear": {
       "x": 837,
       "y": 662,
       "w": 191,
       "h": 212,
-      "anchorX": 95.5,
-      "anchorY": 166,
-      "maxExtent": 2.7206,
+      "anchorX": 94,
+      "anchorY": 167.5,
+      "maxExtent": 2.4118,
+      "shearY": 0.0162,
+      "stretchY": 0.9407,
       "floorPlate": {
         "left": [
-          13,
-          171
+          18,
+          172
         ],
         "right": [
-          178,
-          161
+          170,
+          163
         ],
         "near": [
           88,
           208
         ]
-      }
+      },
+      "slopeDown": 0.5143,
+      "slopeUp": -0.5488
     }
   },
   "obs_monitor": {
@@ -926,45 +1066,51 @@ export const CLINIC_PROP_MANIFEST: Record<ClinicPropSpriteId, ClinicPropEntry> =
       "w": 127,
       "h": 279,
       "anchorX": 58.5,
-      "anchorY": 251,
+      "anchorY": 250,
       "maxExtent": 1.603,
+      "shearY": 0,
+      "stretchY": 1,
       "floorPlate": {
         "left": [
           4,
-          251
+          250
         ],
         "right": [
           113,
-          251
+          250
         ],
         "near": [
-          59,
-          276
+          58.5,
+          275
         ]
-      }
+      },
+      "rounded": true
     },
     "rear": {
       "x": 1036,
       "y": 597,
       "w": 126,
       "h": 277,
-      "anchorX": 68,
-      "anchorY": 248,
-      "maxExtent": 1.5295,
+      "anchorX": 67.5,
+      "anchorY": 249,
+      "maxExtent": 1.5148,
+      "shearY": 0,
+      "stretchY": 1,
       "floorPlate": {
         "left": [
           16,
-          248
+          249
         ],
         "right": [
-          120,
-          248
+          119,
+          249
         ],
         "near": [
-          68,
+          67.5,
           273
         ]
-      }
+      },
+      "rounded": true
     }
   },
   "bius_console": {
@@ -975,45 +1121,53 @@ export const CLINIC_PROP_MANIFEST: Record<ClinicPropSpriteId, ClinicPropEntry> =
       "w": 198,
       "h": 278,
       "anchorX": 93.5,
-      "anchorY": 245,
-      "maxExtent": 2.3971,
+      "anchorY": 247,
+      "maxExtent": 2.603,
+      "shearY": -0.1062,
+      "stretchY": 1.2909,
       "floorPlate": {
         "left": [
-          12,
-          245
+          20.5,
+          247
         ],
         "right": [
-          175,
-          245
+          166.5,
+          247
         ],
         "near": [
-          79,
+          78,
           274
         ]
-      }
+      },
+      "slopeDown": 0.4696,
+      "slopeUp": -0.3051
     },
     "rear": {
       "x": 8,
       "y": 882,
       "w": 190,
       "h": 278,
-      "anchorX": 94.5,
-      "anchorY": 244.5,
-      "maxExtent": 2.3089,
+      "anchorX": 93.5,
+      "anchorY": 247,
+      "maxExtent": 2.5736,
+      "shearY": -0.1556,
+      "stretchY": 1.159,
       "floorPlate": {
         "left": [
-          18,
-          244
+          25,
+          246
         ],
         "right": [
-          171,
-          245
+          162,
+          248
         ],
         "near": [
-          75,
+          74.5,
           274
         ]
-      }
+      },
+      "slopeDown": 0.5657,
+      "slopeUp": -0.2971
     }
   },
   "bius_beacon": {
@@ -1023,46 +1177,54 @@ export const CLINIC_PROP_MANIFEST: Record<ClinicPropSpriteId, ClinicPropEntry> =
       "y": 926,
       "w": 166,
       "h": 237,
-      "anchorX": 81.5,
-      "anchorY": 206.5,
-      "maxExtent": 2.1912,
+      "anchorX": 81,
+      "anchorY": 209.5,
+      "maxExtent": 2.3824,
+      "shearY": -0.1265,
+      "stretchY": 1.1635,
       "floorPlate": {
         "left": [
-          12,
-          209
+          21,
+          212
         ],
         "right": [
-          151,
-          204
+          141,
+          207
         ],
         "near": [
           60,
           233
         ]
-      }
+      },
+      "slopeDown": 0.5385,
+      "slopeUp": -0.321
     },
     "rear": {
       "x": 206,
       "y": 923,
       "w": 165,
       "h": 237,
-      "anchorX": 81.5,
-      "anchorY": 204.5,
-      "maxExtent": 2.2206,
+      "anchorX": 80.5,
+      "anchorY": 207.5,
+      "maxExtent": 2.3383,
+      "shearY": -0.1114,
+      "stretchY": 1.1032,
       "floorPlate": {
         "left": [
-          11,
-          207
+          20,
+          210
         ],
         "right": [
-          152,
-          202
+          141,
+          205
         ],
         "near": [
-          63,
+          61.5,
           233
         ]
-      }
+      },
+      "slopeDown": 0.5542,
+      "slopeUp": -0.3522
     }
   },
   "clinic_door": {
@@ -1073,20 +1235,22 @@ export const CLINIC_PROP_MANIFEST: Record<ClinicPropSpriteId, ClinicPropEntry> =
       "w": 185,
       "h": 274,
       "anchorX": 92.5,
-      "anchorY": 236,
-      "maxExtent": 4.1618,
+      "anchorY": 232.9,
+      "maxExtent": 2.7206,
+      "shearY": 0,
+      "stretchY": 1,
       "floorPlate": {
         "left": [
-          5,
-          263
+          0,
+          233
         ],
         "right": [
-          180,
-          209
+          185,
+          233
         ],
         "near": [
-          23,
-          271
+          93,
+          274
         ]
       }
     },
@@ -1095,21 +1259,23 @@ export const CLINIC_PROP_MANIFEST: Record<ClinicPropSpriteId, ClinicPropEntry> =
       "y": 885,
       "w": 183,
       "h": 275,
-      "anchorX": 91,
-      "anchorY": 236,
-      "maxExtent": 4.1177,
+      "anchorX": 91.5,
+      "anchorY": 233.8,
+      "maxExtent": 2.6912,
+      "shearY": 0,
+      "stretchY": 1,
       "floorPlate": {
         "left": [
-          5,
-          209
+          0,
+          234
         ],
         "right": [
-          177,
-          263
+          183,
+          234
         ],
         "near": [
-          160,
-          271
+          92,
+          275
         ]
       }
     }
@@ -1121,21 +1287,23 @@ export const CLINIC_PROP_MANIFEST: Record<ClinicPropSpriteId, ClinicPropEntry> =
       "y": 925,
       "w": 217,
       "h": 238,
-      "anchorX": 106.5,
-      "anchorY": 190,
-      "maxExtent": 5.1912,
+      "anchorX": 108.5,
+      "anchorY": 202.3,
+      "maxExtent": 3.1912,
+      "shearY": 0,
+      "stretchY": 1,
       "floorPlate": {
         "left": [
-          4,
-          227
+          0,
+          202
         ],
         "right": [
-          209,
-          153
+          217,
+          202
         ],
         "near": [
-          23,
-          235
+          109,
+          238
         ]
       }
     },
@@ -1145,20 +1313,22 @@ export const CLINIC_PROP_MANIFEST: Record<ClinicPropSpriteId, ClinicPropEntry> =
       "w": 215,
       "h": 237,
       "anchorX": 107.5,
-      "anchorY": 190.5,
-      "maxExtent": 5.0442,
+      "anchorY": 201.5,
+      "maxExtent": 3.1618,
+      "shearY": 0,
+      "stretchY": 1,
       "floorPlate": {
         "left": [
-          7,
-          155
+          0,
+          201
         ],
         "right": [
-          208,
-          226
+          215,
+          201
         ],
         "near": [
-          190,
-          234
+          108,
+          237
         ]
       }
     }
@@ -1170,21 +1340,23 @@ export const CLINIC_PROP_MANIFEST: Record<ClinicPropSpriteId, ClinicPropEntry> =
       "y": 1006,
       "w": 253,
       "h": 157,
-      "anchorX": 126,
-      "anchorY": 80.5,
-      "maxExtent": 4.2648,
+      "anchorX": 126.5,
+      "anchorY": 133.5,
+      "maxExtent": 3.7206,
+      "shearY": 0,
+      "stretchY": 1,
       "floorPlate": {
         "left": [
-          4,
-          81
+          0,
+          133
         ],
         "right": [
-          248,
-          80
+          253,
+          133
         ],
         "near": [
-          126,
-          153
+          127,
+          157
         ]
       }
     },
@@ -1193,21 +1365,23 @@ export const CLINIC_PROP_MANIFEST: Record<ClinicPropSpriteId, ClinicPropEntry> =
       "y": 1003,
       "w": 253,
       "h": 157,
-      "anchorX": 126,
-      "anchorY": 81,
-      "maxExtent": 4.3236,
+      "anchorX": 126.5,
+      "anchorY": 133.5,
+      "maxExtent": 3.7206,
+      "shearY": 0,
+      "stretchY": 1,
       "floorPlate": {
         "left": [
-          5,
-          81
+          0,
+          133
         ],
         "right": [
-          247,
-          81
+          253,
+          133
         ],
         "near": [
           127,
-          154
+          157
         ]
       }
     }
@@ -1219,219 +1393,236 @@ export const CLINIC_PROP_MANIFEST: Record<ClinicPropSpriteId, ClinicPropEntry> =
       "y": 917,
       "w": 206,
       "h": 246,
-      "anchorX": 103.5,
-      "anchorY": 198,
-      "maxExtent": 3.2795,
+      "anchorX": 103,
+      "anchorY": 199.5,
+      "maxExtent": 3.1912,
+      "shearY": -0.0353,
+      "stretchY": 0.9887,
       "floorPlate": {
         "left": [
-          9,
-          206
+          15.5,
+          207
         ],
         "right": [
-          198,
-          190
+          190.5,
+          192
         ],
         "near": [
           82,
           243
         ]
-      }
+      },
+      "slopeDown": 0.5414,
+      "slopeUp": -0.47
     },
     "rear": {
       "x": 1054,
       "y": 925,
       "w": 213,
       "h": 235,
-      "anchorX": 105.5,
-      "anchorY": 188.5,
-      "maxExtent": 3.4853,
+      "anchorX": 105.25,
+      "anchorY": 189.5,
+      "maxExtent": 3.5589,
+      "shearY": -0.1297,
+      "stretchY": 0.9533,
       "floorPlate": {
         "left": [
-          13,
-          194
+          17.5,
+          195
         ],
         "right": [
-          198,
-          183
+          193,
+          184
         ],
         "near": [
           72,
           231
         ]
-      }
+      },
+      "slopeDown": 0.6606,
+      "slopeUp": -0.3884
     }
   }
 } as const;
 
 export const BENCH_SPRITE_MOUNT: Record<'front' | 'rear', BenchMountCalibration> = {
   "front": {
-    "baseMountX": 84.1,
-    "baseMountY": 43.5,
-    "backrestMountX": 100.2,
-    "backrestMountY": 143.5,
-    "backrestScaleRatio": 0.844,
-    "cushionTopY": 66
+    "baseSockets": [
+      [
+        33.5,
+        48
+      ],
+      [
+        135.5,
+        15
+      ]
+    ],
+    "backrestPosts": [
+      [
+        40.5,
+        162
+      ],
+      [
+        159,
+        119
+      ]
+    ],
+    "cushionAnchor": [
+      118,
+      68
+    ]
   },
   "rear": {
-    "baseMountX": 150.8,
-    "baseMountY": 94,
-    "backrestMountX": 109.5,
-    "backrestMountY": 144,
-    "backrestScaleRatio": 0.757,
-    "cushionTopY": 56
+    "baseSockets": [
+      [
+        101.5,
+        104
+      ],
+      [
+        199.5,
+        68
+      ]
+    ],
+    "backrestPosts": [
+      [
+        44,
+        163
+      ],
+      [
+        173.5,
+        119
+      ]
+    ],
+    "cushionAnchor": [
+      116,
+      56
+    ]
   }
 } as const;
 
 export const CONSTRUCTION_ART_QUADS = {
   "wallPlusY": {
-    "exterior": {
+    "interiorPlaster": {
       "p1Bot": [
-        189,
-        162
+        170,
+        144
       ],
       "p2Bot": [
-        27,
-        233
+        46,
+        200
       ],
       "p1Top": [
-        189,
-        5
-      ]
-    },
-    "interior": {
-      "p1Bot": [
-        189,
-        162
-      ],
-      "p2Bot": [
-        27,
-        233
-      ],
-      "p1Top": [
-        189,
-        44
+        170,
+        58
       ]
     }
   },
   "wallPlusX": {
-    "exterior": {
+    "interiorPlaster": {
       "p1Bot": [
-        27,
-        163
+        46,
+        143
       ],
       "p2Bot": [
-        187,
-        233
+        170,
+        200
       ],
       "p1Top": [
-        27,
-        4
-      ]
-    },
-    "interior": {
-      "p1Bot": [
-        27,
-        163
-      ],
-      "p2Bot": [
-        187,
-        233
-      ],
-      "p1Top": [
-        27,
-        46
+        46,
+        58
       ]
     }
   },
   "doorPlusY": {
     "jamb0": {
       "p1Bot": [
-        173,
-        212
+        172,
+        184
       ],
       "p2Bot": [
         154,
-        217
+        190
       ],
       "p1Top": [
-        173,
-        8
+        172,
+        26
       ]
     },
     "jamb1": {
       "p1Bot": [
-        32,
-        267
+        30,
+        232
       ],
       "p2Bot": [
-        11,
-        266
+        12,
+        232
       ],
       "p1Top": [
-        32,
-        52
+        30,
+        64
       ]
     },
     "threshold": {
       "p1Bot": [
-        154,
-        217
+        148,
+        222
       ],
       "p2Bot": [
-        32,
-        267
+        36,
+        263
       ],
       "p1Top": [
-        154,
-        200
+        148,
+        212
       ]
     }
   },
   "doorPlusX": {
     "jamb0": {
       "p1Bot": [
-        11,
-        211
+        12,
+        184
       ],
       "p2Bot": [
-        29,
-        216
+        30,
+        190
       ],
       "p1Top": [
-        11,
-        9
+        12,
+        26
       ]
     },
     "jamb1": {
       "p1Bot": [
-        153,
-        267
+        154,
+        232
       ],
       "p2Bot": [
         171,
-        266
+        232
       ],
       "p1Top": [
-        153,
-        54
+        154,
+        64
       ]
     },
     "threshold": {
       "p1Bot": [
-        29,
-        216
+        36,
+        222
       ],
       "p2Bot": [
-        153,
-        267
+        148,
+        263
       ],
       "p1Top": [
-        29,
-        200
+        36,
+        212
       ]
     }
   },
-  "floorTileInsetPx": 2
+  "floorTileInsetX": 16,
+  "floorTileInsetY": 11
 } as const;
 
 /**

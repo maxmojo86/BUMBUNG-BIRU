@@ -276,71 +276,71 @@ export const MONSTER_SPRITE_MANIFEST: Record<KaijuId, MonsterAtlasEntry> = {
     "sheetKey": "sheet2_4_6",
     "sourcePath": "/assets/aistudio/BIUS_Disease_Monster_Pixel_Atlas-3_7a567462.png",
     "derivedPath": "/assets/monsters/bius_monsters_4_6.png",
-    "nominalHeight": 200,
+    "nominalHeight": 194,
     "frames": [
       {
         "x": 6,
         "y": 20,
-        "w": 164,
-        "h": 197,
-        "anchorX": 69,
-        "anchorY": 194
+        "w": 163,
+        "h": 196,
+        "anchorX": 68,
+        "anchorY": 193
       },
       {
-        "x": 176,
-        "y": 15,
-        "w": 161,
-        "h": 202,
-        "anchorX": 64,
-        "anchorY": 199
-      },
-      {
-        "x": 343,
-        "y": 4,
-        "w": 202,
-        "h": 213,
-        "anchorX": 85,
-        "anchorY": 210
-      },
-      {
-        "x": 551,
-        "y": 25,
-        "w": 299,
+        "x": 175,
+        "y": 24,
+        "w": 160,
         "h": 192,
-        "anchorX": 217,
+        "anchorX": 70,
         "anchorY": 189
       },
       {
-        "x": 856,
-        "y": 39,
-        "w": 197,
-        "h": 178,
+        "x": 341,
+        "y": 4,
+        "w": 201,
+        "h": 212,
         "anchorX": 86,
+        "anchorY": 209
+      },
+      {
+        "x": 548,
+        "y": 25,
+        "w": 298,
+        "h": 191,
+        "anchorX": 225,
+        "anchorY": 188
+      },
+      {
+        "x": 852,
+        "y": 38,
+        "w": 196,
+        "h": 178,
+        "anchorX": 87,
         "anchorY": 175
       },
       {
-        "x": 1059,
+        "x": 1054,
         "y": 34,
-        "w": 155,
-        "h": 183,
-        "anchorX": 51,
+        "w": 154,
+        "h": 182,
+        "anchorX": 53,
+        "anchorY": 179
+      },
+      {
+        "x": 1214,
+        "y": 31,
+        "w": 159,
+        "h": 185,
+        "anchorX": 86,
         "anchorY": 180
       },
       {
-        "x": 1220,
-        "y": 18,
-        "w": 161,
-        "h": 199,
-        "anchorX": 80,
-        "anchorY": 196
-      },
-      {
-        "x": 1387,
-        "y": 40,
-        "w": 165,
-        "h": 177,
-        "anchorX": 59,
-        "anchorY": 173
+        "x": 1379,
+        "y": 42,
+        "w": 162,
+        "h": 174,
+        "anchorX": 79,
+        "anchorY": 162
       }
     ]
   },
@@ -353,7 +353,7 @@ export const MONSTER_SPRITE_MANIFEST: Record<KaijuId, MonsterAtlasEntry> = {
     "frames": [
       {
         "x": 6,
-        "y": 232,
+        "y": 230,
         "w": 190,
         "h": 220,
         "anchorX": 92,
@@ -361,59 +361,59 @@ export const MONSTER_SPRITE_MANIFEST: Record<KaijuId, MonsterAtlasEntry> = {
       },
       {
         "x": 202,
-        "y": 229,
-        "w": 187,
+        "y": 227,
+        "w": 186,
         "h": 223,
         "anchorX": 90,
         "anchorY": 220
       },
       {
-        "x": 395,
-        "y": 231,
-        "w": 201,
-        "h": 221,
-        "anchorX": 86,
-        "anchorY": 218
+        "x": 394,
+        "y": 230,
+        "w": 200,
+        "h": 220,
+        "anchorX": 85,
+        "anchorY": 217
       },
       {
-        "x": 602,
-        "y": 245,
+        "x": 600,
+        "y": 243,
         "w": 297,
         "h": 207,
         "anchorX": 89,
         "anchorY": 204
       },
       {
-        "x": 905,
-        "y": 223,
-        "w": 200,
-        "h": 229,
+        "x": 903,
+        "y": 222,
+        "w": 199,
+        "h": 228,
         "anchorX": 91,
-        "anchorY": 226
+        "anchorY": 225
       },
       {
-        "x": 1111,
-        "y": 248,
+        "x": 1108,
+        "y": 246,
         "w": 189,
         "h": 204,
-        "anchorX": 77,
+        "anchorX": 76,
         "anchorY": 201
       },
       {
-        "x": 1306,
-        "y": 280,
-        "w": 217,
+        "x": 1303,
+        "y": 278,
+        "w": 216,
         "h": 172,
-        "anchorX": 114,
+        "anchorX": 111,
         "anchorY": 169
       },
       {
-        "x": 1529,
-        "y": 365,
-        "w": 205,
+        "x": 1525,
+        "y": 363,
+        "w": 204,
         "h": 87,
-        "anchorX": 120,
-        "anchorY": 84
+        "anchorX": 128,
+        "anchorY": 83
       }
     ]
   },
@@ -426,67 +426,67 @@ export const MONSTER_SPRITE_MANIFEST: Record<KaijuId, MonsterAtlasEntry> = {
     "frames": [
       {
         "x": 6,
-        "y": 480,
+        "y": 478,
         "w": 191,
-        "h": 210,
+        "h": 209,
         "anchorX": 86,
-        "anchorY": 207
+        "anchorY": 206
       },
       {
         "x": 203,
-        "y": 480,
-        "w": 190,
+        "y": 477,
+        "w": 189,
         "h": 210,
         "anchorX": 86,
         "anchorY": 207
       },
       {
-        "x": 399,
-        "y": 458,
-        "w": 181,
-        "h": 232,
-        "anchorX": 81,
-        "anchorY": 229
+        "x": 398,
+        "y": 456,
+        "w": 180,
+        "h": 231,
+        "anchorX": 82,
+        "anchorY": 228
       },
       {
-        "x": 586,
-        "y": 519,
-        "w": 266,
+        "x": 584,
+        "y": 516,
+        "w": 265,
         "h": 171,
-        "anchorX": 66,
+        "anchorX": 64,
         "anchorY": 168
       },
       {
-        "x": 858,
-        "y": 480,
+        "x": 855,
+        "y": 477,
         "w": 207,
         "h": 210,
-        "anchorX": 93,
+        "anchorX": 92,
         "anchorY": 207
       },
       {
-        "x": 1071,
-        "y": 497,
-        "w": 185,
+        "x": 1068,
+        "y": 494,
+        "w": 184,
         "h": 193,
-        "anchorX": 80,
+        "anchorX": 77,
         "anchorY": 190
       },
       {
-        "x": 1262,
-        "y": 550,
-        "w": 231,
+        "x": 1258,
+        "y": 547,
+        "w": 230,
         "h": 140,
-        "anchorX": 122,
-        "anchorY": 137
+        "anchorX": 128,
+        "anchorY": 136
       },
       {
-        "x": 1499,
-        "y": 589,
+        "x": 1494,
+        "y": 587,
         "w": 209,
-        "h": 101,
-        "anchorX": 95,
-        "anchorY": 91
+        "h": 100,
+        "anchorX": 103,
+        "anchorY": 88
       }
     ]
   },

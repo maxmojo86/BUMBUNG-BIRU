@@ -154,7 +154,7 @@ function cleanSheetRgba(width, height, srcRgba, hasWhiteMatte) {
   const rgba = Buffer.from(srcRgba);
   const bg = new Uint8Array(width * height);
 
-  const isBgCandidate = (x, y) => {
+  const isOuterBgCandidate = (x, y) => {
     const o = (y * width + x) * 4;
     const r = rgba[o];
     const g = rgba[o + 1];
@@ -164,16 +164,18 @@ function cleanSheetRgba(width, height, srcRgba, hasWhiteMatte) {
     if (!hasWhiteMatte) return false;
     const mx = Math.max(r, g, b);
     const mn = Math.min(r, g, b);
-    return (mn > 214 && mx - mn < 24) || (a < 215 && mn > 192 && mx - mn < 26);
+    const sat = mx - mn;
+    // Sheet 2 has a soft white/pale-mint matte [250,253,250] whose alpha rises up to ~238 near sprite outlines
+    return (mn > 188 && sat < 24) || (a < 236 && mn > 168 && sat < 28);
   };
 
-  // Flood fill background from outer edges
+  // 1. Flood fill outer background from all 4 edges
   const q = new Int32Array(width * height);
   let qh = 0;
   let qt = 0;
   const enqueue = (x, y) => {
     const idx = y * width + x;
-    if (!bg[idx] && isBgCandidate(x, y)) {
+    if (!bg[idx] && isOuterBgCandidate(x, y)) {
       bg[idx] = 1;
       q[qt++] = idx;
     }
@@ -196,33 +198,118 @@ function cleanSheetRgba(width, height, srcRgba, hasWhiteMatte) {
     if (y + 1 < height) enqueue(x, y + 1);
   }
 
-  // Also strip enclosed white background holes on hasWhiteMatte (e.g. between arms/tubing/coils)
+  // 2. Strip enclosed white/pale-grey background holes on hasWhiteMatte
+  //    (e.g. inside CKD shoulder tubes & hose loops, between Asthma smoke & cloak, inside Hyperlipidaemia coils)
   if (hasWhiteMatte) {
-    for (let i = 0; i < width * height; i++) {
-      if (bg[i]) continue;
-      const o = i * 4;
+    const holeVis = new Uint8Array(width * height);
+    const hq = new Int32Array(width * height);
+
+    const isHolePixel = (o) => {
       const r = rgba[o];
       const g = rgba[o + 1];
       const b = rgba[o + 2];
       const a = rgba[o + 3];
       const mx = Math.max(r, g, b);
       const mn = Math.min(r, g, b);
-      // Enclosed matte holes have semi-transparent alpha (<215) & neutral bright white
-      if (a < 215 && mn > 218 && mx - mn < 18) {
-        bg[i] = 1;
+      const sat = mx - mn;
+      // Match bright neutral matte pockets (including softer inner rim pixels down to mn=186 if alpha dips)
+      return (mn >= 196 && sat <= 20) || (a < 236 && mn >= 182 && sat <= 24);
+    };
+
+    for (let y = 1; y < height - 1; y++) {
+      for (let x = 1; x < width - 1; x++) {
+        const startIdx = y * width + x;
+        if (bg[startIdx] || holeVis[startIdx]) continue;
+        if (!isHolePixel(startIdx * 4)) continue;
+
+        let hqh = 0;
+        let hqt = 0;
+        holeVis[startIdx] = 1;
+        hq[hqt++] = startIdx;
+
+        let minA = 255;
+        let sumA = 0;
+        let maxMn = 0;
+        let matteTintCnt = 0;
+        let borderTotal = 0;
+        let borderCrimson = 0;
+        let borderDarkOutline = 0;
+        const members = [];
+
+        while (hqh < hqt) {
+          const cur = hq[hqh++];
+          members.push(cur);
+          const co = cur * 4;
+          const r = rgba[co];
+          const g = rgba[co + 1];
+          const b = rgba[co + 2];
+          const a = rgba[co + 3];
+          const mn = Math.min(r, g, b);
+          const mx = Math.max(r, g, b);
+          if (a < minA) minA = a;
+          if (mn > maxMn) maxMn = mn;
+          sumA += a;
+          if (g >= r - 2 && g >= b - 2 && mn >= 202 && mx - mn <= 16) {
+            matteTintCnt++;
+          }
+
+          const cx = cur % width;
+          const cy = (cur - cx) / width;
+          const neighbors = [
+            cx > 0 ? cur - 1 : -1,
+            cx + 1 < width ? cur + 1 : -1,
+            cy > 0 ? cur - width : -1,
+            cy + 1 < height ? cur + width : -1,
+          ];
+          for (const ni of neighbors) {
+            if (ni < 0 || bg[ni]) continue;
+            if (holeVis[ni]) continue;
+            const no = ni * 4;
+            if (isHolePixel(no)) {
+              holeVis[ni] = 1;
+              hq[hqt++] = ni;
+            } else {
+              borderTotal++;
+              const nr = rgba[no];
+              const ng = rgba[no + 1];
+              const nb = rgba[no + 2];
+              const nlum = 0.299 * nr + 0.587 * ng + 0.114 * nb;
+              if (nr - ng > 32 && nr > 95) borderCrimson++;
+              if (nlum < 125) borderDarkOutline++;
+            }
+          }
+        }
+
+        const cnt = members.length;
+        const avgA = sumA / Math.max(1, cnt);
+        const matteTintRatio = matteTintCnt / Math.max(1, cnt);
+        const crimsonRatio = borderCrimson / Math.max(1, borderTotal);
+        const darkRatio = borderDarkOutline / Math.max(1, borderTotal);
+
+        // Preserve CKD's specular glass jar highlights (bordered by crimson blood or zero dark outline)
+        // and Asthma's matte skull highlights (maxMn <= 235).
+        // Clear all enclosed pale-matte background pockets (dipped alpha OR pure-white matte core bordered by dark outlines).
+        const isGlassHighlight = crimsonRatio >= 0.16 && minA >= 235;
+        const isTrappedBg =
+          !isGlassHighlight &&
+          (minA <= 235 ||
+            (avgA <= 239 && matteTintRatio >= 0.3) ||
+            (maxMn >= 242 && darkRatio >= 0.14 && crimsonRatio <= 0.05) ||
+            (cnt >= 16 && maxMn >= 236 && darkRatio >= 0.35 && crimsonRatio <= 0.05) ||
+            (cnt >= 10 && darkRatio >= 0.45 && matteTintRatio >= 0.4 && avgA <= 243));
+
+        if (isTrappedBg) {
+          for (const mIdx of members) {
+            bg[mIdx] = 1;
+          }
+        }
       }
     }
   }
 
-  // Zero out background pixels
+  // 3. Zero out all identified background pixels
   for (let i = 0; i < width * height; i++) {
-    if (bg[i]) {
-      const o = i * 4;
-      rgba[o] = 0;
-      rgba[o + 1] = 0;
-      rgba[o + 2] = 0;
-      rgba[o + 3] = 0;
-    } else if (rgba[i * 4 + 3] < 22) {
+    if (bg[i] || rgba[i * 4 + 3] < 22) {
       const o = i * 4;
       rgba[o] = 0;
       rgba[o + 1] = 0;
@@ -231,9 +318,9 @@ function cleanSheetRgba(width, height, srcRgba, hasWhiteMatte) {
     }
   }
 
-  // 1-px edge de-fringe on sheets that had a white matte: remove bright semi-opaque halo pixels adjacent to bg
+  // 4. Multi-pass edge de-fringe + white-matte color decontamination on hasWhiteMatte sheets
   if (hasWhiteMatte) {
-    for (let pass = 0; pass < 2; pass++) {
+    for (let pass = 0; pass < 3; pass++) {
       const toClear = [];
       for (let y = 1; y < height - 1; y++) {
         for (let x = 1; x < width - 1; x++) {
@@ -252,16 +339,25 @@ function cleanSheetRgba(width, height, srcRgba, hasWhiteMatte) {
           const a = rgba[o + 3];
           const lum = 0.299 * r + 0.587 * g + 0.114 * b;
           const sat = Math.max(r, g, b) - Math.min(r, g, b);
-          if (lum > 185 && sat < 28 && a < 235) {
-            toClear.push(idx);
-          } else if (lum > 205 && sat < 20) {
-            toClear.push(idx);
-          } else if (a < 180 && lum > 150 && sat < 35) {
-            // Un-premultiply pale halo toward dark neutral outline
-            rgba[o] = Math.max(0, Math.round(r * 0.55));
-            rgba[o + 1] = Math.max(0, Math.round(g * 0.55));
-            rgba[o + 2] = Math.max(0, Math.round(b * 0.55));
-            rgba[o + 3] = Math.min(255, Math.round(a * 0.7));
+
+          if (pass < 2) {
+            // Peel pale neutral white-matte halo pixels (including slightly dimmer 155+ fringe around dark outlines)
+            if (lum > 182 && sat < 24) {
+              toClear.push(idx);
+            } else if (lum > 152 && sat < 26 && a < 242) {
+              toClear.push(idx);
+            }
+          } else {
+            // Final pass: decontaminate remaining pale semi-opaque border pixels so silhouettes are crisp on dark BIUS surfaces
+            if (lum > 165 && sat < 22 && a < 246) {
+              toClear.push(idx);
+            } else if (lum > 115 && sat < 26 && a < 244) {
+              // Un-blend residual white matte tint toward dark neutral ink
+              const factor = Math.max(0.35, 1 - (lum - 100) / 210);
+              rgba[o] = Math.max(0, Math.round(r * factor));
+              rgba[o + 1] = Math.max(0, Math.round(g * factor));
+              rgba[o + 2] = Math.max(0, Math.round(b * factor));
+            }
           }
         }
       }

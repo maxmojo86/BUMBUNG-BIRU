@@ -389,24 +389,25 @@ function drawDoorThreshold(
   const p1 = gridToScreen(threshold.x1, threshold.y1, cam);
   const p2 = gridToScreen(threshold.x2, threshold.y2, cam);
 
-  if (tryDrawDoorThresholdArt(ctx, threshold.orientation, p1, p2, cam.zoom)) {
-    return;
-  }
-
   ctx.save();
   ctx.lineCap = 'butt';
-  ctx.strokeStyle = 'rgba(126, 90, 60, 0.85)';
-  ctx.lineWidth = Math.max(2.2, 3.6 * cam.zoom);
+  const drewArt = tryDrawDoorThresholdArt(ctx, threshold.orientation, p1, p2, cam.zoom);
+
+  if (!drewArt) {
+    ctx.strokeStyle = 'rgba(126, 90, 60, 0.85)';
+    ctx.lineWidth = Math.max(2.2, 3.6 * cam.zoom);
+    ctx.beginPath();
+    ctx.moveTo(p1.x, p1.y);
+    ctx.lineTo(p2.x, p2.y);
+    ctx.stroke();
+  }
+
+  // Single crisp projected threshold seam aligning cleanly with adjoining jambs
+  ctx.strokeStyle = drewArt ? 'rgba(68, 76, 84, 0.42)' : 'rgba(235, 222, 200, 0.72)';
+  ctx.lineWidth = Math.max(1, 1.2 * cam.zoom);
   ctx.beginPath();
   ctx.moveTo(p1.x, p1.y);
   ctx.lineTo(p2.x, p2.y);
-  ctx.stroke();
-
-  ctx.strokeStyle = 'rgba(235, 222, 200, 0.72)';
-  ctx.lineWidth = Math.max(1, 1.3 * cam.zoom);
-  ctx.beginPath();
-  ctx.moveTo(p1.x, p1.y - 0.5 * cam.zoom);
-  ctx.lineTo(p2.x, p2.y - 0.5 * cam.zoom);
   ctx.stroke();
   ctx.restore();
 }
@@ -426,11 +427,11 @@ function drawWallSegment(
     p1,
     p2,
     h,
-    wall.isExteriorRoofEdge,
     wall.isDoorJamb,
     wall.jambEdge
   );
 
+  ctx.save();
   ctx.beginPath();
   ctx.moveTo(p1.x, p1.y);
   ctx.lineTo(p2.x, p2.y);
@@ -441,32 +442,53 @@ function drawWallSegment(
   if (!drewArt) {
     ctx.fillStyle = wall.faceColor;
     ctx.fill();
+  } else if (wall.orientation === 'V') {
+    // Subtle directional shade on +Y faces so adjoining H/V corners read crisply without seam lines
+    ctx.fillStyle = 'rgba(22, 42, 62, 0.06)';
+    ctx.fill();
   }
 
-  ctx.strokeStyle = 'rgba(26, 36, 43, 0.16)';
-  ctx.lineWidth = 1;
+  // Single baseboard / skirting line drawn once from the exact projected floor endpoints
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(p1.x, p1.y);
+  ctx.lineTo(p2.x, p2.y);
+  ctx.strokeStyle = 'rgba(40, 56, 68, 0.42)';
+  ctx.lineWidth = Math.max(1.2, 1.7 * cam.zoom);
   ctx.stroke();
 
-  // Top edge trim (preserves exterior cobalt-blue roof trim and crisp cutaway caps)
+  // Single top cap trim drawn once from the exact projected top endpoints so adjoining walls meet cleanly
   ctx.beginPath();
   ctx.moveTo(p1.x, p1.y - h);
   ctx.lineTo(p2.x, p2.y - h);
   ctx.strokeStyle = wall.isExteriorRoofEdge ? '#1D4E9E' : wall.topColor;
   ctx.lineWidth = wall.isExteriorRoofEdge
-    ? Math.max(2.5, 4 * cam.zoom)
-    : Math.max(1.5, 2.4 * cam.zoom);
+    ? Math.max(2.6, 4.2 * cam.zoom)
+    : Math.max(1.6, 2.5 * cam.zoom);
   ctx.stroke();
+
+  // Single subtle top edge highlight on exterior blue roof trim
+  if (wall.isExteriorRoofEdge) {
+    ctx.beginPath();
+    ctx.moveTo(p1.x, p1.y - h - 0.8 * cam.zoom);
+    ctx.lineTo(p2.x, p2.y - h - 0.8 * cam.zoom);
+    ctx.strokeStyle = 'rgba(130, 182, 245, 0.48)';
+    ctx.lineWidth = Math.max(0.8, 1.0 * cam.zoom);
+    ctx.stroke();
+  }
 
   // Subtle vertical frame accent on the doorway-facing side of each jamb
   if (wall.isDoorJamb && wall.jambEdge) {
     const jp = wall.jambEdge === 'end' ? p2 : p1;
+    ctx.lineCap = 'butt';
     ctx.beginPath();
     ctx.moveTo(jp.x, jp.y);
     ctx.lineTo(jp.x, jp.y - h);
-    ctx.strokeStyle = drewArt ? 'rgba(29, 78, 158, 0.55)' : '#7E5A3C';
+    ctx.strokeStyle = drewArt ? 'rgba(29, 78, 158, 0.62)' : '#7E5A3C';
     ctx.lineWidth = Math.max(1.2, 1.8 * cam.zoom);
     ctx.stroke();
   }
+  ctx.restore();
 }
 
 export function isStationaryPatient(p: Pick<Patient, 'state' | 'path'>): boolean {

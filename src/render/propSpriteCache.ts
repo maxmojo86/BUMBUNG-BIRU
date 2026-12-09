@@ -8,6 +8,7 @@ import {
   CONSTRUCTION_ART_QUADS,
   FIXTURE_SPRITE_BINDINGS,
   type AffineSourceTri,
+  type ClinicPropSpriteId,
   type PropCropRect,
 } from './propSpriteManifest';
 
@@ -86,14 +87,22 @@ export function resolveFixtureSpriteFacing(
 }
 
 export interface ClinicPropPlacement {
+  propId: ClinicPropSpriteId;
   view: PropSheetView;
   flipX: boolean;
+  crop: PropCropRect;
   cropX: number;
   cropY: number;
   cropW: number;
   cropH: number;
   anchorX: number;
   anchorY: number;
+  /** Vertical shear around ground pivot so floor edges match +/-0.5 grid slopes while uprights stay vertical */
+  shearY: number;
+  /** Vertical scale around ground pivot so floor edges match +/-0.5 grid slopes */
+  stretchY: number;
+  /** True for rounded/radial stands calibrated by contact centre without rectangle-edge shear */
+  rounded: boolean;
   baseScale: number;
   scale: number;
   drawW: number;
@@ -107,9 +116,36 @@ export interface ClinicPropPlacement {
 }
 
 /**
+ * Projects any crop-space pixel point (cx, cy) through the exact same ground-pivot
+ * vertical shear + stretch + scale + mirror transform used by tryDrawClinicPropSprite.
+ */
+export function projectPropCropPoint(
+  pt: readonly [number, number],
+  placement: Pick<
+    ClinicPropPlacement,
+    | 'anchorX'
+    | 'anchorY'
+    | 'shearY'
+    | 'stretchY'
+    | 'scale'
+    | 'flipX'
+    | 'anchorScreenX'
+    | 'anchorScreenY'
+  >
+): { x: number; y: number } {
+  const rx = pt[0] - placement.anchorX;
+  const ry = pt[1] - placement.anchorY;
+  return {
+    x: placement.anchorScreenX + (placement.flipX ? -1 : 1) * rx * placement.scale,
+    y: placement.anchorScreenY + (placement.shearY * rx + placement.stretchY * ry) * placement.scale,
+  };
+}
+
+/**
  * Computes deterministic screen-space placement for a clinic prop sprite anchored
- * to its tile centre (x + 0.5, y + 0.5). Shared by installed furniture, deferred
- * placements, and build previews.
+ * to its tile centre (x + 0.5, y + 0.5). Fits the shear-corrected ground footprint
+ * inside the tile, then applies the existing GUNA-facing mirror and camera zoom around
+ * the same ground pivot. Shared by installed furniture, deferred placements, and build previews.
  */
 export function computeClinicPropPlacement(
   fixture: Pick<Fixture, 'kind' | 'rotation'>,
@@ -125,6 +161,10 @@ export function computeClinicPropPlacement(
   const crop = entry?.[facing.view];
   if (!crop || crop.w <= 0 || crop.h <= 0) return null;
 
+  const shearY = crop.shearY ?? 0;
+  const stretchY = crop.stretchY ?? 1;
+  const rounded = Boolean(crop.rounded);
+
   const widthScale = binding.displayWidthPx / crop.w;
   const maxExtent = crop.maxExtent;
   const baseScale =
@@ -133,24 +173,29 @@ export function computeClinicPropPlacement(
       : widthScale;
   const scale = baseScale * zoom;
   const drawW = crop.w * scale;
-  const drawH = crop.h * scale;
+  const drawH = crop.h * scale * stretchY;
   const anchorScreenX = tileCenterX;
   const anchorScreenY = tileCenterY + binding.offsetYPx * zoom;
 
   const screenLeft = facing.flipX
     ? anchorScreenX - (crop.w - crop.anchorX) * scale
     : anchorScreenX - crop.anchorX * scale;
-  const screenTop = anchorScreenY - crop.anchorY * scale;
+  const screenTop = anchorScreenY - crop.anchorY * scale * stretchY;
 
   return {
+    propId: binding.propId,
     view: facing.view,
     flipX: facing.flipX,
+    crop,
     cropX: crop.x,
     cropY: crop.y,
     cropW: crop.w,
     cropH: crop.h,
     anchorX: crop.anchorX,
     anchorY: crop.anchorY,
+    shearY,
+    stretchY,
+    rounded,
     baseScale,
     scale,
     drawW,
@@ -182,9 +227,15 @@ export function tryDrawClinicPropSprite(
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
 
+  // Transform around the verified ground pivot: mirror -> zoom/fit scale -> vertical shear+stretch
+  // Keeps upright posts strictly vertical (c = 0) while aligning floor-parallel edges to +/-0.5 grid slopes.
   ctx.translate(placement.anchorScreenX, placement.anchorScreenY);
   if (placement.flipX) {
     ctx.scale(-1, 1);
+  }
+  ctx.scale(placement.scale, placement.scale);
+  if (placement.shearY !== 0 || placement.stretchY !== 1) {
+    ctx.transform(1, placement.shearY, 0, placement.stretchY, 0, 0);
   }
   ctx.drawImage(
     img,
@@ -192,10 +243,10 @@ export function tryDrawClinicPropSprite(
     placement.cropY,
     placement.cropW,
     placement.cropH,
-    -placement.anchorX * placement.scale,
-    -placement.anchorY * placement.scale,
-    placement.drawW,
-    placement.drawH
+    -placement.anchorX,
+    -placement.anchorY,
+    placement.cropW,
+    placement.cropH
   );
 
   ctx.restore();
@@ -208,21 +259,62 @@ export interface BenchSpritePlacement {
   backrestInFront: boolean;
   baseCrop: PropCropRect;
   backCrop: PropCropRect;
+  rawBaseScale: number;
   baseScale: number;
+  baseShearY: number;
+  baseStretchY: number;
+  /** Exact upright-preserving affine matrix (a=backScaleX, b=backShearY, c=0, d=backScaleY, e=backTx, f=backTy) in the local mirrored tile-centre frame */
   backScaleX: number;
+  backShearY: number;
   backScaleY: number;
-  /** Local coordinates inside the translated & mirrored tile-centre frame */
-  baseLocalX: number;
-  baseLocalY: number;
-  backLocalX: number;
-  backLocalY: number;
+  backTx: number;
+  backTy: number;
+  /** Corrected base socket anchors in local (un-flipped) tile-centre frame at current zoom */
+  socketsLocal: readonly [{ x: number; y: number }, { x: number; y: number }];
+  /** Corrected backrest post bottom anchors in local (un-flipped) tile-centre frame at current zoom */
+  postsLocal: readonly [{ x: number; y: number }, { x: number; y: number }];
+  /** Projected cushion sitting point offset from tile centre at zoom=1 (with flipX applied) */
+  seatOffsetAtZoom1: { x: number; y: number };
   /** Screen-space cushion surface elevation above tile centre at zoom=1 */
   cushionElevationAtZoom1: number;
 }
 
+export function projectBenchBaseCropPoint(
+  pt: readonly [number, number],
+  p: BenchSpritePlacement,
+  tileCenterX: number,
+  tileCenterY: number
+): { x: number; y: number } {
+  const rx = pt[0] - p.baseCrop.anchorX;
+  const ry = pt[1] - p.baseCrop.anchorY;
+  const lx = rx * p.baseScale;
+  const ly = (p.baseShearY * rx + p.baseStretchY * ry) * p.baseScale;
+  return {
+    x: tileCenterX + (p.flipX ? -lx : lx),
+    y: tileCenterY + ly,
+  };
+}
+
+export function projectBenchBackrestCropPoint(
+  pt: readonly [number, number],
+  p: BenchSpritePlacement,
+  tileCenterX: number,
+  tileCenterY: number
+): { x: number; y: number } {
+  const lx = p.backScaleX * pt[0] + p.backTx;
+  const ly = p.backShearY * pt[0] + p.backScaleY * pt[1] + p.backTy;
+  return {
+    x: tileCenterX + (p.flipX ? -lx : lx),
+    y: tileCenterY + ly,
+  };
+}
+
 /**
- * Computes exact split bench base + backrest sprite placement aligned by their
- * measured mounting points from Waiting Room Row 4.
+ * Computes exact split bench base + backrest sprite placement:
+ * - Applies vertical shear + stretch to the base so its feet & edges match the +/-0.5 grid.
+ * - Aligns BOTH backrest posts onto BOTH corrected base sockets with an upright-preserving
+ *   affine transform (c = 0) for both normal and upgraded benches.
+ * - Projects the measured cushion sitting point through the exact same base transform.
  *   0°   -> front mirrored (backrest behind)
  *   90°  -> rear unmirrored (backrest in front)
  *   180° -> rear mirrored (backrest in front)
@@ -239,25 +331,59 @@ export function computeBenchSpritePlacement(
   const backCrop = CLINIC_PROP_MANIFEST.bench_backrest[view];
   const mount = BENCH_SPRITE_MOUNT[view];
 
+  const baseShearY = baseCrop.shearY ?? 0;
+  const baseStretchY = baseCrop.stretchY ?? 1;
+
   const widthScale = BENCH_DISPLAY_WIDTH_PX / baseCrop.w;
   const rawBaseScale =
     baseCrop.maxExtent && baseCrop.maxExtent > 0
       ? Math.min(widthScale, PROP_TILE_FOOTPRINT_LIMIT / baseCrop.maxExtent)
       : widthScale;
   const baseScale = rawBaseScale * zoom;
-  const backScaleX = baseScale * mount.backrestScaleRatio;
-  const backScaleY = backScaleX * (upgraded ? 1.12 : 1.0);
 
-  const baseLocalX = -baseCrop.anchorX * baseScale;
-  const baseLocalY = -baseCrop.anchorY * baseScale;
+  const transformBaseLocal = (pt: readonly [number, number], scale: number) => {
+    const rx = pt[0] - baseCrop.anchorX;
+    const ry = pt[1] - baseCrop.anchorY;
+    return {
+      x: rx * scale,
+      y: (baseShearY * rx + baseStretchY * ry) * scale,
+    };
+  };
 
-  // Align backrest bottom mounting posts straight onto base mounting sockets
-  const socketLocalX = (mount.baseMountX - baseCrop.anchorX) * baseScale;
-  const socketLocalY = (mount.baseMountY - baseCrop.anchorY) * baseScale;
-  const backLocalX = socketLocalX - mount.backrestMountX * backScaleX;
-  const backLocalY = socketLocalY - mount.backrestMountY * backScaleY;
+  // Transform both mounting sockets on the base through the corrected base transform
+  const sA = transformBaseLocal(mount.baseSockets[0], baseScale);
+  const sB = transformBaseLocal(mount.baseSockets[1], baseScale);
 
-  const cushionElevationAtZoom1 = (baseCrop.anchorY - mount.cushionTopY) * rawBaseScale;
+  // Solve the unique upright-preserving (c = 0) affine transform mapping backrestPosts[0..1] -> sA, sB
+  const pA = mount.backrestPosts[0];
+  const pB = mount.backrestPosts[1];
+  const dpx = pB[0] - pA[0];
+  const dpy = pB[1] - pA[1];
+  const dsx = sB.x - sA.x;
+  const dsy = sB.y - sA.y;
+
+  const backScaleX = dsx / dpx;
+  const backScaleY = backScaleX * baseStretchY * (upgraded ? 1.12 : 1.0);
+  const backShearY = (dsy - backScaleY * dpy) / dpx;
+  const backTx = sA.x - backScaleX * pA[0];
+  const backTy = sA.y - backShearY * pA[0] - backScaleY * pA[1];
+
+  const postA = {
+    x: backScaleX * pA[0] + backTx,
+    y: backShearY * pA[0] + backScaleY * pA[1] + backTy,
+  };
+  const postB = {
+    x: backScaleX * pB[0] + backTx,
+    y: backShearY * pB[0] + backScaleY * pB[1] + backTy,
+  };
+
+  // Pass the measured cushion sitting point through the exact same base transform
+  const cushionZoom1Local = transformBaseLocal(mount.cushionAnchor, rawBaseScale);
+  const seatOffsetAtZoom1 = {
+    x: (facing.flipX ? -1 : 1) * cushionZoom1Local.x,
+    y: cushionZoom1Local.y,
+  };
+  const cushionElevationAtZoom1 = -seatOffsetAtZoom1.y;
 
   return {
     view,
@@ -265,13 +391,18 @@ export function computeBenchSpritePlacement(
     backrestInFront: view === 'rear',
     baseCrop,
     backCrop,
+    rawBaseScale,
     baseScale,
+    baseShearY,
+    baseStretchY,
     backScaleX,
+    backShearY,
     backScaleY,
-    baseLocalX,
-    baseLocalY,
-    backLocalX,
-    backLocalY,
+    backTx,
+    backTy,
+    socketsLocal: [sA, sB],
+    postsLocal: [postA, postB],
+    seatOffsetAtZoom1,
     cushionElevationAtZoom1,
   };
 }
@@ -290,31 +421,40 @@ export function tryDrawBenchPartSprite(
   if (!img) return false;
 
   const drawBackrest = () => {
+    ctx.save();
+    ctx.transform(p.backScaleX, p.backShearY, 0, p.backScaleY, p.backTx, p.backTy);
     ctx.drawImage(
       img,
       p.backCrop.x,
       p.backCrop.y,
       p.backCrop.w,
       p.backCrop.h,
-      p.backLocalX,
-      p.backLocalY,
-      p.backCrop.w * p.backScaleX,
-      p.backCrop.h * p.backScaleY
+      0,
+      0,
+      p.backCrop.w,
+      p.backCrop.h
     );
+    ctx.restore();
   };
 
   const drawBase = () => {
+    ctx.save();
+    ctx.scale(p.baseScale, p.baseScale);
+    if (p.baseShearY !== 0 || p.baseStretchY !== 1) {
+      ctx.transform(1, p.baseShearY, 0, p.baseStretchY, 0, 0);
+    }
     ctx.drawImage(
       img,
       p.baseCrop.x,
       p.baseCrop.y,
       p.baseCrop.w,
       p.baseCrop.h,
-      p.baseLocalX,
-      p.baseLocalY,
-      p.baseCrop.w * p.baseScale,
-      p.baseCrop.h * p.baseScale
+      -p.baseCrop.anchorX,
+      -p.baseCrop.anchorY,
+      p.baseCrop.w,
+      p.baseCrop.h
     );
+    ctx.restore();
   };
 
   ctx.save();
@@ -343,7 +483,7 @@ export function tryDrawBenchPartSprite(
 }
 
 // ---------------------------------------------------------------------------
-// Utility Sheet R3/R4 Construction Art (Floor Tiles, Walls, Door Jambs, Sills)
+// Utility Sheet R3/R4 Construction Art (Interior-only Floor, Wall & Door Textures)
 // ---------------------------------------------------------------------------
 
 function drawAffineTexturedQuad(
@@ -421,7 +561,9 @@ export function tryDrawFloorTileSprite(
   const crop = CLINIC_PROP_MANIFEST.floor_tile[variant];
   if (!crop) return false;
 
-  const inset = CONSTRUCTION_ART_QUADS.floorTileInsetPx;
+  // Sample strictly inside the speckled terrazzo interior, leaving baked dark tile borders out
+  const insetX = CONSTRUCTION_ART_QUADS.floorTileInsetX;
+  const insetY = CONSTRUCTION_ART_QUADS.floorTileInsetY;
   ctx.save();
   ctx.beginPath();
   ctx.moveTo(top.x, top.y);
@@ -435,10 +577,10 @@ export function tryDrawFloorTileSprite(
   ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(
     img,
-    crop.x + inset,
-    crop.y + inset,
-    crop.w - inset * 2,
-    crop.h - inset * 2,
+    crop.x + insetX,
+    crop.y + insetY,
+    crop.w - insetX * 2,
+    crop.h - insetY * 2,
     left.x - 0.5,
     top.y - 0.5,
     right.x - left.x + 1,
@@ -454,7 +596,6 @@ export function tryDrawWallArtSegment(
   p1: { x: number; y: number },
   p2: { x: number; y: number },
   heightPx: number,
-  isExteriorRoofEdge: boolean,
   isDoorJamb: boolean,
   jambEdge: 'start' | 'end' | null
 ): boolean {
@@ -468,16 +609,18 @@ export function tryDrawWallArtSegment(
 
   if (isDoorJamb && jambEdge) {
     const crop = CLINIC_PROP_MANIFEST.clinic_door[view];
-    const doorQuads = orientation === 'V' ? CONSTRUCTION_ART_QUADS.doorPlusY : CONSTRUCTION_ART_QUADS.doorPlusX;
+    const doorQuads =
+      orientation === 'V' ? CONSTRUCTION_ART_QUADS.doorPlusY : CONSTRUCTION_ART_QUADS.doorPlusX;
     const tri = jambEdge === 'end' ? doorQuads.jamb0 : doorQuads.jamb1;
     drawAffineTexturedQuad(ctx, img, crop, tri, p1, p2, p1Top, p2Top);
     return true;
   }
 
+  // Sample strictly the interior cream plaster from half_wall (no baked dark outline or blue stripe)
   const crop = CLINIC_PROP_MANIFEST.half_wall[view];
-  const wallQuads = orientation === 'V' ? CONSTRUCTION_ART_QUADS.wallPlusY : CONSTRUCTION_ART_QUADS.wallPlusX;
-  const tri = isExteriorRoofEdge ? wallQuads.exterior : wallQuads.interior;
-  drawAffineTexturedQuad(ctx, img, crop, tri, p1, p2, p1Top, p2Top);
+  const wallQuads =
+    orientation === 'V' ? CONSTRUCTION_ART_QUADS.wallPlusY : CONSTRUCTION_ART_QUADS.wallPlusX;
+  drawAffineTexturedQuad(ctx, img, crop, wallQuads.interiorPlaster, p1, p2, p1Top, p2Top);
   return true;
 }
 
@@ -493,8 +636,9 @@ export function tryDrawDoorThresholdArt(
   if (!img) return false;
 
   const crop = CLINIC_PROP_MANIFEST.clinic_door[view];
-  const doorQuads = orientation === 'V' ? CONSTRUCTION_ART_QUADS.doorPlusY : CONSTRUCTION_ART_QUADS.doorPlusX;
-  const sillH = Math.max(2.6, 4.6 * zoom);
+  const doorQuads =
+    orientation === 'V' ? CONSTRUCTION_ART_QUADS.doorPlusY : CONSTRUCTION_ART_QUADS.doorPlusX;
+  const sillH = Math.max(2.4, 4.2 * zoom);
   const p1Bot = { x: p1.x, y: p1.y + sillH * 0.45 };
   const p2Bot = { x: p2.x, y: p2.y + sillH * 0.45 };
   const p1Top = { x: p1.x, y: p1.y - sillH * 0.55 };
