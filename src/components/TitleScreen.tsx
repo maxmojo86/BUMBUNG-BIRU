@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Check, CheckCircle2, Lock, RotateCcw, Shield } from 'lucide-react';
+import { Check, CheckCircle2, ClipboardPlus, Lock, RotateCcw, Shield } from 'lucide-react';
 import { formatDayClockFromMinuteOfDay, getDayNameBm, WAVE_RULES_VERSION } from '../bius/campaign';
 import { formatGameClock, TICKS_PER_GAME_MINUTE } from '../sim/data';
 import { PlayerProfile } from '../sim/profile';
@@ -30,6 +30,9 @@ interface TitleScreenProps {
   musicVolume: number;
   onToggleMute: () => void;
   onChangeMusicVolume: (volume: number) => void;
+  onOpenPatientRecords: () => void;
+  selectedMode?: TitleModeId;
+  onSelectMode?: (mode: TitleModeId) => void;
 }
 
 type ViewportComposition = 'desktop16x9' | 'tablet4x3' | 'phone9x16';
@@ -56,6 +59,9 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   musicVolume,
   onToggleMute,
   onChangeMusicVolume,
+  onOpenPatientRecords,
+  selectedMode: controlledSelectedMode,
+  onSelectMode,
 }) => {
   const [composition, setComposition] = useState<ViewportComposition>(() =>
     typeof window !== 'undefined'
@@ -71,9 +77,15 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   });
   const [hoveredMode, setHoveredMode] = useState<TitleModeId | null>(null);
   const [focusedMode, setFocusedMode] = useState<TitleModeId | null>(null);
-  const [selectedMode, setSelectedMode] = useState<TitleModeId>(() =>
+  const [internalSelectedMode, setInternalSelectedMode] = useState<TitleModeId>(() =>
     savedGame ? 'survive' : 'classic'
   );
+  const selectedMode = controlledSelectedMode ?? internalSelectedMode;
+  const setSelectedMode = (mode: TitleModeId) => {
+    setInternalSelectedMode(mode);
+    onSelectMode?.(mode);
+  };
+  const [recordsTooltipVisible, setRecordsTooltipVisible] = useState(false);
   const [lockNoticeVisible, setLockNoticeVisible] = useState(false);
   const [seedInput, setSeedInput] = useState(String(defaultSeed));
   const [copiedCode, setCopiedCode] = useState(false);
@@ -623,9 +635,9 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
         }`}
       />
 
-      {/* Persistent Audio Controls (Master Mute + Muzik volume) respecting safe areas */}
+      {/* Persistent Audio Controls + Rekod Pesakit Circular Icon Button respecting safe areas */}
       <div
-        className="fixed z-20 right-3 top-3 sm:right-5 sm:top-4"
+        className="fixed z-20 right-3 top-3 sm:right-5 sm:top-4 flex items-center gap-2"
         style={{
           top: 'max(0.85rem, calc(env(safe-area-inset-top) + 0.5rem))',
           right: 'max(0.85rem, env(safe-area-inset-right))',
@@ -640,6 +652,44 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           compact={isPortrait}
           className="shadow-md backdrop-blur-md"
         />
+
+        <div className="relative inline-flex items-center">
+          <AtlasButton
+            theme={theme}
+            skin="circle"
+            aria-label="Rekod Pesakit"
+            aria-describedby="tooltip-rekod-pesakit"
+            data-action="open-rekod-pesakit"
+            onClick={onOpenPatientRecords}
+            onMouseEnter={() => setRecordsTooltipVisible(true)}
+            onMouseLeave={() => setRecordsTooltipVisible(false)}
+            onFocus={() => setRecordsTooltipVisible(true)}
+            onBlur={() => setRecordsTooltipVisible(false)}
+            className="w-11 h-11 shadow-md"
+          >
+            <ClipboardPlus
+              className={`w-[19px] h-[19px] pointer-events-none ${
+                isBiusTheme ? 'text-[#7DD3FC]' : 'text-[#143672]'
+              }`}
+              aria-hidden="true"
+            />
+          </AtlasButton>
+
+          <span
+            id="tooltip-rekod-pesakit"
+            role="tooltip"
+            aria-hidden={!recordsTooltipVisible}
+            className={`pointer-events-none absolute right-0 top-full mt-2 px-2.5 py-1 rounded-md text-[11px] font-bold tracking-wide whitespace-nowrap border shadow-lg transition-opacity duration-150 ${
+              recordsTooltipVisible ? 'opacity-100' : 'opacity-0'
+            } ${
+              isBiusTheme
+                ? 'bg-[#07182B] border-[#38BDF8] text-[#EAF5FF]'
+                : 'bg-[#143672] border-[#1D4E9E] text-[#FCFBF7]'
+            }`}
+          >
+            REKOD PESAKIT
+          </span>
+        </div>
       </div>
 
       {/* Main Responsive Foreground Layout with Safe-Area Insets */}
@@ -654,7 +704,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             paddingRight: 'max(1rem, env(safe-area-inset-right))',
           }}
         >
-          <div className="w-full max-w-md mx-auto pt-1">
+          <div className="w-full max-w-md mx-auto pt-12">
             {renderLogo('w-[86%] max-w-[320px]')}
           </div>
 

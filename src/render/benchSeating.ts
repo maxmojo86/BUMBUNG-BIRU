@@ -1,5 +1,6 @@
 import { Direction, Fixture, Patient, Rotation, SimState } from '../sim/types';
 import { isPatientSuccessfullyRecovered } from './cosmetics';
+import { computeBenchSpritePlacement } from './propSpriteCache';
 
 // Presentation-only visual bench slot assignment & sit/stand choreography.
 // NEVER mutates SimState, queue order, tile occupancy, pathing, RNG, or service timing.
@@ -70,6 +71,11 @@ export function resetVisualBenchSeating(): void {
 
 export function getBenchSlotGeometry(fixture: Fixture): BenchSlotGeometry {
   const { id, x, y, rotation } = fixture;
+  const spritePlacement = computeBenchSpritePlacement(rotation, 1, fixture.kind === 'backrest_bench');
+  // Calibrate pelvis height directly from the Waiting Room Row 4 bench_base blue cushion contour
+  const frontSeatHeightPx = Math.round((spritePlacement.cushionElevationAtZoom1 - 4.2) * 10) / 10;
+  const rearSeatHeightPx = Math.round((spritePlacement.cushionElevationAtZoom1 - 2.0) * 10) / 10;
+
   switch (rotation) {
     case 0: {
       // Backrest on North edge (behind patient), patient sits facing South (lower-left, mirrored front pose)
@@ -88,7 +94,7 @@ export function getBenchSlotGeometry(fixture: Fixture): BenchSlotGeometry {
         backrestInFront: false,
         seatGx,
         seatGy,
-        seatHeightPx: 6.8,
+        seatHeightPx: frontSeatHeightPx,
         standGx,
         standGy,
         baseDepth: Math.min(seatDepth, standDepth) - 0.04,
@@ -114,7 +120,7 @@ export function getBenchSlotGeometry(fixture: Fixture): BenchSlotGeometry {
         backrestInFront: true,
         seatGx,
         seatGy,
-        seatHeightPx: 6.8,
+        seatHeightPx: rearSeatHeightPx,
         standGx,
         standGy,
         baseDepth: Math.min(seatDepth, standDepth) - 0.04,
@@ -140,7 +146,7 @@ export function getBenchSlotGeometry(fixture: Fixture): BenchSlotGeometry {
         backrestInFront: true,
         seatGx,
         seatGy,
-        seatHeightPx: 6.8,
+        seatHeightPx: rearSeatHeightPx,
         standGx,
         standGy,
         baseDepth: Math.min(seatDepth, standDepth) - 0.04,
@@ -166,7 +172,7 @@ export function getBenchSlotGeometry(fixture: Fixture): BenchSlotGeometry {
         backrestInFront: false,
         seatGx,
         seatGy,
-        seatHeightPx: 6.8,
+        seatHeightPx: frontSeatHeightPx,
         standGx,
         standGy,
         baseDepth: Math.min(seatDepth, standDepth) - 0.04,

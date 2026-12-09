@@ -1,29 +1,33 @@
-// Auto-generated from supplied Front & Rear Clinic Prop Atlases via scripts/buildUiAndPropAssets.mjs
+// Auto-generated from supplied Service, Waiting Room & Utility 4x4 Sprite Atlases via scripts/buildUiAndPropAssets.mjs
 // Originals in /public/assets/aistudio/ are preserved intact; derived clean RGBA packs live in /public/assets/props/.
 
-import type { FixtureKind, Rotation } from '../sim/types';
+import type { FixtureKind } from '../sim/types';
 
 export type ClinicPropSpriteId =
   | 'registration_counter'
   | 'fast_reg_terminal'
-  | 'queue_sign'
-  | 'waiting_bench'
-  | 'wall_fan'
-  | 'vitals_trolley'
   | 'consultation_desk'
+  | 'vitals_trolley'
   | 'exam_bed'
   | 'obs_bed'
-  | 'recliner_chair'
-  | 'med_shelf'
   | 'pharmacy_counter'
+  | 'med_shelf'
+  | 'queue_sign'
   | 'vending_machine'
+  | 'recliner_chair'
+  | 'wall_fan'
   | 'waste_bin'
   | 'mop_bucket'
+  | 'bench_base'
+  | 'bench_backrest'
+  | 'rest_table'
+  | 'obs_monitor'
+  | 'bius_console'
+  | 'bius_beacon'
   | 'clinic_door'
   | 'half_wall'
   | 'floor_tile'
-  | 'bius_console'
-  | 'bius_beacon';
+  | 'waiting_bench';
 
 export interface FloorPlateCorners {
   left: readonly [number, number];
@@ -58,12 +62,21 @@ export interface FixtureSpriteBinding {
   displayWidthPx: number;
   /** Vertical alignment lift/drop in screen px at zoom=1.0 relative to tile centre (0 for floor-plate calibrated props) */
   offsetYPx: number;
-  /**
-   * Explicit per-rotation sprite view & horizontal mirror mapping matching each fixture's useTile direction.
-   * For useOffset (1, 0): rot 0 = +X (SE), rot 90 = +Y (SW), rot 180 = -X (NW), rot 270 = -Y (NE).
-   * For useOffset (0, 1): rot 0 = +Y (SW), rot 90 = -X (NW), rot 180 = -Y (NE), rot 270 = +X (SE).
-   */
-  rotations: Record<Rotation, { view: 'front' | 'rear'; flipX: boolean }>;
+}
+
+export interface BenchMountCalibration {
+  baseMountX: number;
+  baseMountY: number;
+  backrestMountX: number;
+  backrestMountY: number;
+  backrestScaleRatio: number;
+  cushionTopY: number;
+}
+
+export interface AffineSourceTri {
+  p1Bot: readonly [number, number];
+  p2Bot: readonly [number, number];
+  p1Top: readonly [number, number];
 }
 
 export const CLINIC_PROP_SHEETS = {
@@ -77,46 +90,46 @@ export const CLINIC_PROP_MANIFEST: Record<ClinicPropSpriteId, ClinicPropEntry> =
     "front": {
       "x": 8,
       "y": 8,
-      "w": 288,
-      "h": 222,
-      "anchorX": 143.5,
-      "anchorY": 173.5,
-      "maxExtent": 4.3383,
+      "w": 241,
+      "h": 281,
+      "anchorX": 114.5,
+      "anchorY": 236,
+      "maxExtent": 4.1324,
       "floorPlate": {
         "left": [
-          3,
-          177
+          8,
+          253
         ],
         "right": [
-          284,
-          170
+          221,
+          219
         ],
         "near": [
-          97,
-          218
+          62,
+          278
         ]
       }
     },
     "rear": {
       "x": 8,
-      "y": 8,
-      "w": 284,
-      "h": 227,
-      "anchorX": 141.5,
-      "anchorY": 182.5,
-      "maxExtent": 4.75,
+      "y": 13,
+      "w": 239,
+      "h": 277,
+      "anchorX": 123,
+      "anchorY": 233,
+      "maxExtent": 4.7059,
       "floorPlate": {
         "left": [
-          3,
-          194
+          15,
+          259
         ],
         "right": [
-          280,
-          171
+          231,
+          207
         ],
         "near": [
-          73,
-          223
+          45,
+          274
         ]
       }
     }
@@ -124,184 +137,48 @@ export const CLINIC_PROP_MANIFEST: Record<ClinicPropSpriteId, ClinicPropEntry> =
   "fast_reg_terminal": {
     "id": "fast_reg_terminal",
     "front": {
-      "x": 304,
-      "y": 24,
-      "w": 171,
-      "h": 206,
-      "anchorX": 85,
-      "anchorY": 170,
-      "maxExtent": 2.4118,
+      "x": 257,
+      "y": 35,
+      "w": 151,
+      "h": 254,
+      "anchorX": 75,
+      "anchorY": 219.5,
+      "maxExtent": 2.5295,
       "floorPlate": {
         "left": [
-          3,
-          170
+          4,
+          227
         ],
         "right": [
-          167,
-          170
-        ],
-        "near": [
-          71,
-          203
-        ]
-      }
-    },
-    "rear": {
-      "x": 300,
-      "y": 16,
-      "w": 186,
-      "h": 219,
-      "anchorX": 92.5,
-      "anchorY": 183,
-      "maxExtent": 2.6912,
-      "floorPlate": {
-        "left": [
-          3,
-          184
-        ],
-        "right": [
-          182,
-          182
-        ],
-        "near": [
-          77,
-          215
-        ]
-      }
-    }
-  },
-  "queue_sign": {
-    "id": "queue_sign",
-    "front": {
-      "x": 483,
-      "y": 13,
-      "w": 149,
-      "h": 217,
-      "anchorX": 74,
-      "anchorY": 186.5,
-      "maxExtent": 2.1765,
-      "floorPlate": {
-        "left": [
-          3,
-          188
-        ],
-        "right": [
-          145,
-          185
-        ],
-        "near": [
-          65,
-          213
-        ]
-      }
-    },
-    "rear": {
-      "x": 494,
-      "y": 20,
-      "w": 157,
-      "h": 215,
-      "anchorX": 78,
-      "anchorY": 187.5,
-      "maxExtent": 2.2353,
-      "floorPlate": {
-        "left": [
-          5,
-          189
-        ],
-        "right": [
-          151,
-          186
-        ],
-        "near": [
-          62,
+          146,
           212
+        ],
+        "near": [
+          60,
+          251
         ]
       }
-    }
-  },
-  "waiting_bench": {
-    "id": "waiting_bench",
-    "front": {
-      "x": 640,
-      "y": 43,
-      "w": 281,
-      "h": 187,
-      "anchorX": 68,
-      "anchorY": 184
     },
     "rear": {
-      "x": 659,
-      "y": 52,
-      "w": 284,
-      "h": 183,
-      "anchorX": 67,
-      "anchorY": 180
-    }
-  },
-  "wall_fan": {
-    "id": "wall_fan",
-    "front": {
-      "x": 929,
-      "y": 16,
-      "w": 155,
-      "h": 214,
-      "anchorX": 78,
-      "anchorY": 211
-    },
-    "rear": {
-      "x": 951,
-      "y": 10,
-      "w": 136,
-      "h": 225,
-      "anchorX": 68,
-      "anchorY": 222
-    }
-  },
-  "vitals_trolley": {
-    "id": "vitals_trolley",
-    "front": {
-      "x": 8,
-      "y": 264,
-      "w": 210,
-      "h": 211,
-      "anchorX": 104,
-      "anchorY": 169.5,
-      "maxExtent": 3.4118,
+      "x": 255,
+      "y": 36,
+      "w": 158,
+      "h": 254,
+      "anchorX": 79,
+      "anchorY": 217.5,
+      "maxExtent": 2.6471,
       "floorPlate": {
         "left": [
-          3,
-          173
+          4,
+          225
         ],
         "right": [
-          205,
-          166
+          154,
+          210
         ],
         "near": [
           63,
-          207
-        ]
-      }
-    },
-    "rear": {
-      "x": 8,
-      "y": 255,
-      "w": 222,
-      "h": 204,
-      "anchorX": 100.5,
-      "anchorY": 169.5,
-      "maxExtent": 3.0148,
-      "floorPlate": {
-        "left": [
-          3,
-          172
-        ],
-        "right": [
-          198,
-          167
-        ],
-        "near": [
-          66,
-          201
+          251
         ]
       }
     }
@@ -309,48 +186,97 @@ export const CLINIC_PROP_MANIFEST: Record<ClinicPropSpriteId, ClinicPropEntry> =
   "consultation_desk": {
     "id": "consultation_desk",
     "front": {
-      "x": 226,
-      "y": 270,
-      "w": 282,
-      "h": 205,
-      "anchorX": 140.5,
-      "anchorY": 157.5,
-      "maxExtent": 4.25,
+      "x": 416,
+      "y": 49,
+      "w": 241,
+      "h": 240,
+      "anchorX": 120,
+      "anchorY": 195.5,
+      "maxExtent": 4.0295,
       "floorPlate": {
         "left": [
-          3,
-          154
+          12,
+          210
         ],
         "right": [
-          278,
-          161
+          228,
+          181
         ],
         "near": [
-          122,
-          202
+          73,
+          236
         ]
       }
     },
     "rear": {
-      "x": 238,
-      "y": 266,
-      "w": 311,
-      "h": 193,
-      "anchorX": 155,
-      "anchorY": 149.5,
-      "maxExtent": 4.5589,
+      "x": 421,
+      "y": 57,
+      "w": 238,
+      "h": 233,
+      "anchorX": 117.5,
+      "anchorY": 188,
+      "maxExtent": 4.1912,
       "floorPlate": {
         "left": [
-          3,
-          151
+          9,
+          205
         ],
         "right": [
-          307,
-          148
+          226,
+          171
         ],
         "near": [
-          208,
-          190
+          59,
+          229
+        ]
+      }
+    }
+  },
+  "vitals_trolley": {
+    "id": "vitals_trolley",
+    "front": {
+      "x": 665,
+      "y": 8,
+      "w": 156,
+      "h": 281,
+      "anchorX": 82.5,
+      "anchorY": 250,
+      "maxExtent": 2.1618,
+      "floorPlate": {
+        "left": [
+          15,
+          253
+        ],
+        "right": [
+          150,
+          247
+        ],
+        "near": [
+          71,
+          278
+        ]
+      }
+    },
+    "rear": {
+      "x": 667,
+      "y": 8,
+      "w": 161,
+      "h": 282,
+      "anchorX": 77.5,
+      "anchorY": 249,
+      "maxExtent": 2.103,
+      "floorPlate": {
+        "left": [
+          8,
+          250
+        ],
+        "right": [
+          147,
+          248
+        ],
+        "near": [
+          69,
+          278
         ]
       }
     }
@@ -358,48 +284,48 @@ export const CLINIC_PROP_MANIFEST: Record<ClinicPropSpriteId, ClinicPropEntry> =
   "exam_bed": {
     "id": "exam_bed",
     "front": {
-      "x": 516,
-      "y": 270,
-      "w": 251,
-      "h": 205,
-      "anchorX": 125,
-      "anchorY": 159.5,
-      "maxExtent": 4.1471,
+      "x": 829,
+      "y": 56,
+      "w": 254,
+      "h": 233,
+      "anchorX": 125.5,
+      "anchorY": 178.5,
+      "maxExtent": 4.8089,
       "floorPlate": {
         "left": [
-          3,
-          169
+          9,
+          202
         ],
         "right": [
-          247,
-          150
+          242,
+          155
         ],
         "near": [
-          70,
-          202
+          72,
+          229
         ]
       }
     },
     "rear": {
-      "x": 557,
-      "y": 280,
-      "w": 267,
-      "h": 179,
+      "x": 836,
+      "y": 68,
+      "w": 266,
+      "h": 222,
       "anchorX": 132.5,
-      "anchorY": 135.5,
-      "maxExtent": 4.3677,
+      "anchorY": 165.5,
+      "maxExtent": 5.0148,
       "floorPlate": {
         "left": [
-          3,
-          145
+          11,
+          190
         ],
         "right": [
-          262,
-          126
+          254,
+          141
         ],
         "near": [
-          75,
-          175
+          76,
+          218
         ]
       }
     }
@@ -407,146 +333,48 @@ export const CLINIC_PROP_MANIFEST: Record<ClinicPropSpriteId, ClinicPropEntry> =
   "obs_bed": {
     "id": "obs_bed",
     "front": {
-      "x": 775,
-      "y": 238,
-      "w": 274,
-      "h": 237,
-      "anchorX": 137.5,
-      "anchorY": 187.5,
-      "maxExtent": 4.3089,
+      "x": 1091,
+      "y": 46,
+      "w": 260,
+      "h": 243,
+      "anchorX": 133,
+      "anchorY": 188.5,
+      "maxExtent": 4.3236,
       "floorPlate": {
         "left": [
-          10,
-          197
+          19,
+          205
         ],
         "right": [
-          265,
-          178
-        ],
-        "near": [
-          92,
-          233
-        ]
-      }
-    },
-    "rear": {
-      "x": 832,
-      "y": 243,
-      "w": 290,
-      "h": 216,
-      "anchorX": 147,
-      "anchorY": 169,
-      "maxExtent": 4.6177,
-      "floorPlate": {
-        "left": [
-          10,
-          179
-        ],
-        "right": [
-          284,
-          159
-        ],
-        "near": [
-          93,
-          212
-        ]
-      }
-    }
-  },
-  "recliner_chair": {
-    "id": "recliner_chair",
-    "front": {
-      "x": 1057,
-      "y": 281,
-      "w": 249,
-      "h": 194,
-      "anchorX": 123.5,
-      "anchorY": 146,
-      "maxExtent": 3.7795,
-      "floorPlate": {
-        "left": [
-          3,
-          150
-        ],
-        "right": [
-          244,
-          142
-        ],
-        "near": [
-          103,
-          190
-        ]
-      }
-    },
-    "rear": {
-      "x": 1130,
-      "y": 265,
-      "w": 269,
-      "h": 194,
-      "anchorX": 133.5,
-      "anchorY": 153,
-      "maxExtent": 4.0736,
-      "floorPlate": {
-        "left": [
-          3,
-          157
-        ],
-        "right": [
-          264,
-          149
+          247,
+          172
         ],
         "near": [
           107,
-          190
-        ]
-      }
-    }
-  },
-  "med_shelf": {
-    "id": "med_shelf",
-    "front": {
-      "x": 8,
-      "y": 492,
-      "w": 266,
-      "h": 228,
-      "anchorX": 132.5,
-      "anchorY": 187,
-      "maxExtent": 4.1618,
-      "floorPlate": {
-        "left": [
-          3,
-          193
-        ],
-        "right": [
-          262,
-          181
-        ],
-        "near": [
-          69,
-          224
+          239
         ]
       }
     },
     "rear": {
-      "x": 8,
-      "y": 472,
-      "w": 264,
-      "h": 239,
+      "x": 1110,
+      "y": 76,
+      "w": 269,
+      "h": 214,
       "anchorX": 130.5,
-      "anchorY": 198.5,
-      "maxExtent": 4.4265,
+      "anchorY": 155,
+      "maxExtent": 4.603,
       "floorPlate": {
         "left": [
-          3,
-          210
+          8,
+          172
         ],
         "right": [
-          258,
-          187
+          253,
+          138
         ],
         "near": [
-          61,
-          236
+          101,
+          210
         ]
       }
     }
@@ -554,48 +382,146 @@ export const CLINIC_PROP_MANIFEST: Record<ClinicPropSpriteId, ClinicPropEntry> =
   "pharmacy_counter": {
     "id": "pharmacy_counter",
     "front": {
-      "x": 282,
-      "y": 483,
-      "w": 278,
-      "h": 237,
-      "anchorX": 138.5,
-      "anchorY": 194.5,
-      "maxExtent": 4.3677,
+      "x": 8,
+      "y": 297,
+      "w": 283,
+      "h": 288,
+      "anchorX": 140.5,
+      "anchorY": 240,
+      "maxExtent": 5.1324,
       "floorPlate": {
         "left": [
-          3,
-          201
+          9,
+          260
         ],
         "right": [
-          274,
-          188
+          272,
+          220
         ],
         "near": [
-          72,
-          234
+          56,
+          285
+        ]
+      }
+    },
+    "rear": {
+      "x": 8,
+      "y": 328,
+      "w": 264,
+      "h": 261,
+      "anchorX": 135,
+      "anchorY": 216,
+      "maxExtent": 4.5,
+      "floorPlate": {
+        "left": [
+          15,
+          230
+        ],
+        "right": [
+          255,
+          202
+        ],
+        "near": [
+          64,
+          257
+        ]
+      }
+    }
+  },
+  "med_shelf": {
+    "id": "med_shelf",
+    "front": {
+      "x": 299,
+      "y": 298,
+      "w": 180,
+      "h": 287,
+      "anchorX": 88,
+      "anchorY": 255.5,
+      "maxExtent": 2.853,
+      "floorPlate": {
+        "left": [
+          6,
+          262
+        ],
+        "right": [
+          170,
+          249
+        ],
+        "near": [
+          48,
+          284
         ]
       }
     },
     "rear": {
       "x": 280,
-      "y": 468,
-      "w": 297,
-      "h": 243,
-      "anchorX": 147,
-      "anchorY": 199,
-      "maxExtent": 4.9412,
+      "y": 301,
+      "w": 178,
+      "h": 288,
+      "anchorX": 88.5,
+      "anchorY": 255,
+      "maxExtent": 2.9265,
       "floorPlate": {
         "left": [
-          3,
-          211
+          8,
+          263
         ],
         "right": [
-          291,
-          187
+          169,
+          247
         ],
         "near": [
-          69,
+          47,
+          284
+        ]
+      }
+    }
+  },
+  "queue_sign": {
+    "id": "queue_sign",
+    "front": {
+      "x": 487,
+      "y": 322,
+      "w": 129,
+      "h": 263,
+      "anchorX": 63.5,
+      "anchorY": 236,
+      "maxExtent": 1.9559,
+      "floorPlate": {
+        "left": [
+          5,
           240
+        ],
+        "right": [
+          122,
+          232
+        ],
+        "near": [
+          50,
+          260
+        ]
+      }
+    },
+    "rear": {
+      "x": 466,
+      "y": 323,
+      "w": 129,
+      "h": 266,
+      "anchorX": 64.5,
+      "anchorY": 239.5,
+      "maxExtent": 2.0442,
+      "floorPlate": {
+        "left": [
+          6,
+          245
+        ],
+        "right": [
+          123,
+          234
+        ],
+        "near": [
+          45,
+          262
         ]
       }
     }
@@ -603,48 +529,146 @@ export const CLINIC_PROP_MANIFEST: Record<ClinicPropSpriteId, ClinicPropEntry> =
   "vending_machine": {
     "id": "vending_machine",
     "front": {
-      "x": 568,
-      "y": 492,
-      "w": 212,
-      "h": 228,
-      "anchorX": 105.5,
-      "anchorY": 192,
-      "maxExtent": 3.0148,
+      "x": 624,
+      "y": 321,
+      "w": 183,
+      "h": 264,
+      "anchorX": 90,
+      "anchorY": 235.5,
+      "maxExtent": 2.7059,
       "floorPlate": {
         "left": [
-          3,
-          192
+          11,
+          242
         ],
         "right": [
-          208,
-          192
+          169,
+          229
         ],
         "near": [
-          73,
-          225
+          58,
+          261
         ]
       }
     },
     "rear": {
-      "x": 585,
-      "y": 467,
-      "w": 226,
-      "h": 244,
-      "anchorX": 112,
-      "anchorY": 205,
-      "maxExtent": 3.5589,
+      "x": 603,
+      "y": 322,
+      "w": 185,
+      "h": 267,
+      "anchorX": 92,
+      "anchorY": 236.5,
+      "maxExtent": 2.7648,
       "floorPlate": {
         "left": [
-          3,
-          211
+          13,
+          244
         ],
         "right": [
-          221,
+          171,
+          229
+        ],
+        "near": [
+          61,
+          264
+        ]
+      }
+    }
+  },
+  "recliner_chair": {
+    "id": "recliner_chair",
+    "front": {
+      "x": 815,
+      "y": 328,
+      "w": 229,
+      "h": 257,
+      "anchorX": 118.5,
+      "anchorY": 216.5,
+      "maxExtent": 3.1324,
+      "floorPlate": {
+        "left": [
+          15,
+          215
+        ],
+        "right": [
+          222,
+          218
+        ],
+        "near": [
+          100,
+          254
+        ]
+      }
+    },
+    "rear": {
+      "x": 796,
+      "y": 351,
+      "w": 228,
+      "h": 238,
+      "anchorX": 117,
+      "anchorY": 201.5,
+      "maxExtent": 2.9706,
+      "floorPlate": {
+        "left": [
+          21,
+          204
+        ],
+        "right": [
+          213,
           199
         ],
         "near": [
-          70,
-          240
+          90,
+          234
+        ]
+      }
+    }
+  },
+  "wall_fan": {
+    "id": "wall_fan",
+    "front": {
+      "x": 1052,
+      "y": 297,
+      "w": 141,
+      "h": 288,
+      "anchorX": 55.5,
+      "anchorY": 263,
+      "maxExtent": 1.5148,
+      "floorPlate": {
+        "left": [
+          4,
+          263
+        ],
+        "right": [
+          107,
+          263
+        ],
+        "near": [
+          56,
+          284
+        ]
+      }
+    },
+    "rear": {
+      "x": 1032,
+      "y": 298,
+      "w": 138,
+      "h": 291,
+      "anchorX": 84.5,
+      "anchorY": 266,
+      "maxExtent": 1.4853,
+      "floorPlate": {
+        "left": [
+          34,
+          266
+        ],
+        "right": [
+          135,
+          266
+        ],
+        "near": [
+          85,
+          287
         ]
       }
     }
@@ -652,143 +676,342 @@ export const CLINIC_PROP_MANIFEST: Record<ClinicPropSpriteId, ClinicPropEntry> =
   "waste_bin": {
     "id": "waste_bin",
     "front": {
-      "x": 788,
-      "y": 531,
-      "w": 177,
-      "h": 189,
-      "anchorX": 81,
-      "anchorY": 186
+      "x": 8,
+      "y": 628,
+      "w": 172,
+      "h": 249,
+      "anchorX": 85,
+      "anchorY": 213.5,
+      "maxExtent": 2.1471,
+      "floorPlate": {
+        "left": [
+          15,
+          215
+        ],
+        "right": [
+          155,
+          212
+        ],
+        "near": [
+          79,
+          245
+        ]
+      }
     },
     "rear": {
-      "x": 819,
-      "y": 506,
-      "w": 190,
-      "h": 205,
-      "anchorX": 88,
-      "anchorY": 202
+      "x": 8,
+      "y": 624,
+      "w": 168,
+      "h": 250,
+      "anchorX": 84.5,
+      "anchorY": 216,
+      "maxExtent": 2.25,
+      "floorPlate": {
+        "left": [
+          14,
+          219
+        ],
+        "right": [
+          155,
+          213
+        ],
+        "near": [
+          70,
+          246
+        ]
+      }
     }
   },
   "mop_bucket": {
     "id": "mop_bucket",
     "front": {
-      "x": 973,
-      "y": 488,
-      "w": 207,
-      "h": 232,
-      "anchorX": 94,
-      "anchorY": 229
+      "x": 188,
+      "y": 593,
+      "w": 193,
+      "h": 284,
+      "anchorX": 96,
+      "anchorY": 252.5,
+      "maxExtent": 2.4412,
+      "floorPlate": {
+        "left": [
+          24,
+          258
+        ],
+        "right": [
+          168,
+          247
+        ],
+        "near": [
+          81,
+          280
+        ]
+      }
     },
     "rear": {
-      "x": 1017,
-      "y": 477,
-      "w": 246,
-      "h": 234,
-      "anchorX": 109,
-      "anchorY": 231
+      "x": 184,
+      "y": 602,
+      "w": 192,
+      "h": 272,
+      "anchorX": 93.5,
+      "anchorY": 238.5,
+      "maxExtent": 2.5442,
+      "floorPlate": {
+        "left": [
+          20,
+          245
+        ],
+        "right": [
+          167,
+          232
+        ],
+        "near": [
+          78,
+          269
+        ]
+      }
     }
   },
-  "clinic_door": {
-    "id": "clinic_door",
+  "bench_base": {
+    "id": "bench_base",
     "front": {
-      "x": 8,
-      "y": 728,
-      "w": 198,
-      "h": 211,
-      "anchorX": 72,
-      "anchorY": 208
-    },
-    "rear": {
-      "x": 8,
-      "y": 719,
+      "x": 389,
+      "y": 694,
       "w": 231,
-      "h": 220,
-      "anchorX": 79,
-      "anchorY": 217
-    }
-  },
-  "half_wall": {
-    "id": "half_wall",
-    "front": {
-      "x": 214,
-      "y": 759,
-      "w": 259,
-      "h": 180,
-      "anchorX": 70,
-      "anchorY": 177
+      "h": 183,
+      "anchorX": 114.5,
+      "anchorY": 134,
+      "maxExtent": 3.5736,
+      "floorPlate": {
+        "left": [
+          7,
+          138
+        ],
+        "right": [
+          222,
+          130
+        ],
+        "near": [
+          83,
+          179
+        ]
+      }
     },
     "rear": {
-      "x": 247,
-      "y": 741,
-      "w": 278,
-      "h": 198,
-      "anchorX": 73,
-      "anchorY": 195
+      "x": 384,
+      "y": 698,
+      "w": 228,
+      "h": 176,
+      "anchorX": 115,
+      "anchorY": 130.5,
+      "maxExtent": 3.5589,
+      "floorPlate": {
+        "left": [
+          9,
+          138
+        ],
+        "right": [
+          221,
+          123
+        ],
+        "near": [
+          78,
+          172
+        ]
+      }
     }
   },
-  "floor_tile": {
-    "id": "floor_tile",
+  "bench_backrest": {
+    "id": "bench_backrest",
     "front": {
-      "x": 481,
-      "y": 800,
-      "w": 294,
-      "h": 139,
-      "anchorX": 140,
-      "anchorY": 136
+      "x": 628,
+      "y": 707,
+      "w": 197,
+      "h": 170,
+      "anchorX": 100,
+      "anchorY": 141,
+      "maxExtent": 3.3236,
+      "floorPlate": {
+        "left": [
+          31,
+          163
+        ],
+        "right": [
+          169,
+          119
+        ],
+        "near": [
+          38,
+          166
+        ]
+      }
     },
     "rear": {
-      "x": 533,
-      "y": 790,
-      "w": 304,
-      "h": 149,
-      "anchorX": 150,
-      "anchorY": 146
+      "x": 620,
+      "y": 703,
+      "w": 209,
+      "h": 171,
+      "anchorX": 94,
+      "anchorY": 132,
+      "maxExtent": 3.6471,
+      "floorPlate": {
+        "left": [
+          5,
+          145
+        ],
+        "right": [
+          183,
+          119
+        ],
+        "near": [
+          42,
+          168
+        ]
+      }
+    }
+  },
+  "rest_table": {
+    "id": "rest_table",
+    "front": {
+      "x": 833,
+      "y": 667,
+      "w": 194,
+      "h": 210,
+      "anchorX": 96,
+      "anchorY": 165.5,
+      "maxExtent": 2.5589,
+      "floorPlate": {
+        "left": [
+          14,
+          168
+        ],
+        "right": [
+          178,
+          163
+        ],
+        "near": [
+          92,
+          206
+        ]
+      }
+    },
+    "rear": {
+      "x": 837,
+      "y": 662,
+      "w": 191,
+      "h": 212,
+      "anchorX": 95.5,
+      "anchorY": 166,
+      "maxExtent": 2.7206,
+      "floorPlate": {
+        "left": [
+          13,
+          171
+        ],
+        "right": [
+          178,
+          161
+        ],
+        "near": [
+          88,
+          208
+        ]
+      }
+    }
+  },
+  "obs_monitor": {
+    "id": "obs_monitor",
+    "front": {
+      "x": 1035,
+      "y": 598,
+      "w": 127,
+      "h": 279,
+      "anchorX": 58.5,
+      "anchorY": 251,
+      "maxExtent": 1.603,
+      "floorPlate": {
+        "left": [
+          4,
+          251
+        ],
+        "right": [
+          113,
+          251
+        ],
+        "near": [
+          59,
+          276
+        ]
+      }
+    },
+    "rear": {
+      "x": 1036,
+      "y": 597,
+      "w": 126,
+      "h": 277,
+      "anchorX": 68,
+      "anchorY": 248,
+      "maxExtent": 1.5295,
+      "floorPlate": {
+        "left": [
+          16,
+          248
+        ],
+        "right": [
+          120,
+          248
+        ],
+        "near": [
+          68,
+          273
+        ]
+      }
     }
   },
   "bius_console": {
     "id": "bius_console",
     "front": {
-      "x": 783,
-      "y": 753,
-      "w": 232,
-      "h": 186,
-      "anchorX": 115.5,
-      "anchorY": 142.5,
-      "maxExtent": 3.3383,
+      "x": 8,
+      "y": 885,
+      "w": 198,
+      "h": 278,
+      "anchorX": 93.5,
+      "anchorY": 245,
+      "maxExtent": 2.3971,
       "floorPlate": {
         "left": [
-          3,
-          143
+          12,
+          245
         ],
         "right": [
-          228,
-          142
+          175,
+          245
         ],
         "near": [
-          84,
-          182
+          79,
+          274
         ]
       }
     },
     "rear": {
-      "x": 845,
-      "y": 749,
-      "w": 252,
-      "h": 190,
-      "anchorX": 124.5,
-      "anchorY": 145.5,
-      "maxExtent": 3.6618,
+      "x": 8,
+      "y": 882,
+      "w": 190,
+      "h": 278,
+      "anchorX": 94.5,
+      "anchorY": 244.5,
+      "maxExtent": 2.3089,
       "floorPlate": {
         "left": [
-          3,
-          144
+          18,
+          244
         ],
         "right": [
-          246,
-          147
+          171,
+          245
         ],
         "near": [
-          102,
-          186
+          75,
+          274
         ]
       }
     }
@@ -796,81 +1019,453 @@ export const CLINIC_PROP_MANIFEST: Record<ClinicPropSpriteId, ClinicPropEntry> =
   "bius_beacon": {
     "id": "bius_beacon",
     "front": {
-      "x": 1023,
-      "y": 766,
-      "w": 272,
-      "h": 173,
-      "anchorX": 129,
-      "anchorY": 170
+      "x": 214,
+      "y": 926,
+      "w": 166,
+      "h": 237,
+      "anchorX": 81.5,
+      "anchorY": 206.5,
+      "maxExtent": 2.1912,
+      "floorPlate": {
+        "left": [
+          12,
+          209
+        ],
+        "right": [
+          151,
+          204
+        ],
+        "near": [
+          60,
+          233
+        ]
+      }
     },
     "rear": {
-      "x": 1105,
-      "y": 747,
-      "w": 281,
-      "h": 192,
-      "anchorX": 135,
-      "anchorY": 189
+      "x": 206,
+      "y": 923,
+      "w": 165,
+      "h": 237,
+      "anchorX": 81.5,
+      "anchorY": 204.5,
+      "maxExtent": 2.2206,
+      "floorPlate": {
+        "left": [
+          11,
+          207
+        ],
+        "right": [
+          152,
+          202
+        ],
+        "near": [
+          63,
+          233
+        ]
+      }
+    }
+  },
+  "clinic_door": {
+    "id": "clinic_door",
+    "front": {
+      "x": 388,
+      "y": 889,
+      "w": 185,
+      "h": 274,
+      "anchorX": 92.5,
+      "anchorY": 236,
+      "maxExtent": 4.1618,
+      "floorPlate": {
+        "left": [
+          5,
+          263
+        ],
+        "right": [
+          180,
+          209
+        ],
+        "near": [
+          23,
+          271
+        ]
+      }
+    },
+    "rear": {
+      "x": 379,
+      "y": 885,
+      "w": 183,
+      "h": 275,
+      "anchorX": 91,
+      "anchorY": 236,
+      "maxExtent": 4.1177,
+      "floorPlate": {
+        "left": [
+          5,
+          209
+        ],
+        "right": [
+          177,
+          263
+        ],
+        "near": [
+          160,
+          271
+        ]
+      }
+    }
+  },
+  "half_wall": {
+    "id": "half_wall",
+    "front": {
+      "x": 581,
+      "y": 925,
+      "w": 217,
+      "h": 238,
+      "anchorX": 106.5,
+      "anchorY": 190,
+      "maxExtent": 5.1912,
+      "floorPlate": {
+        "left": [
+          4,
+          227
+        ],
+        "right": [
+          209,
+          153
+        ],
+        "near": [
+          23,
+          235
+        ]
+      }
+    },
+    "rear": {
+      "x": 570,
+      "y": 923,
+      "w": 215,
+      "h": 237,
+      "anchorX": 107.5,
+      "anchorY": 190.5,
+      "maxExtent": 5.0442,
+      "floorPlate": {
+        "left": [
+          7,
+          155
+        ],
+        "right": [
+          208,
+          226
+        ],
+        "near": [
+          190,
+          234
+        ]
+      }
+    }
+  },
+  "floor_tile": {
+    "id": "floor_tile",
+    "front": {
+      "x": 806,
+      "y": 1006,
+      "w": 253,
+      "h": 157,
+      "anchorX": 126,
+      "anchorY": 80.5,
+      "maxExtent": 4.2648,
+      "floorPlate": {
+        "left": [
+          4,
+          81
+        ],
+        "right": [
+          248,
+          80
+        ],
+        "near": [
+          126,
+          153
+        ]
+      }
+    },
+    "rear": {
+      "x": 793,
+      "y": 1003,
+      "w": 253,
+      "h": 157,
+      "anchorX": 126,
+      "anchorY": 81,
+      "maxExtent": 4.3236,
+      "floorPlate": {
+        "left": [
+          5,
+          81
+        ],
+        "right": [
+          247,
+          81
+        ],
+        "near": [
+          127,
+          154
+        ]
+      }
+    }
+  },
+  "waiting_bench": {
+    "id": "waiting_bench",
+    "front": {
+      "x": 1067,
+      "y": 917,
+      "w": 206,
+      "h": 246,
+      "anchorX": 103.5,
+      "anchorY": 198,
+      "maxExtent": 3.2795,
+      "floorPlate": {
+        "left": [
+          9,
+          206
+        ],
+        "right": [
+          198,
+          190
+        ],
+        "near": [
+          82,
+          243
+        ]
+      }
+    },
+    "rear": {
+      "x": 1054,
+      "y": 925,
+      "w": 213,
+      "h": 235,
+      "anchorX": 105.5,
+      "anchorY": 188.5,
+      "maxExtent": 3.4853,
+      "floorPlate": {
+        "left": [
+          13,
+          194
+        ],
+        "right": [
+          198,
+          183
+        ],
+        "near": [
+          72,
+          231
+        ]
+      }
     }
   }
 } as const;
 
-// For useOffset (1, 0): front working face points SE (+X, rot 0); rear working face points NW (-X, rot 180)
-const FRONT_SE_REAR_NW: Record<Rotation, { view: 'front' | 'rear'; flipX: boolean }> = {
-  0: { view: 'front', flipX: false },
-  90: { view: 'front', flipX: true },
-  180: { view: 'rear', flipX: false },
-  270: { view: 'rear', flipX: true },
-};
+export const BENCH_SPRITE_MOUNT: Record<'front' | 'rear', BenchMountCalibration> = {
+  "front": {
+    "baseMountX": 84.1,
+    "baseMountY": 43.5,
+    "backrestMountX": 100.2,
+    "backrestMountY": 143.5,
+    "backrestScaleRatio": 0.844,
+    "cushionTopY": 66
+  },
+  "rear": {
+    "baseMountX": 150.8,
+    "baseMountY": 94,
+    "backrestMountX": 109.5,
+    "backrestMountY": 144,
+    "backrestScaleRatio": 0.757,
+    "cushionTopY": 56
+  }
+} as const;
 
-// For useOffset (0, 1): rot 0 = +Y (SW), rot 90 = -X (NW), rot 180 = -Y (NE), rot 270 = +X (SE)
-// Front art faces SE (flipX -> SW); rear art faces NW (flipX -> NE).
-const USE_SOUTH_FRONT_SE_REAR_NW: Record<Rotation, { view: 'front' | 'rear'; flipX: boolean }> = {
-  0: { view: 'front', flipX: true },
-  90: { view: 'rear', flipX: false },
-  180: { view: 'rear', flipX: true },
-  270: { view: 'front', flipX: false },
-};
-
-// For useOffset (1, 0): front working face points SW (+Y, rot 90); rear working face points NE (-Y, rot 270)
-const FRONT_SW_REAR_NE: Record<Rotation, { view: 'front' | 'rear'; flipX: boolean }> = {
-  90: { view: 'front', flipX: false },
-  0: { view: 'front', flipX: true },
-  270: { view: 'rear', flipX: false },
-  180: { view: 'rear', flipX: true },
-};
-
-// For useOffset (1, 0): front working face points SE (+X, rot 0); rear working face points NE (-Y, rot 270)
-const FRONT_SE_REAR_NE: Record<Rotation, { view: 'front' | 'rear'; flipX: boolean }> = {
-  0: { view: 'front', flipX: false },
-  90: { view: 'front', flipX: true },
-  270: { view: 'rear', flipX: false },
-  180: { view: 'rear', flipX: true },
-};
+export const CONSTRUCTION_ART_QUADS = {
+  "wallPlusY": {
+    "exterior": {
+      "p1Bot": [
+        189,
+        162
+      ],
+      "p2Bot": [
+        27,
+        233
+      ],
+      "p1Top": [
+        189,
+        5
+      ]
+    },
+    "interior": {
+      "p1Bot": [
+        189,
+        162
+      ],
+      "p2Bot": [
+        27,
+        233
+      ],
+      "p1Top": [
+        189,
+        44
+      ]
+    }
+  },
+  "wallPlusX": {
+    "exterior": {
+      "p1Bot": [
+        27,
+        163
+      ],
+      "p2Bot": [
+        187,
+        233
+      ],
+      "p1Top": [
+        27,
+        4
+      ]
+    },
+    "interior": {
+      "p1Bot": [
+        27,
+        163
+      ],
+      "p2Bot": [
+        187,
+        233
+      ],
+      "p1Top": [
+        27,
+        46
+      ]
+    }
+  },
+  "doorPlusY": {
+    "jamb0": {
+      "p1Bot": [
+        173,
+        212
+      ],
+      "p2Bot": [
+        154,
+        217
+      ],
+      "p1Top": [
+        173,
+        8
+      ]
+    },
+    "jamb1": {
+      "p1Bot": [
+        32,
+        267
+      ],
+      "p2Bot": [
+        11,
+        266
+      ],
+      "p1Top": [
+        32,
+        52
+      ]
+    },
+    "threshold": {
+      "p1Bot": [
+        154,
+        217
+      ],
+      "p2Bot": [
+        32,
+        267
+      ],
+      "p1Top": [
+        154,
+        200
+      ]
+    }
+  },
+  "doorPlusX": {
+    "jamb0": {
+      "p1Bot": [
+        11,
+        211
+      ],
+      "p2Bot": [
+        29,
+        216
+      ],
+      "p1Top": [
+        11,
+        9
+      ]
+    },
+    "jamb1": {
+      "p1Bot": [
+        153,
+        267
+      ],
+      "p2Bot": [
+        171,
+        266
+      ],
+      "p1Top": [
+        153,
+        54
+      ]
+    },
+    "threshold": {
+      "p1Bot": [
+        29,
+        216
+      ],
+      "p2Bot": [
+        153,
+        267
+      ],
+      "p1Top": [
+        29,
+        200
+      ]
+    }
+  },
+  "floorTileInsetPx": 2
+} as const;
 
 /**
- * Explicit mapping from game FixtureKind to verified clinic prop sprites.
- * - Bench ('bench', 'backrest_bench') intentionally stays on split-layer drawBenchParts
- *   so seated patients interleave cleanly between seat base and foreground backrest.
- * - Floor-placed 'wall_fan' (Kipas Dinding) uses the existing procedural oscillating standing fan.
+ * Universal mapping from game FixtureKind to verified clinic prop sprites.
+ * Sprite view & horizontal mirroring are derived directly from the fixture's rotated useOffset (GUNA tile):
+ *   (+1, 0) -> front, flipX: false
+ *   (0, +1) -> front, flipX: true
+ *   (-1, 0) -> rear,  flipX: false
+ *   (0, -1) -> rear,  flipX: true
+ *
+ * - Bench ('bench', 'backrest_bench') uses Waiting Room Row 4 split sprites ('bench_base' + 'bench_backrest')
+ *   inside drawBenchParts so seated patients interleave cleanly between seat base and foreground backrest.
  * - Specialist & combination machines keep their color-coded malady procedural art
  *   so players can immediately tell each malady unit apart.
  */
 export const FIXTURE_SPRITE_BINDINGS: Partial<Record<FixtureKind, FixtureSpriteBinding>> = {
-  registration_desk: { propId: 'registration_counter', displayWidthPx: 72, offsetYPx: 0, rotations: FRONT_SE_REAR_NW },
-  fast_reg_terminal: { propId: 'fast_reg_terminal', displayWidthPx: 50, offsetYPx: 0, rotations: FRONT_SE_REAR_NW },
-  sign: { propId: 'queue_sign', displayWidthPx: 44, offsetYPx: 0, rotations: USE_SOUTH_FRONT_SE_REAR_NW },
-  vitals_trolley: { propId: 'vitals_trolley', displayWidthPx: 54, offsetYPx: 0, rotations: USE_SOUTH_FRONT_SE_REAR_NW },
-  vitals_monitor: { propId: 'vitals_trolley', displayWidthPx: 48, offsetYPx: 0, rotations: FRONT_SE_REAR_NW },
-  consultation_desk: { propId: 'consultation_desk', displayWidthPx: 72, offsetYPx: 0, rotations: FRONT_SW_REAR_NE },
-  screening_desk: { propId: 'consultation_desk', displayWidthPx: 66, offsetYPx: 0, rotations: FRONT_SW_REAR_NE },
-  exam_bed: { propId: 'exam_bed', displayWidthPx: 68, offsetYPx: 0, rotations: FRONT_SE_REAR_NE },
-  obs_bed: { propId: 'obs_bed', displayWidthPx: 70, offsetYPx: 0, rotations: FRONT_SE_REAR_NW },
-  recliner_chair: { propId: 'recliner_chair', displayWidthPx: 64, offsetYPx: 0, rotations: USE_SOUTH_FRONT_SE_REAR_NW },
-  rest_chair: { propId: 'recliner_chair', displayWidthPx: 56, offsetYPx: 0, rotations: FRONT_SE_REAR_NW },
-  extra_obs_chair: { propId: 'recliner_chair', displayWidthPx: 60, offsetYPx: 0, rotations: USE_SOUTH_FRONT_SE_REAR_NW },
-  med_shelf: { propId: 'med_shelf', displayWidthPx: 66, offsetYPx: 0, rotations: FRONT_SE_REAR_NW },
-  prepack_med_rack: { propId: 'med_shelf', displayWidthPx: 68, offsetYPx: 0, rotations: USE_SOUTH_FRONT_SE_REAR_NW },
-  pharmacy_counter: { propId: 'pharmacy_counter', displayWidthPx: 72, offsetYPx: 0, rotations: FRONT_SE_REAR_NW },
-  vending_machine: { propId: 'vending_machine', displayWidthPx: 56, offsetYPx: 0, rotations: USE_SOUTH_FRONT_SE_REAR_NW },
-  integrated_exam_set: { propId: 'bius_console', displayWidthPx: 58, offsetYPx: 0, rotations: USE_SOUTH_FRONT_SE_REAR_NW },
+  registration_desk: { propId: 'registration_counter', displayWidthPx: 58, offsetYPx: 0 },
+  fast_reg_terminal: { propId: 'fast_reg_terminal', displayWidthPx: 36, offsetYPx: 0 },
+  sign: { propId: 'queue_sign', displayWidthPx: 30, offsetYPx: 0 },
+  vitals_trolley: { propId: 'vitals_trolley', displayWidthPx: 36, offsetYPx: 0 },
+  vitals_monitor: { propId: 'vitals_trolley', displayWidthPx: 34, offsetYPx: 0 },
+  consultation_desk: { propId: 'consultation_desk', displayWidthPx: 58, offsetYPx: 0 },
+  screening_desk: { propId: 'consultation_desk', displayWidthPx: 54, offsetYPx: 0 },
+  exam_bed: { propId: 'exam_bed', displayWidthPx: 58, offsetYPx: 0 },
+  obs_bed: { propId: 'obs_bed', displayWidthPx: 58, offsetYPx: 0 },
+  obs_monitor: { propId: 'obs_monitor', displayWidthPx: 32, offsetYPx: 0 },
+  rest_table: { propId: 'rest_table', displayWidthPx: 46, offsetYPx: 0 },
+  recliner_chair: { propId: 'recliner_chair', displayWidthPx: 50, offsetYPx: 0 },
+  rest_chair: { propId: 'recliner_chair', displayWidthPx: 46, offsetYPx: 0 },
+  extra_obs_chair: { propId: 'recliner_chair', displayWidthPx: 48, offsetYPx: 0 },
+  med_shelf: { propId: 'med_shelf', displayWidthPx: 44, offsetYPx: 0 },
+  prepack_med_rack: { propId: 'med_shelf', displayWidthPx: 46, offsetYPx: 0 },
+  pharmacy_counter: { propId: 'pharmacy_counter', displayWidthPx: 60, offsetYPx: 0 },
+  vending_machine: { propId: 'vending_machine', displayWidthPx: 44, offsetYPx: 0 },
+  wall_fan: { propId: 'wall_fan', displayWidthPx: 32, offsetYPx: 0 },
+  integrated_exam_set: { propId: 'bius_console', displayWidthPx: 44, offsetYPx: 0 },
 };

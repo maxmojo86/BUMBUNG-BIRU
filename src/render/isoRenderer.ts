@@ -27,7 +27,13 @@ import {
 import { getUpgradeEntry } from '../sim/upgrades';
 import { tryDrawPatientSprite, tryDrawStaffSprite } from './characterSprites';
 import { isPatientSuccessfullyRecovered, resolvePatientAppearance } from './cosmetics';
-import { tryDrawClinicPropSprite } from './propSpriteCache';
+import {
+  tryDrawBenchPartSprite,
+  tryDrawClinicPropSprite,
+  tryDrawDoorThresholdArt,
+  tryDrawFloorTileSprite,
+  tryDrawWallArtSegment,
+} from './propSpriteCache';
 
 export const TILE_W = 68;
 export const TILE_H = 34;
@@ -383,6 +389,10 @@ function drawDoorThreshold(
   const p1 = gridToScreen(threshold.x1, threshold.y1, cam);
   const p2 = gridToScreen(threshold.x2, threshold.y2, cam);
 
+  if (tryDrawDoorThresholdArt(ctx, threshold.orientation, p1, p2, cam.zoom)) {
+    return;
+  }
+
   ctx.save();
   ctx.lineCap = 'butt';
   ctx.strokeStyle = 'rgba(126, 90, 60, 0.85)';
@@ -410,20 +420,34 @@ function drawWallSegment(
   const p2 = gridToScreen(wall.x2, wall.y2, cam);
   const h = wall.heightPx * cam.zoom;
 
+  const drewArt = tryDrawWallArtSegment(
+    ctx,
+    wall.orientation,
+    p1,
+    p2,
+    h,
+    wall.isExteriorRoofEdge,
+    wall.isDoorJamb,
+    wall.jambEdge
+  );
+
   ctx.beginPath();
   ctx.moveTo(p1.x, p1.y);
   ctx.lineTo(p2.x, p2.y);
   ctx.lineTo(p2.x, p2.y - h);
   ctx.lineTo(p1.x, p1.y - h);
   ctx.closePath();
-  ctx.fillStyle = wall.faceColor;
-  ctx.fill();
+
+  if (!drewArt) {
+    ctx.fillStyle = wall.faceColor;
+    ctx.fill();
+  }
 
   ctx.strokeStyle = 'rgba(26, 36, 43, 0.16)';
   ctx.lineWidth = 1;
   ctx.stroke();
 
-  // Top edge trim (preserves exterior cobalt-blue roof trim)
+  // Top edge trim (preserves exterior cobalt-blue roof trim and crisp cutaway caps)
   ctx.beginPath();
   ctx.moveTo(p1.x, p1.y - h);
   ctx.lineTo(p2.x, p2.y - h);
@@ -433,14 +457,14 @@ function drawWallSegment(
     : Math.max(1.5, 2.4 * cam.zoom);
   ctx.stroke();
 
-  // Subtle vertical wooden frame trim on the doorway-facing side of each jamb
+  // Subtle vertical frame accent on the doorway-facing side of each jamb
   if (wall.isDoorJamb && wall.jambEdge) {
     const jp = wall.jambEdge === 'end' ? p2 : p1;
     ctx.beginPath();
     ctx.moveTo(jp.x, jp.y);
     ctx.lineTo(jp.x, jp.y - h);
-    ctx.strokeStyle = '#7E5A3C';
-    ctx.lineWidth = Math.max(1.4, 2 * cam.zoom);
+    ctx.strokeStyle = drewArt ? 'rgba(29, 78, 158, 0.55)' : '#7E5A3C';
+    ctx.lineWidth = Math.max(1.2, 1.8 * cam.zoom);
     ctx.stroke();
   }
 }
@@ -839,6 +863,12 @@ export function drawBenchParts(
   layer: 'base_and_back' | 'foreground_backrest',
   upgraded = false
 ): void {
+  const center = gridToScreen(x + 0.5, y + 0.5, cam);
+  if (tryDrawBenchPartSprite(ctx, center.x, center.y, rotation, cam.zoom, layer, upgraded)) {
+    return;
+  }
+
+  // Procedural fallback only while prop sprite sheets finish loading
   const backH = upgraded ? 19.5 : 15.5;
   const backTop = upgraded ? '#2F8F84' : '#3A79CC';
   const backLeft = upgraded ? '#23736A' : '#285CA1';
@@ -1090,7 +1120,30 @@ export function renderClinicCanvas(
         fill = room ? ROOM_DEFS[room.kind].floorColor : '#E8ECEB';
       }
 
-      drawIsoDiamond(ctx, x, y, cam, fill, stroke, 1);
+      if (isIndoorZone(tile.zone)) {
+        const top = gridToScreen(x, y, cam);
+        const right = gridToScreen(x + 1, y, cam);
+        const bottom = gridToScreen(x + 1, y + 1, cam);
+        const left = gridToScreen(x, y + 1, cam);
+        const drewTile = tryDrawFloorTileSprite(
+          ctx,
+          top,
+          right,
+          bottom,
+          left,
+          (x + y) % 2 === 0 ? 'front' : 'rear'
+        );
+        if (drewTile) {
+          ctx.save();
+          ctx.globalAlpha = tile.zone === 'room' ? 0.36 : 0.22;
+          drawIsoDiamond(ctx, x, y, cam, fill, stroke, 1);
+          ctx.restore();
+        } else {
+          drawIsoDiamond(ctx, x, y, cam, fill, stroke, 1);
+        }
+      } else {
+        drawIsoDiamond(ctx, x, y, cam, fill, stroke, 1);
+      }
 
       // Selected room highlight tint
       if (selection.kind === 'room' && tile.roomId === selection.id) {
@@ -1654,6 +1707,121 @@ function drawCeilingFan(
   ctx.restore();
 }
 
+export interface RoomBadgeLayout {
+  placement: 'north_exterior' | 'west_exterior' | 'east_exterior' | 'south_edge';
+  bx: number;
+  by: number;
+  boxW: number;
+  boxH: number;
+  centerX: number;
+  centerY: number;
+  leaderFrom: { x: number; y: number } | null;
+  leaderTo: { x: number; y: number } | null;
+  progressY: number;
+}
+
+/**
+ * Computes clear, non-overlapping screen-space placement for a room badge so
+ * character faces inside starter and built rooms remain visible even at 64% zoom.
+ */
+export function computeRoomBadgeLayout(
+  state: Pick<SimState, 'width' | 'height'>,
+  room: Pick<Room, 'x' | 'y' | 'w' | 'h'>,
+  cam: Camera,
+  boxW: number,
+  boxH: number
+): RoomBadgeLayout {
+  const z = cam.zoom;
+
+  // 1. Rooms along the outer North clinic roofline (Bilik Rawatan 1, Farmasi, Bilik Rehat):
+  // place cleanly in the open green lawn above the outer North roofline.
+  if (room.y <= 1) {
+    const roofMid = gridToScreen(room.x + room.w * 0.5, room.y, cam);
+    const lawnAnchor = gridToScreen(room.x + room.w * 0.5, room.y - 0.55, cam);
+    const centerX = lawnAnchor.x;
+    const centerY = lawnAnchor.y - 46 * z - Math.max(10, boxH * 0.5);
+    const bx = centerX - boxW * 0.5;
+    const by = centerY - boxH * 0.5;
+    return {
+      placement: 'north_exterior',
+      bx,
+      by,
+      boxW,
+      boxH,
+      centerX,
+      centerY,
+      leaderFrom: { x: centerX, y: by + boxH },
+      leaderTo: { x: roofMid.x, y: roofMid.y - BACK_WALL_H * z },
+      progressY: by + boxH + 3 * z,
+    };
+  }
+
+  // 2. Rooms along the outer West wall (Bilik Saringan, Kaunter Daftar):
+  // place cleanly in the open green exterior lawn west/left of the outer West wall.
+  if (room.x <= 1) {
+    const wallMid = gridToScreen(room.x, room.y + room.h * 0.5, cam);
+    const rightEdgeX = wallMid.x - 20 * z - 10;
+    const centerX = rightEdgeX - boxW * 0.5;
+    const centerY = wallMid.y - 24 * z;
+    const bx = centerX - boxW * 0.5;
+    const by = centerY - boxH * 0.5;
+    return {
+      placement: 'west_exterior',
+      bx,
+      by,
+      boxW,
+      boxH,
+      centerX,
+      centerY,
+      leaderFrom: { x: bx + boxW, y: centerY },
+      leaderTo: { x: wallMid.x, y: wallMid.y - BACK_WALL_H * 0.65 * z },
+      progressY: by + boxH + 3 * z,
+    };
+  }
+
+  // 3. Rooms along the outer East perimeter: place cleanly in the East exterior lawn.
+  if (room.x + room.w >= state.width - 2) {
+    const wallMid = gridToScreen(room.x + room.w, room.y + room.h * 0.5, cam);
+    const leftEdgeX = wallMid.x + 18 * z + 10;
+    const centerX = leftEdgeX + boxW * 0.5;
+    const centerY = wallMid.y - 14 * z;
+    const bx = centerX - boxW * 0.5;
+    const by = centerY - boxH * 0.5;
+    return {
+      placement: 'east_exterior',
+      bx,
+      by,
+      boxW,
+      boxH,
+      centerX,
+      centerY,
+      leaderFrom: { x: bx, y: centerY },
+      leaderTo: { x: wallMid.x, y: wallMid.y - CUTAWAY_WALL_H * 0.5 * z },
+      progressY: by + boxH + 3 * z,
+    };
+  }
+
+  // 4. Interior / Vacant-Wing rooms: dock neatly along the low front cutaway edge so
+  // character heads rising upward inside the room stay unobstructed.
+  const frontMid = gridToScreen(room.x + room.w * 0.5, room.y + room.h + 0.12, cam);
+  const centerX = frontMid.x;
+  const centerY = frontMid.y + 6 * z + boxH * 0.35;
+  const bx = centerX - boxW * 0.5;
+  const by = centerY - boxH * 0.5;
+  return {
+    placement: 'south_edge',
+    bx,
+    by,
+    boxW,
+    boxH,
+    centerX,
+    centerY,
+    leaderFrom: { x: centerX, y: by },
+    leaderTo: { x: frontMid.x, y: frontMid.y - CUTAWAY_WALL_H * 0.5 * z },
+    progressY: by + boxH + 3 * z,
+  };
+}
+
 function drawRoomOverlay(
   ctx: CanvasRenderingContext2D,
   state: SimState,
@@ -1661,41 +1829,8 @@ function drawRoomOverlay(
   cam: Camera,
   selected: boolean
 ): void {
-  const cx = room.x + room.w * 0.52;
-  const cy = room.y + 0.15;
-  const pos = gridToScreen(cx, cy, cam);
   const z = cam.zoom;
-
   const rd = evaluateRoomReadiness(state, room);
-  const labelY = pos.y - 38 * z;
-
-  // Service progress bar(s) if actively treating
-  if (room.activePatientId && room.serviceDurationTicks > 0) {
-    const pct = Math.min(1, room.serviceProgressTicks / room.serviceDurationTicks);
-    const bw = 38 * z;
-    const bh = 4.5 * z;
-    ctx.fillStyle = 'rgba(26, 36, 43, 0.7)';
-    ctx.beginPath();
-    ctx.roundRect(pos.x - bw * 0.5, labelY + 15 * z, bw, bh, 2 * z);
-    ctx.fill();
-    ctx.fillStyle = room.activeUsedCombined ? '#7B4FA3' : '#2A8577';
-    ctx.beginPath();
-    ctx.roundRect(pos.x - bw * 0.5, labelY + 15 * z, bw * pct, bh, 2 * z);
-    ctx.fill();
-  }
-  if (room.secondaryPatientId && room.secondaryDurationTicks > 0) {
-    const pct2 = Math.min(1, room.secondaryProgressTicks / room.secondaryDurationTicks);
-    const bw = 38 * z;
-    const bh = 4 * z;
-    ctx.fillStyle = 'rgba(26, 36, 43, 0.65)';
-    ctx.beginPath();
-    ctx.roundRect(pos.x - bw * 0.5, labelY + 21 * z, bw, bh, 2 * z);
-    ctx.fill();
-    ctx.fillStyle = '#3B82C4';
-    ctx.beginPath();
-    ctx.roundRect(pos.x - bw * 0.5, labelY + 21 * z, bw * pct2, bh, 2 * z);
-    ctx.fill();
-  }
 
   // Crisp room title plaque
   const title = room.name;
@@ -1710,34 +1845,84 @@ function drawRoomOverlay(
   }
 
   ctx.save();
-  ctx.font = `700 ${Math.max(10, Math.round(11 * z))}px "Plus Jakarta Sans", sans-serif`;
+  const titleFontSize = Math.max(10, Math.round(11 * z));
+  const subFontSize = Math.max(8.5, Math.round(9.2 * z));
+  ctx.font = `700 ${titleFontSize}px "Plus Jakarta Sans", sans-serif`;
   const titleW = ctx.measureText(title).width;
-  ctx.font = `600 ${Math.max(8.5, Math.round(9.2 * z))}px "Plus Jakarta Sans", sans-serif`;
+  ctx.font = `600 ${subFontSize}px "Plus Jakarta Sans", sans-serif`;
   const subW = sub ? ctx.measureText(sub).width : 0;
 
-  const boxW = Math.max(titleW, subW) + 14 * z;
-  const boxH = sub ? 27 * z : 17 * z;
-  const bx = pos.x - boxW * 0.5;
-  const by = labelY - boxH * 0.5;
+  const padX = Math.max(11, 14 * z);
+  const boxW = Math.max(titleW, subW) + padX;
+  const boxH = sub ? Math.max(25, 27 * z) : Math.max(16, 17 * z);
+  const layout = computeRoomBadgeLayout(state, room, cam, boxW, boxH);
 
-  ctx.fillStyle = selected ? '#1D4E9E' : 'rgba(247, 245, 239, 0.92)';
+  // Subtle leader pointer tying exterior/edge badge cleanly to its room
+  if (layout.leaderFrom && layout.leaderTo) {
+    ctx.beginPath();
+    ctx.moveTo(layout.leaderFrom.x, layout.leaderFrom.y);
+    ctx.lineTo(layout.leaderTo.x, layout.leaderTo.y);
+    ctx.strokeStyle = selected ? 'rgba(29, 78, 158, 0.82)' : 'rgba(26, 36, 43, 0.28)';
+    ctx.lineWidth = Math.max(1, 1.3 * z);
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(layout.leaderTo.x, layout.leaderTo.y, Math.max(1.8, 2.2 * z), 0, Math.PI * 2);
+    ctx.fillStyle = selected ? '#1D4E9E' : 'rgba(29, 78, 158, 0.65)';
+    ctx.fill();
+  }
+
+  ctx.fillStyle = selected ? '#1D4E9E' : 'rgba(247, 245, 239, 0.94)';
   ctx.strokeStyle = selected ? '#143672' : !rd.operational ? '#C0392B' : 'rgba(26, 36, 43, 0.22)';
   ctx.lineWidth = selected ? 1.8 : 1;
   ctx.beginPath();
-  ctx.roundRect(bx, by, boxW, boxH, 4 * z);
+  ctx.roundRect(layout.bx, layout.by, layout.boxW, layout.boxH, 4 * z);
   ctx.fill();
   ctx.stroke();
 
-  ctx.font = `700 ${Math.max(10, Math.round(11 * z))}px "Plus Jakarta Sans", sans-serif`;
+  ctx.font = `700 ${titleFontSize}px "Plus Jakarta Sans", sans-serif`;
   ctx.fillStyle = selected ? '#FFFFFF' : '#1A242B';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(title, pos.x, by + (sub ? 9 * z : boxH * 0.5));
+  ctx.fillText(
+    title,
+    layout.centerX,
+    layout.by + (sub ? layout.boxH * 0.34 : layout.boxH * 0.52)
+  );
 
   if (sub) {
-    ctx.font = `600 ${Math.max(8.5, Math.round(9.2 * z))}px "Plus Jakarta Sans", sans-serif`;
+    ctx.font = `600 ${subFontSize}px "Plus Jakarta Sans", sans-serif`;
     ctx.fillStyle = selected ? '#D8E6FA' : subColor;
-    ctx.fillText(sub, pos.x, by + 20 * z);
+    ctx.fillText(sub, layout.centerX, layout.by + layout.boxH * 0.74);
+  }
+
+  // Service progress bar(s) tucked cleanly under the badge plaque
+  if (room.activePatientId && room.serviceDurationTicks > 0) {
+    const pct = Math.min(1, room.serviceProgressTicks / room.serviceDurationTicks);
+    const bw = Math.max(32, 38 * z);
+    const bh = Math.max(3.5, 4.5 * z);
+    ctx.fillStyle = 'rgba(26, 36, 43, 0.72)';
+    ctx.beginPath();
+    ctx.roundRect(layout.centerX - bw * 0.5, layout.progressY, bw, bh, 2 * z);
+    ctx.fill();
+    ctx.fillStyle = room.activeUsedCombined ? '#7B4FA3' : '#2A8577';
+    ctx.beginPath();
+    ctx.roundRect(layout.centerX - bw * 0.5, layout.progressY, bw * pct, bh, 2 * z);
+    ctx.fill();
+  }
+  if (room.secondaryPatientId && room.secondaryDurationTicks > 0) {
+    const pct2 = Math.min(1, room.secondaryProgressTicks / room.secondaryDurationTicks);
+    const bw = Math.max(32, 38 * z);
+    const bh = Math.max(3, 4 * z);
+    const y2 = layout.progressY + Math.max(5.5, 6 * z);
+    ctx.fillStyle = 'rgba(26, 36, 43, 0.65)';
+    ctx.beginPath();
+    ctx.roundRect(layout.centerX - bw * 0.5, y2, bw, bh, 2 * z);
+    ctx.fill();
+    ctx.fillStyle = '#3B82C4';
+    ctx.beginPath();
+    ctx.roundRect(layout.centerX - bw * 0.5, y2, bw * pct2, bh, 2 * z);
+    ctx.fill();
   }
   ctx.restore();
 }

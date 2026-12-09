@@ -463,74 +463,277 @@ for (const theme of ['classic', 'bius']) {
 }
 
 // ---------------------------------------------------------------------------
-// 3. EXTRACT CLINIC PROP ATLASES (FRONT + REAR) & WRITE MANIFEST
+// 3. EXTRACT CLINIC PROP ATLASES FROM 3x (4x4) TRANSPARENT SHEETS & WRITE MANIFEST
 // ---------------------------------------------------------------------------
-const PROP_GRID_IDS = [
-  'registration_counter', 'fast_reg_terminal', 'queue_sign', 'waiting_bench', 'wall_fan',
-  'vitals_trolley', 'consultation_desk', 'exam_bed', 'obs_bed', 'recliner_chair',
-  'med_shelf', 'pharmacy_counter', 'vending_machine', 'waste_bin', 'mop_bucket',
-  'clinic_door', 'half_wall', 'floor_tile', 'bius_console', 'bius_beacon',
-];
+const PROP_PAD = 2;
 
-const CALIBRATED_FLOOR_PLATES = {
-  registration_counter: {
-    front: { left: [3, 177], right: [284, 170], near: [97, 218] },
-    rear: { left: [3, 194], right: [280, 171], near: [73, 223] },
-  },
-  fast_reg_terminal: {
-    front: { left: [3, 170], right: [167, 170], near: [71, 203] },
-    rear: { left: [3, 184], right: [182, 182], near: [77, 215] },
-  },
-  queue_sign: {
-    front: { left: [3, 188], right: [145, 185], near: [65, 213] },
-    rear: { left: [5, 189], right: [151, 186], near: [62, 212] },
-  },
-  vitals_trolley: {
-    front: { left: [3, 173], right: [205, 166], near: [63, 207] },
-    rear: { left: [3, 172], right: [198, 167], near: [66, 201] },
-  },
-  consultation_desk: {
-    front: { left: [3, 154], right: [278, 161], near: [122, 202] },
-    rear: { left: [3, 151], right: [307, 148], near: [208, 190] },
-  },
-  exam_bed: {
-    front: { left: [3, 169], right: [247, 150], near: [70, 202] },
-    rear: { left: [3, 145], right: [262, 126], near: [75, 175] },
-  },
-  obs_bed: {
-    front: { left: [10, 197], right: [265, 178], near: [92, 233] },
-    rear: { left: [10, 179], right: [284, 159], near: [93, 212] },
-  },
-  recliner_chair: {
-    front: { left: [3, 150], right: [244, 142], near: [103, 190] },
-    rear: { left: [3, 157], right: [264, 149], near: [107, 190] },
-  },
-  med_shelf: {
-    front: { left: [3, 193], right: [262, 181], near: [69, 224] },
-    rear: { left: [3, 210], right: [258, 187], near: [61, 236] },
-  },
-  pharmacy_counter: {
-    front: { left: [3, 201], right: [274, 188], near: [72, 234] },
-    rear: { left: [3, 211], right: [291, 187], near: [69, 240] },
-  },
-  vending_machine: {
-    front: { left: [3, 192], right: [208, 192], near: [73, 225] },
-    rear: { left: [3, 211], right: [221, 199], near: [70, 240] },
-  },
-  bius_console: {
-    front: { left: [3, 143], right: [228, 142], near: [84, 182] },
-    rear: { left: [3, 144], right: [246, 147], near: [102, 186] },
-  },
-};
+function extractStrict4x4(filePath, alphaThresh = 24, minComponentPixels = 500, pad = PROP_PAD) {
+  const { width, height, rgba } = readPng(filePath);
+  const labels = new Int32Array(width * height);
+  const q = new Int32Array(width * height);
+  const comps = [];
+  let nextLabel = 1;
+
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const idx = y * width + x;
+      if (labels[idx] !== 0 || rgba[idx * 4 + 3] < alphaThresh) continue;
+      const lbl = nextLabel++;
+      let qh = 0;
+      let qt = 0;
+      labels[idx] = lbl;
+      q[qt++] = idx;
+
+      let minX = x;
+      let maxX = x;
+      let minY = y;
+      let maxY = y;
+      let sumX = 0;
+      let sumY = 0;
+      let count = 0;
+
+      while (qh < qt) {
+        const cur = q[qh++];
+        const cx = cur % width;
+        const cy = (cur - cx) / width;
+        sumX += cx;
+        sumY += cy;
+        count++;
+        if (cx < minX) minX = cx;
+        if (cx > maxX) maxX = cx;
+        if (cy < minY) minY = cy;
+        if (cy > maxY) maxY = cy;
+
+        for (let dy = -1; dy <= 1; dy++) {
+          const ny = cy + dy;
+          if (ny < 0 || ny >= height) continue;
+          for (let dx = -1; dx <= 1; dx++) {
+            if (dx === 0 && dy === 0) continue;
+            const nx = cx + dx;
+            if (nx < 0 || nx >= width) continue;
+            const nIdx = ny * width + nx;
+            if (labels[nIdx] === 0 && rgba[nIdx * 4 + 3] >= alphaThresh) {
+              labels[nIdx] = lbl;
+              q[qt++] = nIdx;
+            }
+          }
+        }
+      }
+      if (count >= minComponentPixels) {
+        comps.push({
+          lbl,
+          count,
+          minX,
+          maxX,
+          minY,
+          maxY,
+          cx: sumX / count,
+          cy: sumY / count,
+        });
+      }
+    }
+  }
+
+  const cellW = width / 4;
+  const cellH = height / 4;
+  const cells = [];
+
+  for (let r = 0; r < 4; r++) {
+    for (let c = 0; c < 4; c++) {
+      const nomX = (c + 0.5) * cellW;
+      const nomY = (r + 0.5) * cellH;
+      let best = null;
+      let bestDist = Infinity;
+      for (const comp of comps) {
+        const d = Math.hypot(comp.cx - nomX, comp.cy - nomY);
+        if (d < bestDist) {
+          bestDist = d;
+          best = comp;
+        }
+      }
+      if (!best) {
+        throw new Error(`Missing component at r=${r}, c=${c} in ${filePath}`);
+      }
+
+      const cw = best.maxX - best.minX + 1;
+      const ch = best.maxY - best.minY + 1;
+      const fw = cw + pad * 2;
+      const fh = ch + pad * 2;
+      const out = Buffer.alloc(fw * fh * 4);
+
+      for (let y = Math.max(0, best.minY - 1); y <= Math.min(height - 1, best.maxY + 1); y++) {
+        for (let x = Math.max(0, best.minX - 1); x <= Math.min(width - 1, best.maxX + 1); x++) {
+          const idx = y * width + x;
+          let owned = labels[idx] === best.lbl;
+          if (!owned && rgba[idx * 4 + 3] >= 12) {
+            const n1 = x > 0 ? labels[idx - 1] : 0;
+            const n2 = x + 1 < width ? labels[idx + 1] : 0;
+            const n3 = y > 0 ? labels[idx - width] : 0;
+            const n4 = y + 1 < height ? labels[idx + width] : 0;
+            if (n1 === best.lbl || n2 === best.lbl || n3 === best.lbl || n4 === best.lbl) {
+              owned = true;
+            }
+          }
+          if (owned) {
+            const dstX = x - best.minX + pad;
+            const dstY = y - best.minY + pad;
+            if (dstX >= 0 && dstX < fw && dstY >= 0 && dstY < fh) {
+              const sO = idx * 4;
+              const dO = (dstY * fw + dstX) * 4;
+              out[dO] = rgba[sO];
+              out[dO + 1] = rgba[sO + 1];
+              out[dO + 2] = rgba[sO + 2];
+              out[dO + 3] = rgba[sO + 3];
+            }
+          }
+        }
+      }
+
+      cells.push({ r, c, w: fw, h: fh, pad, rgba: out });
+    }
+  }
+  return cells;
+}
 
 function computeFloorPlateMetrics(corners) {
-  const anchorX = (corners.left[0] + corners.right[0]) / 2;
-  const anchorY = (corners.left[1] + corners.right[1]) / 2;
+  const anchorX = Math.round(((corners.left[0] + corners.right[0]) / 2) * 10) / 10;
+  const anchorY = Math.round(((corners.left[1] + corners.right[1]) / 2) * 10) / 10;
   const extent = ([cx, cy]) => Math.abs(cx - anchorX) / 34 + Math.abs(cy - anchorY) / 17;
   const rawMaxExtent = Math.max(extent(corners.left), extent(corners.right), extent(corners.near));
   const maxExtent = Math.ceil(rawMaxExtent * 10000) / 10000;
   return { anchorX, anchorY, maxExtent, floorPlate: corners };
 }
+
+function measureFloorPlateFromCrop(cell, propId) {
+  const { w, h, rgba } = cell;
+
+  // Pedestal/circular/star-wheeled vertical stands: measure horizontal base span in bottom 22%
+  if (propId === 'wall_fan' || propId === 'obs_monitor') {
+    const bandTop = Math.round(h * 0.78);
+    let minX = w;
+    let maxX = -1;
+    let maxY = 0;
+    for (let y = bandTop; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        if (rgba[(y * w + x) * 4 + 3] >= 120) {
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (y > maxY) maxY = y;
+        }
+      }
+    }
+    const baseSpanY = propId === 'wall_fan' ? Math.round(maxY - 21) : Math.round(maxY - 25);
+    const midX = Math.round((minX + maxX) / 2);
+    return computeFloorPlateMetrics({
+      left: [minX, baseSpanY],
+      right: [maxX, baseSpanY],
+      near: [midX, maxY],
+    });
+  }
+
+  const botYByX = new Int32Array(w).fill(-1);
+  for (let x = 0; x < w; x++) {
+    for (let y = h - 1; y >= 0; y--) {
+      if (rgba[(y * w + x) * 4 + 3] >= 120) {
+        botYByX[x] = y;
+        break;
+      }
+    }
+  }
+
+  let maxY = 0;
+  for (let x = 0; x < w; x++) {
+    if (botYByX[x] > maxY) maxY = botYByX[x];
+  }
+  let nxSum = 0;
+  let nxCnt = 0;
+  for (let x = 0; x < w; x++) {
+    if (botYByX[x] >= maxY - 2) {
+      nxSum += x;
+      nxCnt++;
+    }
+  }
+  const nearX = Math.round(nxSum / Math.max(1, nxCnt));
+  const nearY = maxY;
+
+  let bestLScore = Infinity;
+  let leftX = 0;
+  let leftY = maxY;
+  let bestRScore = -Infinity;
+  let rightX = w - 1;
+  let rightY = maxY;
+  const minGroundY = Math.round(h * 0.45);
+
+  for (let x = 0; x < w; x++) {
+    const y = botYByX[x];
+    if (y < minGroundY) continue;
+    if (x <= nearX) {
+      const sc = x - 1.25 * y;
+      if (sc < bestLScore) {
+        bestLScore = sc;
+        leftX = x;
+        leftY = y;
+      }
+    }
+    if (x >= nearX) {
+      const sc = x + 1.25 * y;
+      if (sc > bestRScore) {
+        bestRScore = sc;
+        rightX = x;
+        rightY = y;
+      }
+    }
+  }
+
+  return computeFloorPlateMetrics({
+    left: [leftX, leftY],
+    right: [rightX, rightY],
+    near: [nearX, nearY],
+  });
+}
+
+console.log('3. Extracting 3 new 4x4 clinic prop sheets (Service, Waiting Room, Utility)...');
+const serviceCells = extractStrict4x4(
+  path.join(ROOT, 'public/assets/aistudio/Transparent_clinic_furniture_sprite_atlas_de4e00b7.png')
+);
+const waitingCells = extractStrict4x4(
+  path.join(ROOT, 'public/assets/aistudio/BUMBUNG_BIRU_Waiting_Room_Sprites_3682e88d.png')
+);
+const utilityCells = extractStrict4x4(
+  path.join(ROOT, 'public/assets/aistudio/Bumbung_Biru_Clinic_Sprite_Atlas_68236452.png')
+);
+
+// 24 paired entries: each maps cleanly to front/rear slots across the packed sheets
+const PROP_PAIR_SOURCES = [
+  // Service sheet (R1..R4)
+  { id: 'registration_counter', front: serviceCells[0], rear: serviceCells[1] },
+  { id: 'fast_reg_terminal', front: serviceCells[2], rear: serviceCells[3] },
+  { id: 'consultation_desk', front: serviceCells[4], rear: serviceCells[5] },
+  { id: 'vitals_trolley', front: serviceCells[6], rear: serviceCells[7] },
+  { id: 'exam_bed', front: serviceCells[8], rear: serviceCells[9] },
+  { id: 'obs_bed', front: serviceCells[10], rear: serviceCells[11] },
+  { id: 'pharmacy_counter', front: serviceCells[12], rear: serviceCells[13] },
+  { id: 'med_shelf', front: serviceCells[14], rear: serviceCells[15] },
+  // Waiting room sheet (R1..R4)
+  { id: 'queue_sign', front: waitingCells[0], rear: waitingCells[1] },
+  { id: 'vending_machine', front: waitingCells[2], rear: waitingCells[3] },
+  { id: 'recliner_chair', front: waitingCells[4], rear: waitingCells[5] },
+  { id: 'wall_fan', front: waitingCells[6], rear: waitingCells[7] },
+  { id: 'waste_bin', front: waitingCells[8], rear: waitingCells[9] },
+  { id: 'mop_bucket', front: waitingCells[10], rear: waitingCells[11] },
+  { id: 'bench_base', front: waitingCells[12], rear: waitingCells[14] },
+  { id: 'bench_backrest', front: waitingCells[13], rear: waitingCells[15] },
+  // Utility sheet (R1..R4)
+  { id: 'rest_table', front: utilityCells[0], rear: utilityCells[1] },
+  { id: 'obs_monitor', front: utilityCells[2], rear: utilityCells[3] },
+  { id: 'bius_console', front: utilityCells[4], rear: utilityCells[5] },
+  { id: 'bius_beacon', front: utilityCells[6], rear: utilityCells[7] },
+  // Construction art: front = +Y (V edge), rear = +X (H edge)
+  { id: 'clinic_door', front: utilityCells[8], rear: utilityCells[9] },
+  { id: 'half_wall', front: utilityCells[10], rear: utilityCells[11] },
+  { id: 'floor_tile', front: utilityCells[12], rear: utilityCells[13] },
+  { id: 'waiting_bench', front: utilityCells[14], rear: utilityCells[15] },
+];
 
 const propManifest = {
   frontSheetPath: '/assets/props/clinic_props_front.png',
@@ -540,27 +743,20 @@ const propManifest = {
 
 const propSheetCache = {};
 
+// Pack 24 sprites into 4 rows x 6 cols with 8px transparent gutters for each view
 for (const view of ['front', 'rear']) {
-  console.log(`3. Extracting clinic props (${view})...`);
-  const srcPath =
-    view === 'front'
-      ? path.join(ROOT, 'public/assets/aistudio/Bumbung_Biru_Clinic_Sprite_Atlas-7_6af2eaf0.png')
-      : path.join(ROOT, 'public/assets/aistudio/Bumbung_Biru_rear-view_prop_atlas_7d5d30aa.png');
-  const src = readPng(srcPath);
-  // Remove faint alpha<26 background haze while keeping clean edges
-  const cleaned = cleanDustAlpha(src.rgba, 26);
-  const cells = extractGridConnected(src.width, src.height, cleaned, 4, 5, 32, 2);
-
-  // Pack 4 rows x 5 cols with clean 8px transparent gutters
+  const COLS = 6;
+  const ROWS = 4;
   const GAP = 8;
   let maxRowW = 0;
   let totalH = GAP;
   const rowMeta = [];
-  for (let r = 0; r < 4; r++) {
+
+  for (let r = 0; r < ROWS; r++) {
     let rw = GAP;
     let rh = 0;
-    for (let c = 0; c < 5; c++) {
-      const cell = cells[r * 5 + c];
+    for (let c = 0; c < COLS; c++) {
+      const cell = PROP_PAIR_SOURCES[r * COLS + c][view];
       rw += cell.w + GAP;
       if (cell.h > rh) rh = cell.h;
     }
@@ -571,12 +767,13 @@ for (const view of ['front', 'rear']) {
 
   const outRgba = Buffer.alloc(maxRowW * totalH * 4);
   let curY = GAP;
-  for (let r = 0; r < 4; r++) {
+  const packedCells = [];
+
+  for (let r = 0; r < ROWS; r++) {
     let curX = GAP;
-    for (let c = 0; c < 5; c++) {
-      const idx = r * 5 + c;
-      const propId = PROP_GRID_IDS[idx];
-      const cell = cells[idx];
+    for (let c = 0; c < COLS; c++) {
+      const entry = PROP_PAIR_SOURCES[r * COLS + c];
+      const cell = entry[view];
       const drawY = curY + (rowMeta[r].rh - cell.h);
       for (let py = 0; py < cell.h; py++) {
         const sO = py * cell.w * 4;
@@ -584,33 +781,22 @@ for (const view of ['front', 'rear']) {
         cell.rgba.copy(outRgba, dO, sO, sO + cell.w * 4);
       }
 
-      if (!propManifest.props[propId]) {
-        propManifest.props[propId] = { id: propId };
+      if (!propManifest.props[entry.id]) {
+        propManifest.props[entry.id] = { id: entry.id };
       }
 
-      const calCorners = CALIBRATED_FLOOR_PLATES[propId]?.[view];
-      if (calCorners) {
-        const metrics = computeFloorPlateMetrics(calCorners);
-        propManifest.props[propId][view] = {
-          x: curX,
-          y: drawY,
-          w: cell.w,
-          h: cell.h,
-          anchorX: metrics.anchorX,
-          anchorY: metrics.anchorY,
-          maxExtent: metrics.maxExtent,
-          floorPlate: metrics.floorPlate,
-        };
-      } else {
-        propManifest.props[propId][view] = {
-          x: curX,
-          y: drawY,
-          w: cell.w,
-          h: cell.h,
-          anchorX: propId === 'wall_fan' ? Math.round(cell.w * 0.5) : cell.anchorX,
-          anchorY: cell.anchorY,
-        };
-      }
+      const metrics = measureFloorPlateFromCrop(cell, entry.id);
+      propManifest.props[entry.id][view] = {
+        x: curX,
+        y: drawY,
+        w: cell.w,
+        h: cell.h,
+        anchorX: metrics.anchorX,
+        anchorY: metrics.anchorY,
+        maxExtent: metrics.maxExtent,
+        floorPlate: metrics.floorPlate,
+      };
+      packedCells.push(cell);
       curX += cell.w + GAP;
     }
     curY += rowMeta[r].rh + GAP;
@@ -618,37 +804,134 @@ for (const view of ['front', 'rear']) {
 
   const outDisk = path.join(ROOT, `public/assets/props/clinic_props_${view}.png`);
   writePng(outDisk, maxRowW, totalH, outRgba);
-  propSheetCache[view] = { w: maxRowW, h: totalH, rgba: outRgba, cells };
-  console.log(`   [OK] clinic_props_${view}.png (${maxRowW}x${totalH})`);
+  propSheetCache[view] = { w: maxRowW, h: totalH, rgba: outRgba, cells: packedCells };
+  console.log(`   [OK] clinic_props_${view}.png (${maxRowW}x${totalH}, 24 sprites)`);
 }
 
+// Calibrated mounting points for Waiting Room Row 4 split bench parts (padded crop coordinates)
+const BENCH_SPRITE_MOUNT = {
+  front: {
+    // Base top silver U-sockets: left x=33.3 y=37..57, right x=134.8 y=4..24 (padded) -> bottom-seat midpoint (84.1, 43.5)
+    baseMountX: 84.1,
+    baseMountY: 43.5,
+    // Backrest bottom silver posts: left x=40.6 y=130..165, right x=159.7 y=88..122 (padded) -> bottom midpoint (100.2, 143.5)
+    backrestMountX: 100.2,
+    backrestMountY: 143.5,
+    // Exact span ratio: base socket span 106.73 / backrest post span 126.46
+    backrestScaleRatio: 0.844,
+    // Measured blue cushion top centre Y in padded base crop
+    cushionTopY: 64 + PROP_PAD,
+  },
+  rear: {
+    // Base near-edge silver sockets: left x=102.5 y=82..115, right x=199.0 y=46..80 (padded) -> seated bracket bottom (150.8, 94.0)
+    baseMountX: 150.8,
+    baseMountY: 94.0,
+    // Backrest bottom silver brackets: left x=44.9 y=120..166, right x=174.0 y=80..122 (padded) -> bottom midpoint (109.5, 144.0)
+    backrestMountX: 109.5,
+    backrestMountY: 144.0,
+    // Exact span ratio: base socket span 102.82 / backrest bracket span 135.76
+    backrestScaleRatio: 0.757,
+    // Measured blue cushion top centre Y in padded base crop
+    cushionTopY: 54 + PROP_PAD,
+  },
+};
+
+// Measured wall & door inner face quads (padded crop coordinates) for affine quad mapping
+const CONSTRUCTION_ART_QUADS = {
+  wallPlusY: {
+    // V edge: p1 (upper-right) -> p2 (lower-left)
+    exterior: {
+      p1Bot: [187 + PROP_PAD, 160 + PROP_PAD],
+      p2Bot: [25 + PROP_PAD, 231 + PROP_PAD],
+      p1Top: [187 + PROP_PAD, 3 + PROP_PAD],
+    },
+    interior: {
+      p1Bot: [187 + PROP_PAD, 160 + PROP_PAD],
+      p2Bot: [25 + PROP_PAD, 231 + PROP_PAD],
+      p1Top: [187 + PROP_PAD, 42 + PROP_PAD],
+    },
+  },
+  wallPlusX: {
+    // H edge: p1 (upper-left) -> p2 (lower-right)
+    exterior: {
+      p1Bot: [25 + PROP_PAD, 161 + PROP_PAD],
+      p2Bot: [185 + PROP_PAD, 231 + PROP_PAD],
+      p1Top: [25 + PROP_PAD, 2 + PROP_PAD],
+    },
+    interior: {
+      p1Bot: [25 + PROP_PAD, 161 + PROP_PAD],
+      p2Bot: [185 + PROP_PAD, 231 + PROP_PAD],
+      p1Top: [25 + PROP_PAD, 44 + PROP_PAD],
+    },
+  },
+  doorPlusY: {
+    jamb0: {
+      p1Bot: [171 + PROP_PAD, 210 + PROP_PAD],
+      p2Bot: [152 + PROP_PAD, 215 + PROP_PAD],
+      p1Top: [171 + PROP_PAD, 6 + PROP_PAD],
+    },
+    jamb1: {
+      p1Bot: [30 + PROP_PAD, 265 + PROP_PAD],
+      p2Bot: [9 + PROP_PAD, 264 + PROP_PAD],
+      p1Top: [30 + PROP_PAD, 50 + PROP_PAD],
+    },
+    threshold: {
+      p1Bot: [152 + PROP_PAD, 215 + PROP_PAD],
+      p2Bot: [30 + PROP_PAD, 265 + PROP_PAD],
+      p1Top: [152 + PROP_PAD, 198 + PROP_PAD],
+    },
+  },
+  doorPlusX: {
+    jamb0: {
+      p1Bot: [9 + PROP_PAD, 209 + PROP_PAD],
+      p2Bot: [27 + PROP_PAD, 214 + PROP_PAD],
+      p1Top: [9 + PROP_PAD, 7 + PROP_PAD],
+    },
+    jamb1: {
+      p1Bot: [151 + PROP_PAD, 265 + PROP_PAD],
+      p2Bot: [169 + PROP_PAD, 264 + PROP_PAD],
+      p1Top: [151 + PROP_PAD, 52 + PROP_PAD],
+    },
+    threshold: {
+      p1Bot: [27 + PROP_PAD, 214 + PROP_PAD],
+      p2Bot: [151 + PROP_PAD, 265 + PROP_PAD],
+      p1Top: [27 + PROP_PAD, 198 + PROP_PAD],
+    },
+  },
+  floorTileInsetPx: PROP_PAD,
+};
+
 // Write typed src/render/propSpriteManifest.ts
-const propManifestTs = `// Auto-generated from supplied Front & Rear Clinic Prop Atlases via scripts/buildUiAndPropAssets.mjs
+const propManifestTs = `// Auto-generated from supplied Service, Waiting Room & Utility 4x4 Sprite Atlases via scripts/buildUiAndPropAssets.mjs
 // Originals in /public/assets/aistudio/ are preserved intact; derived clean RGBA packs live in /public/assets/props/.
 
-import type { FixtureKind, Rotation } from '../sim/types';
+import type { FixtureKind } from '../sim/types';
 
 export type ClinicPropSpriteId =
   | 'registration_counter'
   | 'fast_reg_terminal'
-  | 'queue_sign'
-  | 'waiting_bench'
-  | 'wall_fan'
-  | 'vitals_trolley'
   | 'consultation_desk'
+  | 'vitals_trolley'
   | 'exam_bed'
   | 'obs_bed'
-  | 'recliner_chair'
-  | 'med_shelf'
   | 'pharmacy_counter'
+  | 'med_shelf'
+  | 'queue_sign'
   | 'vending_machine'
+  | 'recliner_chair'
+  | 'wall_fan'
   | 'waste_bin'
   | 'mop_bucket'
+  | 'bench_base'
+  | 'bench_backrest'
+  | 'rest_table'
+  | 'obs_monitor'
+  | 'bius_console'
+  | 'bius_beacon'
   | 'clinic_door'
   | 'half_wall'
   | 'floor_tile'
-  | 'bius_console'
-  | 'bius_beacon';
+  | 'waiting_bench';
 
 export interface FloorPlateCorners {
   left: readonly [number, number];
@@ -683,12 +966,21 @@ export interface FixtureSpriteBinding {
   displayWidthPx: number;
   /** Vertical alignment lift/drop in screen px at zoom=1.0 relative to tile centre (0 for floor-plate calibrated props) */
   offsetYPx: number;
-  /**
-   * Explicit per-rotation sprite view & horizontal mirror mapping matching each fixture's useTile direction.
-   * For useOffset (1, 0): rot 0 = +X (SE), rot 90 = +Y (SW), rot 180 = -X (NW), rot 270 = -Y (NE).
-   * For useOffset (0, 1): rot 0 = +Y (SW), rot 90 = -X (NW), rot 180 = -Y (NE), rot 270 = +X (SE).
-   */
-  rotations: Record<Rotation, { view: 'front' | 'rear'; flipX: boolean }>;
+}
+
+export interface BenchMountCalibration {
+  baseMountX: number;
+  baseMountY: number;
+  backrestMountX: number;
+  backrestMountY: number;
+  backrestScaleRatio: number;
+  cushionTopY: number;
+}
+
+export interface AffineSourceTri {
+  p1Bot: readonly [number, number];
+  p2Bot: readonly [number, number];
+  p1Top: readonly [number, number];
 }
 
 export const CLINIC_PROP_SHEETS = {
@@ -702,65 +994,48 @@ export const CLINIC_PROP_MANIFEST: Record<ClinicPropSpriteId, ClinicPropEntry> =
   2
 )} as const;
 
-// For useOffset (1, 0): front working face points SE (+X, rot 0); rear working face points NW (-X, rot 180)
-const FRONT_SE_REAR_NW: Record<Rotation, { view: 'front' | 'rear'; flipX: boolean }> = {
-  0: { view: 'front', flipX: false },
-  90: { view: 'front', flipX: true },
-  180: { view: 'rear', flipX: false },
-  270: { view: 'rear', flipX: true },
-};
+export const BENCH_SPRITE_MOUNT: Record<'front' | 'rear', BenchMountCalibration> = ${JSON.stringify(
+  BENCH_SPRITE_MOUNT,
+  null,
+  2
+)} as const;
 
-// For useOffset (0, 1): rot 0 = +Y (SW), rot 90 = -X (NW), rot 180 = -Y (NE), rot 270 = +X (SE)
-// Front art faces SE (flipX -> SW); rear art faces NW (flipX -> NE).
-const USE_SOUTH_FRONT_SE_REAR_NW: Record<Rotation, { view: 'front' | 'rear'; flipX: boolean }> = {
-  0: { view: 'front', flipX: true },
-  90: { view: 'rear', flipX: false },
-  180: { view: 'rear', flipX: true },
-  270: { view: 'front', flipX: false },
-};
-
-// For useOffset (1, 0): front working face points SW (+Y, rot 90); rear working face points NE (-Y, rot 270)
-const FRONT_SW_REAR_NE: Record<Rotation, { view: 'front' | 'rear'; flipX: boolean }> = {
-  90: { view: 'front', flipX: false },
-  0: { view: 'front', flipX: true },
-  270: { view: 'rear', flipX: false },
-  180: { view: 'rear', flipX: true },
-};
-
-// For useOffset (1, 0): front working face points SE (+X, rot 0); rear working face points NE (-Y, rot 270)
-const FRONT_SE_REAR_NE: Record<Rotation, { view: 'front' | 'rear'; flipX: boolean }> = {
-  0: { view: 'front', flipX: false },
-  90: { view: 'front', flipX: true },
-  270: { view: 'rear', flipX: false },
-  180: { view: 'rear', flipX: true },
-};
+export const CONSTRUCTION_ART_QUADS = ${JSON.stringify(CONSTRUCTION_ART_QUADS, null, 2)} as const;
 
 /**
- * Explicit mapping from game FixtureKind to verified clinic prop sprites.
- * - Bench ('bench', 'backrest_bench') intentionally stays on split-layer drawBenchParts
- *   so seated patients interleave cleanly between seat base and foreground backrest.
- * - Floor-placed 'wall_fan' (Kipas Dinding) uses the existing procedural oscillating standing fan.
+ * Universal mapping from game FixtureKind to verified clinic prop sprites.
+ * Sprite view & horizontal mirroring are derived directly from the fixture's rotated useOffset (GUNA tile):
+ *   (+1, 0) -> front, flipX: false
+ *   (0, +1) -> front, flipX: true
+ *   (-1, 0) -> rear,  flipX: false
+ *   (0, -1) -> rear,  flipX: true
+ *
+ * - Bench ('bench', 'backrest_bench') uses Waiting Room Row 4 split sprites ('bench_base' + 'bench_backrest')
+ *   inside drawBenchParts so seated patients interleave cleanly between seat base and foreground backrest.
  * - Specialist & combination machines keep their color-coded malady procedural art
  *   so players can immediately tell each malady unit apart.
  */
 export const FIXTURE_SPRITE_BINDINGS: Partial<Record<FixtureKind, FixtureSpriteBinding>> = {
-  registration_desk: { propId: 'registration_counter', displayWidthPx: 72, offsetYPx: 0, rotations: FRONT_SE_REAR_NW },
-  fast_reg_terminal: { propId: 'fast_reg_terminal', displayWidthPx: 50, offsetYPx: 0, rotations: FRONT_SE_REAR_NW },
-  sign: { propId: 'queue_sign', displayWidthPx: 44, offsetYPx: 0, rotations: USE_SOUTH_FRONT_SE_REAR_NW },
-  vitals_trolley: { propId: 'vitals_trolley', displayWidthPx: 54, offsetYPx: 0, rotations: USE_SOUTH_FRONT_SE_REAR_NW },
-  vitals_monitor: { propId: 'vitals_trolley', displayWidthPx: 48, offsetYPx: 0, rotations: FRONT_SE_REAR_NW },
-  consultation_desk: { propId: 'consultation_desk', displayWidthPx: 72, offsetYPx: 0, rotations: FRONT_SW_REAR_NE },
-  screening_desk: { propId: 'consultation_desk', displayWidthPx: 66, offsetYPx: 0, rotations: FRONT_SW_REAR_NE },
-  exam_bed: { propId: 'exam_bed', displayWidthPx: 68, offsetYPx: 0, rotations: FRONT_SE_REAR_NE },
-  obs_bed: { propId: 'obs_bed', displayWidthPx: 70, offsetYPx: 0, rotations: FRONT_SE_REAR_NW },
-  recliner_chair: { propId: 'recliner_chair', displayWidthPx: 64, offsetYPx: 0, rotations: USE_SOUTH_FRONT_SE_REAR_NW },
-  rest_chair: { propId: 'recliner_chair', displayWidthPx: 56, offsetYPx: 0, rotations: FRONT_SE_REAR_NW },
-  extra_obs_chair: { propId: 'recliner_chair', displayWidthPx: 60, offsetYPx: 0, rotations: USE_SOUTH_FRONT_SE_REAR_NW },
-  med_shelf: { propId: 'med_shelf', displayWidthPx: 66, offsetYPx: 0, rotations: FRONT_SE_REAR_NW },
-  prepack_med_rack: { propId: 'med_shelf', displayWidthPx: 68, offsetYPx: 0, rotations: USE_SOUTH_FRONT_SE_REAR_NW },
-  pharmacy_counter: { propId: 'pharmacy_counter', displayWidthPx: 72, offsetYPx: 0, rotations: FRONT_SE_REAR_NW },
-  vending_machine: { propId: 'vending_machine', displayWidthPx: 56, offsetYPx: 0, rotations: USE_SOUTH_FRONT_SE_REAR_NW },
-  integrated_exam_set: { propId: 'bius_console', displayWidthPx: 58, offsetYPx: 0, rotations: USE_SOUTH_FRONT_SE_REAR_NW },
+  registration_desk: { propId: 'registration_counter', displayWidthPx: 58, offsetYPx: 0 },
+  fast_reg_terminal: { propId: 'fast_reg_terminal', displayWidthPx: 36, offsetYPx: 0 },
+  sign: { propId: 'queue_sign', displayWidthPx: 30, offsetYPx: 0 },
+  vitals_trolley: { propId: 'vitals_trolley', displayWidthPx: 36, offsetYPx: 0 },
+  vitals_monitor: { propId: 'vitals_trolley', displayWidthPx: 34, offsetYPx: 0 },
+  consultation_desk: { propId: 'consultation_desk', displayWidthPx: 58, offsetYPx: 0 },
+  screening_desk: { propId: 'consultation_desk', displayWidthPx: 54, offsetYPx: 0 },
+  exam_bed: { propId: 'exam_bed', displayWidthPx: 58, offsetYPx: 0 },
+  obs_bed: { propId: 'obs_bed', displayWidthPx: 58, offsetYPx: 0 },
+  obs_monitor: { propId: 'obs_monitor', displayWidthPx: 32, offsetYPx: 0 },
+  rest_table: { propId: 'rest_table', displayWidthPx: 46, offsetYPx: 0 },
+  recliner_chair: { propId: 'recliner_chair', displayWidthPx: 50, offsetYPx: 0 },
+  rest_chair: { propId: 'recliner_chair', displayWidthPx: 46, offsetYPx: 0 },
+  extra_obs_chair: { propId: 'recliner_chair', displayWidthPx: 48, offsetYPx: 0 },
+  med_shelf: { propId: 'med_shelf', displayWidthPx: 44, offsetYPx: 0 },
+  prepack_med_rack: { propId: 'med_shelf', displayWidthPx: 46, offsetYPx: 0 },
+  pharmacy_counter: { propId: 'pharmacy_counter', displayWidthPx: 60, offsetYPx: 0 },
+  vending_machine: { propId: 'vending_machine', displayWidthPx: 44, offsetYPx: 0 },
+  wall_fan: { propId: 'wall_fan', displayWidthPx: 32, offsetYPx: 0 },
+  integrated_exam_set: { propId: 'bius_console', displayWidthPx: 44, offsetYPx: 0 },
 };
 `;
 
@@ -805,43 +1080,39 @@ function fillRect(w, h, buf, x0, y0, rw, rh, r, g, b) {
   }
 }
 
-const AW = 1400;
+const AW = 1600;
 const AH = 1040;
 const audit = Buffer.alloc(AW * AH * 4);
-// Left half light (#EFECE4), right half dark (#131F2C)
 fillRect(AW, AH, audit, 0, 0, AW / 2, AH, 239, 236, 228);
 fillRect(AW, AH, audit, AW / 2, 0, AW / 2, AH, 19, 31, 44);
 
-// Row 1: Classic & BIUS logos on both light and dark
 blitOver(AW, AH, audit, classicLogo.w, classicLogo.h, classicLogo.rgba, 30, 20, 0.24);
 blitOver(AW, AH, audit, biusLogo.w, biusLogo.h, biusLogo.rgba, 360, 18, 0.22);
-blitOver(AW, AH, audit, classicLogo.w, classicLogo.h, classicLogo.rgba, 730, 20, 0.24);
-blitOver(AW, AH, audit, biusLogo.w, biusLogo.h, biusLogo.rgba, 1060, 18, 0.22);
+blitOver(AW, AH, audit, classicLogo.w, classicLogo.h, classicLogo.rgba, 830, 20, 0.24);
+blitOver(AW, AH, audit, biusLogo.w, biusLogo.h, biusLogo.rgba, 1160, 18, 0.22);
 
-// Row 2: Classic & BIUS 5 button states + cleaned empty progress bar tracks
 const btnKeys = ['btn_normal', 'btn_hover', 'btn_pressed', 'btn_focus', 'btn_disabled', 'bar_track'];
 btnKeys.forEach((k, i) => {
   const c = uiOutputs.classic[k];
   const b = uiOutputs.bius[k];
-  blitOver(AW, AH, audit, c.w, c.h, c.rgba, 24 + i * 110, 130, 0.36);
-  blitOver(AW, AH, audit, b.w, b.h, b.rgba, 724 + i * 110, 130, 0.36);
-  // Also show Classic on dark and BIUS on light right below
-  blitOver(AW, AH, audit, b.w, b.h, b.rgba, 24 + i * 110, 200, 0.36);
-  blitOver(AW, AH, audit, c.w, c.h, c.rgba, 724 + i * 110, 200, 0.36);
+  blitOver(AW, AH, audit, c.w, c.h, c.rgba, 24 + i * 124, 130, 0.36);
+  blitOver(AW, AH, audit, b.w, b.h, b.rgba, 824 + i * 124, 130, 0.36);
+  blitOver(AW, AH, audit, b.w, b.h, b.rgba, 24 + i * 124, 200, 0.36);
+  blitOver(AW, AH, audit, c.w, c.h, c.rgba, 824 + i * 124, 200, 0.36);
 });
 
-// Row 3..6: All 20 front props on light (left) and 20 rear props on dark (right)
 for (let r = 0; r < 4; r++) {
-  for (let c = 0; c < 5; c++) {
-    const idx = r * 5 + c;
+  for (let c = 0; c < 6; c++) {
+    const idx = r * 6 + c;
     const f = propSheetCache.front.cells[idx];
     const rr = propSheetCache.rear.cells[idx];
     const fScale = Math.min(110 / f.w, 120 / f.h);
     const rScale = Math.min(110 / rr.w, 120 / rr.h);
-    blitOver(AW, AH, audit, f.w, f.h, f.rgba, 30 + c * 134, 290 + r * 180, fScale);
-    blitOver(AW, AH, audit, rr.w, rr.h, rr.rgba, 730 + c * 134, 290 + r * 180, rScale);
+    blitOver(AW, AH, audit, f.w, f.h, f.rgba, 24 + c * 126, 290 + r * 180, fScale);
+    blitOver(AW, AH, audit, rr.w, rr.h, rr.rgba, 824 + c * 126, 290 + r * 180, rScale);
   }
 }
 
 writePng('/tmp/asset_audit_sheet.png', AW, AH, audit);
 console.log('[OK] Wrote /tmp/asset_audit_sheet.png for visual light/dark verification');
+

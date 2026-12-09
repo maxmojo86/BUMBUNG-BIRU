@@ -26,8 +26,9 @@ import { DailyCloseModal } from './components/DailyCloseModal';
 import { DevSpritePreview } from './components/DevSpritePreview';
 import { InspectorPanel } from './components/InspectorPanel';
 import { OnboardingBrief } from './components/OnboardingBrief';
+import { PatientRecordsPage } from './components/PatientRecordsPage';
 import { ShiftReportModal } from './components/ShiftReportModal';
-import { TitleScreen } from './components/TitleScreen';
+import { TitleModeId, TitleScreen } from './components/TitleScreen';
 import { TopHud } from './components/TopHud';
 import {
   Camera,
@@ -65,7 +66,7 @@ import { loadAutosaveFromStorage, saveAutosaveToStorage } from './sim/saveLoad';
 import { Rotation, SavePayload, ScenarioId, SimCommand, SimSpeed, SimState } from './sim/types';
 import { deriveVisualTheme } from './ui/theme';
 
-type AppScreen = 'TITLE' | 'PLAYING' | 'BIUS_TUTORIAL';
+type AppScreen = 'TITLE' | 'RECORDS' | 'PLAYING' | 'BIUS_TUTORIAL';
 const DEFAULT_SEED = 202604;
 
 function createCenteredCamera(viewportW: number, viewportH: number): Camera {
@@ -81,6 +82,9 @@ function createCenteredCamera(viewportW: number, viewportH: number): Camera {
 export default function App() {
   const [screen, setScreen] = useState<AppScreen>('TITLE');
   const [savedGame, setSavedGame] = useState<SavePayload | null>(() => loadAutosaveFromStorage());
+  const [titleSelectedMode, setTitleSelectedMode] = useState<TitleModeId>(() =>
+    loadAutosaveFromStorage() ? 'survive' : 'classic'
+  );
   const [savedClassicTutorial, setSavedClassicTutorial] = useState<SavePayload | null>(() =>
     loadClassicTutorialState()
   );
@@ -834,6 +838,10 @@ export default function App() {
     }
   }, [screen, simVersion]);
 
+  if (screen === 'RECORDS') {
+    return <PatientRecordsPage onBack={() => setScreen('TITLE')} />;
+  }
+
   if (screen === 'TITLE') {
     return (
       <>
@@ -842,6 +850,9 @@ export default function App() {
           savedClassicTutorial={savedClassicTutorial}
           profile={profile}
           defaultSeed={DEFAULT_SEED}
+          selectedMode={titleSelectedMode}
+          onSelectMode={setTitleSelectedMode}
+          onOpenPatientRecords={() => setScreen('RECORDS')}
           onStartClassicTutorial={startClassicTutorial}
           onContinueClassicTutorial={continueClassicTutorial}
           onStartBiusTutorial={startBiusTutorial}
