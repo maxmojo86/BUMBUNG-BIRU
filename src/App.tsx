@@ -9,6 +9,7 @@ import {
   getTitleLoop,
 } from './audio/musicRouting';
 import { ClinicSoundEngine, loadAudioSettings } from './audio/soundEngine';
+import { onBiusArtLoaded, preloadBiusTacticalArt } from './bius/biusArtAtlas';
 import { onMonsterSpritesLoaded, preloadMonsterSpriteSheets } from './bius/monsterSpriteCache';
 import {
   createBiusTutorialOperation,
@@ -159,12 +160,15 @@ export default function App() {
     const unsubProps = onPropSpritesLoaded(() => setSimVersion((v) => v + 1));
     preloadMonsterSpriteSheets();
     const unsubMonsters = onMonsterSpritesLoaded(() => setSimVersion((v) => v + 1));
+    preloadBiusTacticalArt();
+    const unsubBiusArt = onBiusArtLoaded(() => setSimVersion((v) => v + 1));
     return () => {
       window.removeEventListener('pointerdown', handleFirstInteraction, { capture: true });
       window.removeEventListener('touchstart', handleFirstInteraction, { capture: true });
       window.removeEventListener('keydown', handleFirstInteraction, { capture: true });
       unsubProps();
       unsubMonsters();
+      unsubBiusArt();
       engine.dispose();
     };
   }, []);

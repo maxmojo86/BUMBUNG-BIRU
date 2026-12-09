@@ -1,0 +1,1813 @@
+{
+  "version": 1,
+  "name": "BUMBUNG BIRU BIUS Tactical Art",
+  "projection": {
+    "referenceTileWidth": 128,
+    "referenceTileHeight": 64,
+    "gridToScreen": {
+      "x": [
+        64,
+        32
+      ],
+      "y": [
+        -64,
+        32
+      ]
+    },
+    "anchor": "projected_tile_center"
+  },
+  "backdrop": {
+    "file": "bius_backdrop.png",
+    "size": [
+      1672,
+      941
+    ],
+    "fit": "cover",
+    "focalPoint": [
+      0.5,
+      0.48
+    ]
+  },
+  "sheets": {
+    "terrain": {
+      "file": "bius_terrain.png",
+      "size": [
+        544,
+        288
+      ],
+      "frames": {
+        "road": {
+          "rect": [
+            4,
+            4,
+            128,
+            64
+          ],
+          "pivot": [
+            64,
+            32
+          ],
+          "content": [
+            1,
+            0,
+            126,
+            64
+          ]
+        },
+        "road_patch": {
+          "rect": [
+            140,
+            4,
+            128,
+            64
+          ],
+          "pivot": [
+            64,
+            32
+          ],
+          "content": [
+            1,
+            0,
+            126,
+            64
+          ]
+        },
+        "road_lane_x": {
+          "rect": [
+            276,
+            4,
+            128,
+            64
+          ],
+          "pivot": [
+            64,
+            32
+          ],
+          "content": [
+            1,
+            0,
+            126,
+            64
+          ]
+        },
+        "road_lane_y": {
+          "rect": [
+            412,
+            4,
+            128,
+            64
+          ],
+          "pivot": [
+            64,
+            32
+          ],
+          "content": [
+            1,
+            0,
+            126,
+            64
+          ]
+        },
+        "walkway": {
+          "rect": [
+            4,
+            76,
+            128,
+            64
+          ],
+          "pivot": [
+            64,
+            32
+          ],
+          "content": [
+            1,
+            0,
+            126,
+            64
+          ]
+        },
+        "service_lane": {
+          "rect": [
+            140,
+            76,
+            128,
+            64
+          ],
+          "pivot": [
+            64,
+            32
+          ],
+          "content": [
+            1,
+            0,
+            126,
+            64
+          ]
+        },
+        "longkang": {
+          "rect": [
+            276,
+            76,
+            128,
+            64
+          ],
+          "pivot": [
+            64,
+            32
+          ],
+          "content": [
+            1,
+            0,
+            126,
+            64
+          ]
+        },
+        "bridge": {
+          "rect": [
+            412,
+            76,
+            128,
+            64
+          ],
+          "pivot": [
+            64,
+            32
+          ],
+          "content": [
+            1,
+            0,
+            126,
+            64
+          ]
+        },
+        "stabiliser_pad": {
+          "rect": [
+            4,
+            148,
+            128,
+            64
+          ],
+          "pivot": [
+            64,
+            32
+          ],
+          "content": [
+            1,
+            0,
+            126,
+            64
+          ]
+        },
+        "stabiliser_active": {
+          "rect": [
+            140,
+            148,
+            128,
+            64
+          ],
+          "pivot": [
+            64,
+            32
+          ],
+          "content": [
+            1,
+            0,
+            126,
+            64
+          ]
+        },
+        "pickup_zone": {
+          "rect": [
+            276,
+            148,
+            128,
+            64
+          ],
+          "pivot": [
+            64,
+            32
+          ],
+          "content": [
+            1,
+            0,
+            126,
+            64
+          ]
+        },
+        "crossing": {
+          "rect": [
+            412,
+            148,
+            128,
+            64
+          ],
+          "pivot": [
+            64,
+            32
+          ],
+          "content": [
+            1,
+            0,
+            126,
+            64
+          ]
+        },
+        "verge": {
+          "rect": [
+            4,
+            220,
+            128,
+            64
+          ],
+          "pivot": [
+            64,
+            32
+          ],
+          "content": [
+            1,
+            0,
+            126,
+            64
+          ]
+        },
+        "low_ground": {
+          "rect": [
+            140,
+            220,
+            128,
+            64
+          ],
+          "pivot": [
+            64,
+            32
+          ],
+          "content": [
+            1,
+            0,
+            126,
+            64
+          ]
+        },
+        "cracked": {
+          "rect": [
+            276,
+            220,
+            128,
+            64
+          ],
+          "pivot": [
+            64,
+            32
+          ],
+          "content": [
+            1,
+            0,
+            126,
+            64
+          ]
+        },
+        "broken": {
+          "rect": [
+            412,
+            220,
+            128,
+            64
+          ],
+          "pivot": [
+            64,
+            32
+          ],
+          "content": [
+            1,
+            0,
+            126,
+            64
+          ]
+        }
+      }
+    },
+    "buildings": {
+      "file": "bius_buildings.png",
+      "size": [
+        760,
+        504
+      ],
+      "frames": {
+        "clinic_roof.intact": {
+          "rect": [
+            4,
+            4,
+            144,
+            160
+          ],
+          "pivot": [
+            72,
+            116
+          ],
+          "content": [
+            12,
+            68,
+            120,
+            74
+          ]
+        },
+        "hall_roof.intact": {
+          "rect": [
+            156,
+            4,
+            144,
+            160
+          ],
+          "pivot": [
+            72,
+            116
+          ],
+          "content": [
+            13,
+            54,
+            120,
+            87
+          ]
+        },
+        "market_roof.intact": {
+          "rect": [
+            308,
+            4,
+            144,
+            160
+          ],
+          "pivot": [
+            72,
+            116
+          ],
+          "content": [
+            13,
+            59,
+            119,
+            83
+          ]
+        },
+        "residential.intact": {
+          "rect": [
+            460,
+            4,
+            144,
+            160
+          ],
+          "pivot": [
+            72,
+            116
+          ],
+          "content": [
+            12,
+            59,
+            120,
+            84
+          ]
+        },
+        "shophouse.intact": {
+          "rect": [
+            612,
+            4,
+            144,
+            160
+          ],
+          "pivot": [
+            72,
+            116
+          ],
+          "content": [
+            13,
+            30,
+            120,
+            112
+          ]
+        },
+        "clinic_roof.damaged": {
+          "rect": [
+            4,
+            172,
+            144,
+            160
+          ],
+          "pivot": [
+            72,
+            116
+          ],
+          "content": [
+            12,
+            69,
+            120,
+            74
+          ]
+        },
+        "hall_roof.damaged": {
+          "rect": [
+            156,
+            172,
+            144,
+            160
+          ],
+          "pivot": [
+            72,
+            116
+          ],
+          "content": [
+            13,
+            53,
+            120,
+            89
+          ]
+        },
+        "market_roof.damaged": {
+          "rect": [
+            308,
+            172,
+            144,
+            160
+          ],
+          "pivot": [
+            72,
+            116
+          ],
+          "content": [
+            13,
+            59,
+            120,
+            83
+          ]
+        },
+        "residential.damaged": {
+          "rect": [
+            460,
+            172,
+            144,
+            160
+          ],
+          "pivot": [
+            72,
+            116
+          ],
+          "content": [
+            12,
+            59,
+            120,
+            84
+          ]
+        },
+        "shophouse.damaged": {
+          "rect": [
+            612,
+            172,
+            144,
+            160
+          ],
+          "pivot": [
+            72,
+            116
+          ],
+          "content": [
+            13,
+            30,
+            120,
+            113
+          ]
+        },
+        "clinic_roof.collapsed": {
+          "rect": [
+            4,
+            340,
+            144,
+            160
+          ],
+          "pivot": [
+            72,
+            116
+          ],
+          "content": [
+            12,
+            88,
+            120,
+            55
+          ]
+        },
+        "hall_roof.collapsed": {
+          "rect": [
+            156,
+            340,
+            144,
+            160
+          ],
+          "pivot": [
+            72,
+            116
+          ],
+          "content": [
+            13,
+            88,
+            119,
+            55
+          ]
+        },
+        "market_roof.collapsed": {
+          "rect": [
+            308,
+            340,
+            144,
+            160
+          ],
+          "pivot": [
+            72,
+            116
+          ],
+          "content": [
+            12,
+            86,
+            121,
+            57
+          ]
+        },
+        "residential.collapsed": {
+          "rect": [
+            460,
+            340,
+            144,
+            160
+          ],
+          "pivot": [
+            72,
+            116
+          ],
+          "content": [
+            12,
+            87,
+            120,
+            56
+          ]
+        },
+        "shophouse.collapsed": {
+          "rect": [
+            612,
+            340,
+            144,
+            160
+          ],
+          "pivot": [
+            72,
+            116
+          ],
+          "content": [
+            12,
+            71,
+            120,
+            72
+          ]
+        }
+      }
+    },
+    "staff": {
+      "file": "bius_staff.png",
+      "size": [
+        560,
+        560
+      ],
+      "frames": {
+        "mo.idle_se": {
+          "rect": [
+            4,
+            4,
+            104,
+            104
+          ],
+          "pivot": [
+            52,
+            86
+          ],
+          "content": [
+            35,
+            9,
+            40,
+            77
+          ]
+        },
+        "mo.walk_se_a": {
+          "rect": [
+            116,
+            4,
+            104,
+            104
+          ],
+          "pivot": [
+            52,
+            86
+          ],
+          "content": [
+            25,
+            9,
+            48,
+            77
+          ]
+        },
+        "mo.walk_se_b": {
+          "rect": [
+            228,
+            4,
+            104,
+            104
+          ],
+          "pivot": [
+            52,
+            86
+          ],
+          "content": [
+            24,
+            9,
+            50,
+            77
+          ]
+        },
+        "mo.idle_nw": {
+          "rect": [
+            340,
+            4,
+            104,
+            104
+          ],
+          "pivot": [
+            52,
+            86
+          ],
+          "content": [
+            36,
+            9,
+            41,
+            77
+          ]
+        },
+        "mo.action_se": {
+          "rect": [
+            452,
+            4,
+            104,
+            104
+          ],
+          "pivot": [
+            52,
+            86
+          ],
+          "content": [
+            20,
+            9,
+            52,
+            77
+          ]
+        },
+        "nurse.idle_se": {
+          "rect": [
+            4,
+            116,
+            104,
+            104
+          ],
+          "pivot": [
+            52,
+            86
+          ],
+          "content": [
+            30,
+            9,
+            37,
+            77
+          ]
+        },
+        "nurse.walk_se_a": {
+          "rect": [
+            116,
+            116,
+            104,
+            104
+          ],
+          "pivot": [
+            52,
+            86
+          ],
+          "content": [
+            29,
+            9,
+            42,
+            78
+          ]
+        },
+        "nurse.walk_se_b": {
+          "rect": [
+            228,
+            116,
+            104,
+            104
+          ],
+          "pivot": [
+            52,
+            86
+          ],
+          "content": [
+            30,
+            9,
+            41,
+            78
+          ]
+        },
+        "nurse.idle_nw": {
+          "rect": [
+            340,
+            116,
+            104,
+            104
+          ],
+          "pivot": [
+            52,
+            86
+          ],
+          "content": [
+            37,
+            8,
+            38,
+            78
+          ]
+        },
+        "nurse.action_se": {
+          "rect": [
+            452,
+            116,
+            104,
+            104
+          ],
+          "pivot": [
+            52,
+            86
+          ],
+          "content": [
+            31,
+            8,
+            59,
+            79
+          ]
+        },
+        "general.idle_se": {
+          "rect": [
+            4,
+            228,
+            104,
+            104
+          ],
+          "pivot": [
+            52,
+            86
+          ],
+          "content": [
+            29,
+            10,
+            42,
+            76
+          ]
+        },
+        "general.walk_se_a": {
+          "rect": [
+            116,
+            228,
+            104,
+            104
+          ],
+          "pivot": [
+            52,
+            86
+          ],
+          "content": [
+            28,
+            11,
+            44,
+            75
+          ]
+        },
+        "general.walk_se_b": {
+          "rect": [
+            228,
+            228,
+            104,
+            104
+          ],
+          "pivot": [
+            52,
+            86
+          ],
+          "content": [
+            27,
+            12,
+            45,
+            75
+          ]
+        },
+        "general.idle_nw": {
+          "rect": [
+            340,
+            228,
+            104,
+            104
+          ],
+          "pivot": [
+            52,
+            86
+          ],
+          "content": [
+            35,
+            11,
+            44,
+            75
+          ]
+        },
+        "general.action_se": {
+          "rect": [
+            452,
+            228,
+            104,
+            104
+          ],
+          "pivot": [
+            52,
+            86
+          ],
+          "content": [
+            28,
+            19,
+            61,
+            67
+          ]
+        },
+        "pharmacist.idle_se": {
+          "rect": [
+            4,
+            340,
+            104,
+            104
+          ],
+          "pivot": [
+            52,
+            86
+          ],
+          "content": [
+            31,
+            10,
+            38,
+            76
+          ]
+        },
+        "pharmacist.walk_se_a": {
+          "rect": [
+            116,
+            340,
+            104,
+            104
+          ],
+          "pivot": [
+            52,
+            86
+          ],
+          "content": [
+            30,
+            10,
+            41,
+            76
+          ]
+        },
+        "pharmacist.walk_se_b": {
+          "rect": [
+            228,
+            340,
+            104,
+            104
+          ],
+          "pivot": [
+            52,
+            86
+          ],
+          "content": [
+            28,
+            11,
+            42,
+            75
+          ]
+        },
+        "pharmacist.idle_nw": {
+          "rect": [
+            340,
+            340,
+            104,
+            104
+          ],
+          "pivot": [
+            52,
+            86
+          ],
+          "content": [
+            37,
+            11,
+            38,
+            75
+          ]
+        },
+        "pharmacist.action_se": {
+          "rect": [
+            452,
+            340,
+            104,
+            104
+          ],
+          "pivot": [
+            52,
+            86
+          ],
+          "content": [
+            12,
+            18,
+            60,
+            68
+          ]
+        },
+        "clerk.idle_se": {
+          "rect": [
+            4,
+            452,
+            104,
+            104
+          ],
+          "pivot": [
+            52,
+            86
+          ],
+          "content": [
+            28,
+            10,
+            40,
+            76
+          ]
+        },
+        "clerk.walk_se_a": {
+          "rect": [
+            116,
+            452,
+            104,
+            104
+          ],
+          "pivot": [
+            52,
+            86
+          ],
+          "content": [
+            29,
+            11,
+            43,
+            76
+          ]
+        },
+        "clerk.walk_se_b": {
+          "rect": [
+            228,
+            452,
+            104,
+            104
+          ],
+          "pivot": [
+            52,
+            86
+          ],
+          "content": [
+            28,
+            11,
+            42,
+            76
+          ]
+        },
+        "clerk.idle_nw": {
+          "rect": [
+            340,
+            452,
+            104,
+            104
+          ],
+          "pivot": [
+            52,
+            86
+          ],
+          "content": [
+            37,
+            10,
+            38,
+            76
+          ]
+        },
+        "clerk.action_se": {
+          "rect": [
+            452,
+            452,
+            104,
+            104
+          ],
+          "pivot": [
+            52,
+            86
+          ],
+          "content": [
+            25,
+            11,
+            49,
+            75
+          ]
+        }
+      }
+    },
+    "civilians": {
+      "file": "bius_civilians.png",
+      "size": [
+        416,
+        520
+      ],
+      "frames": {
+        "hamid.idle_se": {
+          "rect": [
+            4,
+            4,
+            96,
+            96
+          ],
+          "pivot": [
+            48,
+            80
+          ],
+          "content": [
+            32,
+            15,
+            32,
+            65
+          ]
+        },
+        "hamid.walk_se_a": {
+          "rect": [
+            108,
+            4,
+            96,
+            96
+          ],
+          "pivot": [
+            48,
+            80
+          ],
+          "content": [
+            28,
+            15,
+            37,
+            65
+          ]
+        },
+        "hamid.walk_se_b": {
+          "rect": [
+            212,
+            4,
+            96,
+            96
+          ],
+          "pivot": [
+            48,
+            80
+          ],
+          "content": [
+            27,
+            15,
+            29,
+            65
+          ]
+        },
+        "hamid.idle_nw": {
+          "rect": [
+            316,
+            4,
+            96,
+            96
+          ],
+          "pivot": [
+            48,
+            80
+          ],
+          "content": [
+            34,
+            15,
+            31,
+            65
+          ]
+        },
+        "harun.idle_se": {
+          "rect": [
+            4,
+            108,
+            96,
+            96
+          ],
+          "pivot": [
+            48,
+            80
+          ],
+          "content": [
+            33,
+            15,
+            31,
+            65
+          ]
+        },
+        "harun.walk_se_a": {
+          "rect": [
+            108,
+            108,
+            96,
+            96
+          ],
+          "pivot": [
+            48,
+            80
+          ],
+          "content": [
+            27,
+            15,
+            39,
+            65
+          ]
+        },
+        "harun.walk_se_b": {
+          "rect": [
+            212,
+            108,
+            96,
+            96
+          ],
+          "pivot": [
+            48,
+            80
+          ],
+          "content": [
+            26,
+            16,
+            31,
+            64
+          ]
+        },
+        "harun.idle_nw": {
+          "rect": [
+            316,
+            108,
+            96,
+            96
+          ],
+          "pivot": [
+            48,
+            80
+          ],
+          "content": [
+            34,
+            15,
+            31,
+            65
+          ]
+        },
+        "salma.idle_se": {
+          "rect": [
+            4,
+            212,
+            96,
+            96
+          ],
+          "pivot": [
+            48,
+            80
+          ],
+          "content": [
+            33,
+            16,
+            31,
+            64
+          ]
+        },
+        "salma.walk_se_a": {
+          "rect": [
+            108,
+            212,
+            96,
+            96
+          ],
+          "pivot": [
+            48,
+            80
+          ],
+          "content": [
+            28,
+            17,
+            36,
+            63
+          ]
+        },
+        "salma.walk_se_b": {
+          "rect": [
+            212,
+            212,
+            96,
+            96
+          ],
+          "pivot": [
+            48,
+            80
+          ],
+          "content": [
+            27,
+            17,
+            31,
+            63
+          ]
+        },
+        "salma.idle_nw": {
+          "rect": [
+            316,
+            212,
+            96,
+            96
+          ],
+          "pivot": [
+            48,
+            80
+          ],
+          "content": [
+            32,
+            17,
+            33,
+            63
+          ]
+        },
+        "amir.idle_se": {
+          "rect": [
+            4,
+            316,
+            96,
+            96
+          ],
+          "pivot": [
+            48,
+            80
+          ],
+          "content": [
+            35,
+            25,
+            28,
+            56
+          ]
+        },
+        "amir.walk_se_a": {
+          "rect": [
+            108,
+            316,
+            96,
+            96
+          ],
+          "pivot": [
+            48,
+            80
+          ],
+          "content": [
+            29,
+            25,
+            30,
+            55
+          ]
+        },
+        "amir.walk_se_b": {
+          "rect": [
+            212,
+            316,
+            96,
+            96
+          ],
+          "pivot": [
+            48,
+            80
+          ],
+          "content": [
+            29,
+            26,
+            26,
+            54
+          ]
+        },
+        "amir.idle_nw": {
+          "rect": [
+            316,
+            316,
+            96,
+            96
+          ],
+          "pivot": [
+            48,
+            80
+          ],
+          "content": [
+            35,
+            25,
+            26,
+            55
+          ]
+        },
+        "timah.idle_se": {
+          "rect": [
+            4,
+            420,
+            96,
+            96
+          ],
+          "pivot": [
+            48,
+            80
+          ],
+          "content": [
+            31,
+            15,
+            33,
+            65
+          ]
+        },
+        "timah.walk_se_a": {
+          "rect": [
+            108,
+            420,
+            96,
+            96
+          ],
+          "pivot": [
+            48,
+            80
+          ],
+          "content": [
+            27,
+            15,
+            37,
+            65
+          ]
+        },
+        "timah.walk_se_b": {
+          "rect": [
+            212,
+            420,
+            96,
+            96
+          ],
+          "pivot": [
+            48,
+            80
+          ],
+          "content": [
+            26,
+            16,
+            33,
+            64
+          ]
+        },
+        "timah.idle_nw": {
+          "rect": [
+            316,
+            420,
+            96,
+            96
+          ],
+          "pivot": [
+            48,
+            80
+          ],
+          "content": [
+            31,
+            15,
+            33,
+            65
+          ]
+        }
+      }
+    },
+    "props": {
+      "file": "bius_props.png",
+      "size": [
+        544,
+        544
+      ],
+      "frames": {
+        "barrier": {
+          "rect": [
+            4,
+            4,
+            128,
+            128
+          ],
+          "pivot": [
+            64,
+            82
+          ],
+          "content": [
+            18,
+            44,
+            92,
+            59
+          ]
+        },
+        "debris": {
+          "rect": [
+            140,
+            4,
+            128,
+            128
+          ],
+          "pivot": [
+            64,
+            82
+          ],
+          "content": [
+            22,
+            51,
+            84,
+            50
+          ]
+        },
+        "shield": {
+          "rect": [
+            276,
+            4,
+            128,
+            128
+          ],
+          "pivot": [
+            64,
+            82
+          ],
+          "content": [
+            13,
+            37,
+            102,
+            68
+          ]
+        },
+        "pickup_beacon": {
+          "rect": [
+            412,
+            4,
+            128,
+            128
+          ],
+          "pivot": [
+            64,
+            82
+          ],
+          "content": [
+            25,
+            49,
+            77,
+            50
+          ]
+        },
+        "swarm": {
+          "rect": [
+            4,
+            140,
+            128,
+            128
+          ],
+          "pivot": [
+            64,
+            82
+          ],
+          "content": [
+            19,
+            52,
+            90,
+            50
+          ]
+        },
+        "flooded": {
+          "rect": [
+            140,
+            140,
+            128,
+            128
+          ],
+          "pivot": [
+            64,
+            82
+          ],
+          "content": [
+            9,
+            58,
+            110,
+            46
+          ]
+        },
+        "smog": {
+          "rect": [
+            276,
+            140,
+            128,
+            128
+          ],
+          "pivot": [
+            64,
+            82
+          ],
+          "content": [
+            12,
+            55,
+            104,
+            51
+          ]
+        },
+        "acid": {
+          "rect": [
+            412,
+            140,
+            128,
+            128
+          ],
+          "pivot": [
+            64,
+            82
+          ],
+          "content": [
+            13,
+            60,
+            102,
+            41
+          ]
+        },
+        "crystal_wall": {
+          "rect": [
+            4,
+            276,
+            128,
+            128
+          ],
+          "pivot": [
+            64,
+            82
+          ],
+          "content": [
+            20,
+            49,
+            88,
+            53
+          ]
+        },
+        "crystal_cache": {
+          "rect": [
+            140,
+            276,
+            128,
+            128
+          ],
+          "pivot": [
+            64,
+            82
+          ],
+          "content": [
+            22,
+            56,
+            84,
+            45
+          ]
+        },
+        "tether_anchor": {
+          "rect": [
+            276,
+            276,
+            128,
+            128
+          ],
+          "pivot": [
+            64,
+            82
+          ],
+          "content": [
+            23,
+            51,
+            82,
+            50
+          ]
+        },
+        "serpent_segment": {
+          "rect": [
+            412,
+            276,
+            128,
+            128
+          ],
+          "pivot": [
+            64,
+            82
+          ],
+          "content": [
+            12,
+            49,
+            104,
+            57
+          ]
+        },
+        "street_lamp": {
+          "rect": [
+            4,
+            412,
+            128,
+            128
+          ],
+          "pivot": [
+            64,
+            82
+          ],
+          "content": [
+            40,
+            48,
+            47,
+            45
+          ]
+        },
+        "planter": {
+          "rect": [
+            140,
+            412,
+            128,
+            128
+          ],
+          "pivot": [
+            64,
+            82
+          ],
+          "content": [
+            27,
+            44,
+            74,
+            55
+          ]
+        },
+        "utility_cabinet": {
+          "rect": [
+            276,
+            412,
+            128,
+            128
+          ],
+          "pivot": [
+            64,
+            82
+          ],
+          "content": [
+            29,
+            48,
+            70,
+            50
+          ]
+        },
+        "market_crates": {
+          "rect": [
+            412,
+            412,
+            128,
+            128
+          ],
+          "pivot": [
+            64,
+            82
+          ],
+          "content": [
+            21,
+            40,
+            86,
+            62
+          ]
+        }
+      }
+    }
+  },
+  "usage": {
+    "terrain": {
+      "stabilised": "stabiliser_active"
+    },
+    "structures": {
+      "types": [
+        "clinic_roof",
+        "hall_roof",
+        "market_roof",
+        "residential",
+        "shophouse"
+      ],
+      "damageStates": [
+        "intact",
+        "damaged",
+        "collapsed"
+      ]
+    },
+    "actors": {
+      "roles": [
+        "mo",
+        "nurse",
+        "general",
+        "pharmacist",
+        "clerk"
+      ],
+      "staffPoses": [
+        "idle_se",
+        "walk_se_a",
+        "walk_se_b",
+        "idle_nw",
+        "action_se"
+      ],
+      "civilianPoses": [
+        "idle_se",
+        "walk_se_a",
+        "walk_se_b",
+        "idle_nw"
+      ],
+      "mirrorAboutPivot": {
+        "idle_sw": "idle_se",
+        "walk_sw_a": "walk_se_a",
+        "walk_sw_b": "walk_se_b",
+        "idle_ne": "idle_nw",
+        "action_sw": "action_se"
+      }
+    },
+    "civiliansByLabel": {
+      "Pak Cik Hamid": "hamid",
+      "Pak Cik Harun": "harun",
+      "Puan Salma": "salma",
+      "Adik Amir": "amir",
+      "Mak Cik Timah": "timah"
+    },
+    "tileProps": {
+      "barrierHp": "barrier",
+      "debris": "debris",
+      "shielded": "shield",
+      "swarm": "swarm",
+      "flooded": "flooded",
+      "smog": "smog",
+      "acidTurns": "acid",
+      "crystalWall": "crystal_wall",
+      "crystalCache": "crystal_cache",
+      "tetherAnchor": "tether_anchor",
+      "serpentSegment": "serpent_segment"
+    },
+    "flatEffects": [
+      "flooded",
+      "acid"
+    ],
+    "decor": [
+      "pickup_beacon",
+      "street_lamp",
+      "planter",
+      "utility_cabinet",
+      "market_crates"
+    ]
+  }
+}

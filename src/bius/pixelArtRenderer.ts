@@ -1,5 +1,17 @@
 import { Direction, StaffRole } from '../sim/types';
 import {
+  computeBiusFrameContentBounds,
+  drawBiusBackdrop,
+  drawBiusFrame,
+  getBiusArtManifest,
+  getBiusFrame,
+  getBiusReferenceTileSize,
+  getBiusSheetImage,
+  resolveCivilianDesignKey,
+  resolveStaffRoleKey,
+  resolveTilePropKey,
+} from './biusArtAtlas';
+import {
   getMonsterSpriteSheetImage,
   MonsterAnimPlayback,
   resolveMonsterAnimFrame,
@@ -27,12 +39,22 @@ export interface TacticalBoardMetrics {
   scale: number;
 }
 
+export type IsoFacing = 'se' | 'sw' | 'nw' | 'ne';
+
 export interface ActiveCivilianWalk {
   seq: number;
   civilianId: string;
   label: string;
   path: Array<{ x: number; y: number }>;
   evacuated: boolean;
+  startTime: number;
+}
+
+export interface ActiveStaffAnim {
+  unitId: string;
+  kind: 'move' | 'action';
+  path: Array<{ x: number; y: number }>;
+  facing: IsoFacing;
   startTime: number;
 }
 
@@ -48,12 +70,93 @@ export interface TacticalRenderOptions {
   skipAnim?: boolean;
   monsterPlayback?: MonsterAnimPlayback;
   activeCivilianWalks?: ActiveCivilianWalk[];
+  activeStaffAnims?: ActiveStaffAnim[];
+  staffFacings?: Record<string, IsoFacing>;
   threatHighlighted?: boolean;
   forcedMonsterFrame?: MonsterFrameIndex;
 }
 
 export const CIVILIAN_STEP_DURATION_SEC = 0.28;
 export const CIVILIAN_EVAC_FADE_SEC = 0.32;
+export const STAFF_STEP_DURATION_SEC = 0.16;
+export const STAFF_ACTION_DURATION_SEC = 0.55;
+
+export function deltaToIsoFacing(
+  dx: number,
+  dy: number,
+  fallback: IsoFacing = 'se'
+): IsoFacing {
+  if (dx === 0 && dy === 0) return fallback;
+  if (Math.abs(dx) >= Math.abs(dy)) {
+    return dx > 0 ? 'se' : 'nw';
+  }
+  return dy > 0 ? 'sw' : 'ne';
+}
+
+function resolveStaffPose(
+  facing: IsoFacing,
+  mode: 'idle' | 'walk' | 'action',
+  stepPhase: number
+): { frameSuffix: string; mirrorX: boolean } {
+  if (mode === 'action') {
+    // action_se points toward screen-right (+X / -Y); mirror about pivot for screen-left (+Y / -X)
+    return {
+      frameSuffix: 'action_se',
+      mirrorX: facing === 'sw' || facing === 'nw',
+    };
+  }
+  if (mode === 'walk') {
+    if (facing === 'se' || facing === 'sw') {
+      return {
+        frameSuffix: stepPhase % 2 === 0 ? 'walk_se_a' : 'walk_se_b',
+        mirrorX: facing === 'sw',
+      };
+    }
+    return {
+      frameSuffix: 'idle_nw',
+      mirrorX: facing === 'ne',
+    };
+  }
+  if (facing === 'nw' || facing === 'ne') {
+    return {
+      frameSuffix: 'idle_nw',
+      mirrorX: facing === 'ne',
+    };
+  }
+  return {
+    frameSuffix: 'idle_se',
+    mirrorX: facing === 'sw',
+  };
+}
+
+function resolveCivilianPose(
+  facing: IsoFacing,
+  isWalking: boolean,
+  stepPhase: number
+): { frameSuffix: string; mirrorX: boolean } {
+  if (isWalking) {
+    if (facing === 'se' || facing === 'sw') {
+      return {
+        frameSuffix: stepPhase % 2 === 0 ? 'walk_se_a' : 'walk_se_b',
+        mirrorX: facing === 'sw',
+      };
+    }
+    return {
+      frameSuffix: 'idle_nw',
+      mirrorX: facing === 'ne',
+    };
+  }
+  if (facing === 'nw' || facing === 'ne') {
+    return {
+      frameSuffix: 'idle_nw',
+      mirrorX: facing === 'ne',
+    };
+  }
+  return {
+    frameSuffix: 'idle_se',
+    mirrorX: facing === 'sw',
+  };
+}
 
 // ---------------------------------------------------------------------------
 // Isometric Projection (Elevated Pixel-Art Tactics Slab)
@@ -119,50 +222,226 @@ export interface ScreenBounds {
   bottom: number;
 }
 
+interface CivilianRenderSpec {
+  gx: number;
+  gy: number;
+  alpha: number;
+  safeBadge: boolean;
+  isWalking: boolean;
+  frameKey: string;
+  mirrorX: boolean;
+  charScale: number;
+  anchorX: number;
+  anchorY: number;
+  bob: number;
+  usesAtlas: boolean;
+  contentBounds: ScreenBounds;
+  badgeTop: number;
+}
+
+export interface CivilianBoundsOptions {
+  idx?: number;
+  activeWalk?: ActiveCivilianWalk;
+  animTime?: number;
+  reducedMotion?: boolean;
+  skipAnim?: boolean;
+  idleFacing?: IsoFacing;
+}
+
 /**
- * Exact screen bounding box of a visible civilian sprite (including its overhead W# badge)
- * using the exact same projection as renderTacticalBoard.
+ * Single shared projection & visible-bounds calculation used by BOTH `drawTacticalCivilian`
+ * and `getCivilianSpriteBounds` / `hitTestTacticalCivilian`.
  */
-export function getCivilianSpriteBounds(
+function resolveCivilianRenderSpec(
   civ: TacticalCivilian,
-  m: TacticalBoardMetrics
-): ScreenBounds {
-  const pt = tacticalGridToScreen(civ.x, civ.y, m);
-  const { scale, tileH } = m;
+  m: TacticalBoardMetrics,
+  opts?: CivilianBoundsOptions
+): CivilianRenderSpec {
+  const idx = opts?.idx ?? 0;
+  const animTime = opts?.animTime ?? 0;
+  const reducedMotion = Boolean(opts?.reducedMotion);
+  const skipAnim = Boolean(opts?.skipAnim);
+  const walk = !reducedMotion && !skipAnim ? opts?.activeWalk : undefined;
+
+  let gx = civ.x;
+  let gy = civ.y;
+  let alpha = 1;
+  let safeBadge = false;
+  let isWalking = false;
+  let facing: IsoFacing = opts?.idleFacing ?? (civ.x >= 5 ? 'sw' : 'se');
+  let stepPhase = 0;
+
+  if (walk && walk.path.length >= 1) {
+    const steps = Math.max(0, walk.path.length - 1);
+    const walkDur = steps * CIVILIAN_STEP_DURATION_SEC;
+    const elapsed = Math.max(0, animTime - walk.startTime);
+    const totalDur = walkDur + (walk.evacuated ? CIVILIAN_EVAC_FADE_SEC : 0);
+    if (elapsed < totalDur) {
+      gx = walk.path[walk.path.length - 1].x;
+      gy = walk.path[walk.path.length - 1].y;
+      if (steps > 0 && elapsed < walkDur) {
+        const segFloat = elapsed / CIVILIAN_STEP_DURATION_SEC;
+        const segIdx = Math.min(steps - 1, Math.floor(segFloat));
+        const frac = segFloat - segIdx;
+        const a = walk.path[segIdx];
+        const b = walk.path[segIdx + 1];
+        gx = a.x + (b.x - a.x) * frac;
+        gy = a.y + (b.y - a.y) * frac;
+        facing = deltaToIsoFacing(b.x - a.x, b.y - a.y, facing);
+        isWalking = true;
+        stepPhase = Math.floor(segFloat * 2) % 2;
+      } else {
+        if (steps > 0) {
+          const a = walk.path[steps - 1];
+          const b = walk.path[steps];
+          facing = deltaToIsoFacing(b.x - a.x, b.y - a.y, facing);
+        }
+        if (walk.evacuated) {
+          const fadeFrac = (elapsed - walkDur) / Math.max(0.05, CIVILIAN_EVAC_FADE_SEC);
+          alpha = Math.max(0, 1 - fadeFrac * 0.9);
+          safeBadge = true;
+        }
+      }
+    }
+  }
+
+  const pt = tacticalGridToScreen(gx, gy, m);
+  const { scale, tileW, tileH } = m;
   const hh = tileH * 0.5;
-  const drawW = Math.round(16 * 1.85 * scale);
-  const drawH = Math.round(20 * 1.85 * scale);
-  const spriteLeft = Math.round(pt.x - drawW * 0.5);
-  const spriteTop = Math.round(pt.y + hh - drawH + 5 * scale);
-  const badgeHalfW = 13 * scale;
-  const badgeTop = pt.y + hh - drawH - 9 * scale;
-  const pad = Math.max(4, Math.round(5 * scale));
+  const refSize = getBiusReferenceTileSize();
+  const charScale = tileW / refSize.w;
+
+  const designKey = resolveCivilianDesignKey(civ.label, idx);
+  const pose = resolveCivilianPose(facing, isWalking, stepPhase);
+  const frameKey = `${designKey}.${pose.frameSuffix}`;
+  const atlasFrame = getBiusFrame('civilians', frameKey);
+  const usesAtlas = Boolean(atlasFrame && getBiusSheetImage('civilians'));
+
+  const bob = reducedMotion
+    ? 0
+    : isWalking
+      ? Math.abs(Math.sin(animTime * 12 + idx)) * (usesAtlas ? 1.5 : 3.0) * scale
+      : usesAtlas
+        ? 0
+        : Math.abs(Math.sin(animTime * 4.5 + idx)) * 2 * scale;
+
+  const anchorX = pt.x;
+  const anchorY = pt.y + hh - bob;
+
+  let contentBounds: ScreenBounds;
+  if (usesAtlas && atlasFrame) {
+    contentBounds = computeBiusFrameContentBounds(
+      atlasFrame,
+      anchorX,
+      anchorY,
+      charScale,
+      charScale,
+      pose.mirrorX
+    );
+  } else {
+    const drawW = Math.round(16 * 1.85 * scale);
+    const drawH = Math.round(14 * 1.85 * scale);
+    const spriteLeft = Math.round(pt.x - drawW * 0.5);
+    const spriteTop = Math.round(pt.y + hh - drawH + 5 * scale - bob);
+    contentBounds = {
+      left: spriteLeft,
+      top: spriteTop,
+      right: spriteLeft + drawW,
+      bottom: spriteTop + drawH,
+    };
+  }
+
+  const badgeTop = contentBounds.top - 12 * scale;
+
   return {
-    left: Math.min(spriteLeft, pt.x - badgeHalfW) - pad,
-    right: Math.max(spriteLeft + drawW, pt.x + badgeHalfW) + pad,
-    top: Math.min(spriteTop, badgeTop) - pad,
-    bottom: spriteTop + drawH + pad,
+    gx,
+    gy,
+    alpha,
+    safeBadge,
+    isWalking,
+    frameKey,
+    mirrorX: pose.mirrorX,
+    charScale,
+    anchorX,
+    anchorY,
+    bob,
+    usesAtlas,
+    contentBounds,
+    badgeTop,
   };
 }
 
 /**
+ * Exact screen bounding box of a visible civilian sprite (including its overhead W# badge)
+ * using the exact same projection and atlas visible content bounds as renderTacticalBoard.
+ */
+export function getCivilianSpriteBounds(
+  civ: TacticalCivilian,
+  m: TacticalBoardMetrics,
+  opts?: CivilianBoundsOptions
+): ScreenBounds {
+  const spec = resolveCivilianRenderSpec(civ, m, opts);
+  const { scale } = m;
+  const badgeHalfW = 13 * scale;
+  const pad = Math.max(4, Math.round(5 * scale));
+  return {
+    left: Math.min(spec.contentBounds.left, spec.anchorX - badgeHalfW) - pad,
+    right: Math.max(spec.contentBounds.right, spec.anchorX + badgeHalfW) + pad,
+    top: Math.min(spec.contentBounds.top, spec.badgeTop) - pad,
+    bottom: spec.contentBounds.bottom + pad,
+  };
+}
+
+export interface HitTestCivilianOptions {
+  activeCivilianWalks?: ActiveCivilianWalk[];
+  animTime?: number;
+  reducedMotion?: boolean;
+  skipAnim?: boolean;
+}
+
+/**
  * Resolve a canvas click/tap against visible civilian sprites (front-to-back depth order)
- * using the exact same tactical projection as renderTacticalBoard.
+ * using the exact same tactical projection and sprite bounds as renderTacticalBoard.
  */
 export function hitTestTacticalCivilian(
   sx: number,
   sy: number,
   canvasW: number,
   canvasH: number,
-  op: TacticalOperationState
+  op: TacticalOperationState,
+  opts?: HitTestCivilianOptions
 ): { x: number; y: number; civilianId: string } | null {
   const m = getTacticalBoardMetrics(canvasW, canvasH, op.width, op.height);
-  const living = op.civilians
-    .filter((c) => !c.evacuated && c.hp > 0)
-    .sort((a, b) => b.x + b.y - (a.x + a.y));
+  const walkByCivId = new Map<string, ActiveCivilianWalk>();
+  if (!opts?.reducedMotion && !opts?.skipAnim && opts?.activeCivilianWalks) {
+    for (const w of opts.activeCivilianWalks) {
+      walkByCivId.set(w.civilianId, w);
+    }
+  }
 
-  for (const civ of living) {
-    const b = getCivilianSpriteBounds(civ, m);
+  const candidates = op.civilians
+    .map((civ, idx) => {
+      const walk = walkByCivId.get(civ.id);
+      const spec = resolveCivilianRenderSpec(civ, m, {
+        idx,
+        activeWalk: walk,
+        animTime: opts?.animTime,
+        reducedMotion: opts?.reducedMotion,
+        skipAnim: opts?.skipAnim,
+      });
+      return { civ, idx, walk, spec };
+    })
+    .filter(({ civ }) => !civ.evacuated && civ.hp > 0)
+    .sort((a, b) => b.spec.gx + b.spec.gy - (a.spec.gx + a.spec.gy));
+
+  for (const { civ, idx, walk } of candidates) {
+    const b = getCivilianSpriteBounds(civ, m, {
+      idx,
+      activeWalk: walk,
+      animTime: opts?.animTime,
+      reducedMotion: opts?.reducedMotion,
+      skipAnim: opts?.skipAnim,
+    });
     if (sx >= b.left && sx <= b.right && sy >= b.top && sy <= b.bottom) {
       return { x: civ.x, y: civ.y, civilianId: civ.id };
     }
@@ -573,8 +852,139 @@ function drawCorrugatedBlueRoof(
   }
 }
 
+function isBuildingTerrain(terrain: TacticalTile['terrain']): boolean {
+  return (
+    terrain === 'clinic_roof' ||
+    terrain === 'hall_roof' ||
+    terrain === 'market_roof' ||
+    terrain === 'residential' ||
+    terrain === 'shophouse'
+  );
+}
+
+function getBuildingDamageState(tile: TacticalTile): 'intact' | 'damaged' | 'collapsed' {
+  if (tile.buildingMaxHp === undefined) return 'intact';
+  const hp = tile.buildingHp ?? 0;
+  if (hp <= 0) return 'collapsed';
+  if (hp < tile.buildingMaxHp) return 'damaged';
+  return 'intact';
+}
+
+function selectTerrainFrameKey(op: TacticalOperationState, tile: TacticalTile): string {
+  const manifest = getBiusArtManifest();
+  if (tile.terrain === 'longkang') return 'longkang';
+  // A cracked or broken bridge must still read as a bridge
+  if (tile.terrain === 'bridge') return 'bridge';
+  if (tile.terrain === 'stabiliser_pad') {
+    return tile.stabilised
+      ? (manifest?.usage?.terrain?.stabilised ?? 'stabiliser_active')
+      : 'stabiliser_pad';
+  }
+  if (tile.terrain === 'pickup_zone') return 'pickup_zone';
+  if (isBuildingTerrain(tile.terrain)) return 'walkway';
+  if (tile.terrain === 'walkway') {
+    if (tile.broken) return 'broken';
+    if (tile.cracked) return 'cracked';
+    return 'walkway';
+  }
+
+  // Asphalt road tiles (default terrain)
+  if (tile.broken) return 'broken';
+  if (tile.cracked) return 'cracked';
+  if (tile.lowGround) return 'low_ground';
+
+  const nTile = getTacticalTile(op, tile.x, tile.y - 1);
+  const sTile = getTacticalTile(op, tile.x, tile.y + 1);
+  const wTile = getTacticalTile(op, tile.x - 1, tile.y);
+  const eTile = getTacticalTile(op, tile.x + 1, tile.y);
+  const isRoadLike = (t: TacticalTile | null) =>
+    Boolean(t && (t.terrain === 'road' || t.terrain === 'bridge'));
+
+  const isCornerVerge =
+    (tile.x === 0 || tile.x === op.width - 1) && (tile.y === 0 || tile.y === op.height - 1);
+  if (isCornerVerge) return 'verge';
+
+  const isPerimeterAlley =
+    (tile.x === 0 || tile.x === op.width - 1) &&
+    (nTile?.terrain === 'shophouse' || sTile?.terrain === 'shophouse');
+  if (isPerimeterAlley) return 'service_lane';
+
+  // Lanes running along +Y into bridges across the longkang
+  const connectsBridgeY = nTile?.terrain === 'bridge' || sTile?.terrain === 'bridge';
+  if (connectsBridgeY) return 'road_lane_y';
+
+  const isBridgeCol = getTacticalTile(op, tile.x, 4)?.terrain === 'bridge';
+  const hasRoadLR = isRoadLike(wTile) && isRoadLike(eTile);
+  const hasRoadUD = isRoadLike(nTile) && isRoadLike(sTile);
+
+  // Main +X arterial lanes (north/south boulevards parallel to the longkang)
+  if ((tile.y === 3 || tile.y === 7) && hasRoadLR && !isBridgeCol) {
+    return 'road_lane_x';
+  }
+
+  // Secondary +Y avenues aligned with bridges
+  if (isBridgeCol && hasRoadUD && tile.y !== 0 && tile.y !== 3 && tile.y !== 7) {
+    return 'road_lane_y';
+  }
+
+  // Pedestrian zebra crossing stepping off the kaki lima walkway
+  if (
+    nTile?.terrain === 'walkway' &&
+    sTile?.terrain === 'road' &&
+    !isBridgeCol &&
+    (tile.x === 3 || tile.x === 5)
+  ) {
+    return 'crossing';
+  }
+
+  // Deterministic weathered road patches for urban variety
+  if ((tile.x * 7 + tile.y * 13) % 4 === 0) {
+    return 'road_patch';
+  }
+
+  return 'road';
+}
+
+function getTerrainBaseFillColor(tile: TacticalTile): string {
+  if (tile.terrain === 'longkang') return '#254F56';
+  if (tile.terrain === 'bridge') return '#7A8185';
+  if (tile.terrain === 'walkway' || isBuildingTerrain(tile.terrain)) return '#B8A994';
+  if (tile.terrain === 'stabiliser_pad') return tile.stabilised ? '#1D5E58' : '#3C4856';
+  if (tile.terrain === 'pickup_zone') return '#235A3B';
+  return '#596472';
+}
+
+function drawCompactTileChip(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  text: string,
+  bg: string,
+  fg: string,
+  scale: number,
+  border?: string
+): void {
+  ctx.save();
+  ctx.font = `bold ${Math.max(7, Math.round(7.4 * scale))}px monospace`;
+  const bw = Math.max(18 * scale, ctx.measureText(text).width + 6 * scale);
+  const bh = Math.max(8, 8.8 * scale);
+  ctx.fillStyle = bg;
+  ctx.fillRect(cx - bw * 0.5, cy - bh * 0.5, bw, bh);
+  if (border) {
+    ctx.strokeStyle = border;
+    ctx.lineWidth = 0.9;
+    ctx.strokeRect(cx - bw * 0.5, cy - bh * 0.5, bw, bh);
+  }
+  ctx.fillStyle = fg;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, cx, cy + 0.4);
+  ctx.restore();
+}
+
 function drawTileBase(
   ctx: CanvasRenderingContext2D,
+  op: TacticalOperationState,
   tile: TacticalTile,
   m: TacticalBoardMetrics,
   animTime: number
@@ -583,87 +993,129 @@ function drawTileBase(
   const { tileW, tileH, scale } = m;
   const hw = tileW * 0.5;
   const hh = tileH * 0.5;
+  const refSize = getBiusReferenceTileSize();
+  const boardScaleX = tileW / refSize.w;
+  const boardScaleY = tileH / refSize.h;
+  const terrainFrameKey = selectTerrainFrameKey(op, tile);
+  const hasTerrainAtlas = Boolean(
+    getBiusSheetImage('terrain') && getBiusFrame('terrain', terrainFrameKey)
+  );
 
-  // Base terrain tile
-  if (tile.terrain === 'longkang') {
-    // Recessed concrete storm drain channel
-    fillDiamond(ctx, pt.x, pt.y + 4 * scale, tileW, tileH, '#255D63', '#173E44', 1);
-    // Concrete lip edge
-    ctx.strokeStyle = '#8F9A9C';
-    ctx.lineWidth = 1.5;
+  if (hasTerrainAtlas) {
+    // Seamless base fill slightly wider than the tile diamond prevents hairline gaps
+    fillDiamond(ctx, pt.x, pt.y - 0.3, tileW + 0.8, tileH + 0.6, getTerrainBaseFillColor(tile));
+
+    // Clip terrain sprite to the exact projected isometric tile diamond
+    ctx.save();
     ctx.beginPath();
-    ctx.moveTo(pt.x - hw + 2, pt.y + hh);
-    ctx.lineTo(pt.x, pt.y + 2);
-    ctx.lineTo(pt.x + hw - 2, pt.y + hh);
-    ctx.stroke();
-    // Subtle water shimmer pixel dash
-    const shimmer = Math.sin(animTime * 2.5 + tile.x * 1.1) * 2;
-    ctx.strokeStyle = '#5CA8AE';
-    ctx.lineWidth = 1.2;
+    ctx.moveTo(pt.x, pt.y);
+    ctx.lineTo(pt.x + hw, pt.y + hh);
+    ctx.lineTo(pt.x, pt.y + tileH);
+    ctx.lineTo(pt.x - hw, pt.y + hh);
+    ctx.closePath();
+    ctx.clip();
+    drawBiusFrame(ctx, 'terrain', terrainFrameKey, pt.x, pt.y + hh, boardScaleX, boardScaleY);
+    ctx.restore();
+
+    // Subtle crisp tile border so tactical grid coordinates remain easy to scan
+    ctx.save();
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.18)';
+    ctx.lineWidth = 0.75;
     ctx.beginPath();
-    ctx.moveTo(pt.x - 6 * scale + shimmer, pt.y + hh + 3 * scale);
-    ctx.lineTo(pt.x + 5 * scale + shimmer, pt.y + hh + 3 * scale);
+    ctx.moveTo(pt.x, pt.y);
+    ctx.lineTo(pt.x + hw, pt.y + hh);
+    ctx.lineTo(pt.x, pt.y + tileH);
+    ctx.lineTo(pt.x - hw, pt.y + hh);
+    ctx.closePath();
     ctx.stroke();
-  } else if (tile.terrain === 'bridge') {
-    // Water peek underneath + elevated concrete bridge slab
-    fillDiamond(ctx, pt.x, pt.y + 3 * scale, tileW, tileH, '#255D63');
-    fillDiamond(ctx, pt.x, pt.y, tileW * 0.96, tileH * 0.96, '#C8C4B8', '#525B60', 1.2);
-    // Yellow/black kerb bollards
-    ctx.fillStyle = '#D97706';
-    ctx.fillRect(pt.x - hw * 0.55, pt.y + hh * 0.72, 3 * scale, 4 * scale);
-    ctx.fillRect(pt.x + hw * 0.45, pt.y + hh * 0.72, 3 * scale, 4 * scale);
-  } else if (tile.terrain === 'walkway') {
-    // Covered kaki lima warm terracotta-cream pavement
-    fillDiamond(ctx, pt.x, pt.y, tileW, tileH, '#DED3BE', '#A69A84', 1);
-    // Crisp tile seam cross
-    ctx.strokeStyle = 'rgba(130, 114, 92, 0.35)';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(pt.x - hw * 0.5, pt.y + hh * 0.5);
-    ctx.lineTo(pt.x + hw * 0.5, pt.y + hh * 1.5);
-    ctx.stroke();
-  } else if (tile.terrain === 'stabiliser_pad') {
-    fillDiamond(ctx, pt.x, pt.y, tileW, tileH, tile.stabilised ? '#1D5E58' : '#26446E', '#112540', 1.4);
-    fillDiamond(
-      ctx,
-      pt.x,
-      pt.y + 4 * scale,
-      tileW * 0.7,
-      tileH * 0.7,
-      tile.stabilised ? '#34D399' : '#38BDF8',
-      '#0F2942',
-      1.1
-    );
-    ctx.fillStyle = '#0F172A';
-    ctx.font = `bold ${Math.max(8, Math.round(9 * scale))}px monospace`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(tile.stabilised ? 'OK' : 'STAB', pt.x, pt.y + hh);
-  } else if (tile.terrain === 'pickup_zone') {
-    fillDiamond(ctx, pt.x, pt.y, tileW, tileH, '#1E5B4C', '#0F382E', 1.4);
-    fillDiamond(ctx, pt.x, pt.y + 4 * scale, tileW * 0.74, tileH * 0.74, '#F59E0B', '#78350F', 1.2);
-    ctx.fillStyle = '#141B22';
-    ctx.font = `bold ${Math.max(8, Math.round(9 * scale))}px monospace`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('EVAC', pt.x, pt.y + hh);
+    ctx.restore();
+
+    // Compact pad / pickup badges tucked cleanly near the south rim of the diamond
+    if (tile.terrain === 'stabiliser_pad') {
+      drawCompactTileChip(
+        ctx,
+        pt.x,
+        pt.y + hh + 10 * scale,
+        tile.stabilised ? 'OK' : 'STAB',
+        tile.stabilised ? 'rgba(6, 78, 59, 0.92)' : 'rgba(15, 23, 42, 0.88)',
+        tile.stabilised ? '#6EE7B7' : '#7DD3FC',
+        scale,
+        tile.stabilised ? '#34D399' : '#38BDF8'
+      );
+    }
   } else {
-    // Standard Bandar Kangar asphalt road
-    const shade = (tile.x + tile.y) % 2 === 0 ? '#6E7880' : '#667078';
-    fillDiamond(ctx, pt.x, pt.y, tileW, tileH, shade, '#4C555D', 1);
-    // Subtle dashed yellow lane mark on y=3 or y=5
-    if (tile.y === 3 || tile.y === 5 || tile.y === 7) {
-      ctx.strokeStyle = 'rgba(245, 208, 102, 0.45)';
-      ctx.lineWidth = 1.4;
+    // Existing procedural terrain fallback while terrain atlas loads or on asset error
+    if (tile.terrain === 'longkang') {
+      fillDiamond(ctx, pt.x, pt.y + 4 * scale, tileW, tileH, '#255D63', '#173E44', 1);
+      ctx.strokeStyle = '#8F9A9C';
+      ctx.lineWidth = 1.5;
       ctx.beginPath();
-      ctx.moveTo(pt.x - hw * 0.25, pt.y + hh * 0.87);
-      ctx.lineTo(pt.x + hw * 0.25, pt.y + hh * 1.13);
+      ctx.moveTo(pt.x - hw + 2, pt.y + hh);
+      ctx.lineTo(pt.x, pt.y + 2);
+      ctx.lineTo(pt.x + hw - 2, pt.y + hh);
       ctx.stroke();
+      const shimmer = Math.sin(animTime * 2.5 + tile.x * 1.1) * 2;
+      ctx.strokeStyle = '#5CA8AE';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(pt.x - 6 * scale + shimmer, pt.y + hh + 3 * scale);
+      ctx.lineTo(pt.x + 5 * scale + shimmer, pt.y + hh + 3 * scale);
+      ctx.stroke();
+    } else if (tile.terrain === 'bridge') {
+      fillDiamond(ctx, pt.x, pt.y + 3 * scale, tileW, tileH, '#255D63');
+      fillDiamond(ctx, pt.x, pt.y, tileW * 0.96, tileH * 0.96, '#C8C4B8', '#525B60', 1.2);
+      ctx.fillStyle = '#D97706';
+      ctx.fillRect(pt.x - hw * 0.55, pt.y + hh * 0.72, 3 * scale, 4 * scale);
+      ctx.fillRect(pt.x + hw * 0.45, pt.y + hh * 0.72, 3 * scale, 4 * scale);
+    } else if (tile.terrain === 'walkway') {
+      fillDiamond(ctx, pt.x, pt.y, tileW, tileH, '#DED3BE', '#A69A84', 1);
+      ctx.strokeStyle = 'rgba(130, 114, 92, 0.35)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(pt.x - hw * 0.5, pt.y + hh * 0.5);
+      ctx.lineTo(pt.x + hw * 0.5, pt.y + hh * 1.5);
+      ctx.stroke();
+    } else if (tile.terrain === 'stabiliser_pad') {
+      fillDiamond(ctx, pt.x, pt.y, tileW, tileH, tile.stabilised ? '#1D5E58' : '#26446E', '#112540', 1.4);
+      fillDiamond(
+        ctx,
+        pt.x,
+        pt.y + 4 * scale,
+        tileW * 0.7,
+        tileH * 0.7,
+        tile.stabilised ? '#34D399' : '#38BDF8',
+        '#0F2942',
+        1.1
+      );
+      ctx.fillStyle = '#0F172A';
+      ctx.font = `bold ${Math.max(8, Math.round(9 * scale))}px monospace`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(tile.stabilised ? 'OK' : 'STAB', pt.x, pt.y + hh);
+    } else if (tile.terrain === 'pickup_zone') {
+      fillDiamond(ctx, pt.x, pt.y, tileW, tileH, '#1E5B4C', '#0F382E', 1.4);
+      fillDiamond(ctx, pt.x, pt.y + 4 * scale, tileW * 0.74, tileH * 0.74, '#F59E0B', '#78350F', 1.2);
+      ctx.fillStyle = '#141B22';
+      ctx.font = `bold ${Math.max(8, Math.round(9 * scale))}px monospace`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('EVAC', pt.x, pt.y + hh);
+    } else {
+      const shade = (tile.x + tile.y) % 2 === 0 ? '#6E7880' : '#667078';
+      fillDiamond(ctx, pt.x, pt.y, tileW, tileH, shade, '#4C555D', 1);
+      if (tile.y === 3 || tile.y === 5 || tile.y === 7) {
+        ctx.strokeStyle = 'rgba(245, 208, 102, 0.45)';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.moveTo(pt.x - hw * 0.25, pt.y + hh * 0.87);
+        ctx.lineTo(pt.x + hw * 0.25, pt.y + hh * 1.13);
+        ctx.stroke();
+      }
     }
   }
 
-  // Low-ground basin rim (Pneumonia)
-  if (tile.lowGround && !tile.flooded) {
+  // Low-ground basin subtle cue when not flooded
+  if (tile.lowGround && !tile.flooded && (!hasTerrainAtlas || tile.terrain !== 'road')) {
     ctx.save();
     ctx.strokeStyle = '#38BDF8';
     ctx.lineWidth = 1.2;
@@ -672,78 +1124,119 @@ function drawTileBase(
     ctx.restore();
   }
 
-  // Flooded low-ground tile (Pneumonia)
+  // Flat ground effect: Flooded low-ground tile (Pneumonia)
   if (tile.flooded) {
-    ctx.save();
-    fillDiamond(ctx, pt.x, pt.y + 1, tileW * 0.94, tileH * 0.94, 'rgba(14, 165, 233, 0.52)', '#0284C7', 1.4);
-    const wave = Math.sin(animTime * 4 + tile.x) * 3 * scale;
-    ctx.strokeStyle = '#BAE6FD';
-    ctx.lineWidth = 1.4;
-    ctx.beginPath();
-    ctx.moveTo(pt.x - 9 * scale + wave, pt.y + hh);
-    ctx.lineTo(pt.x + 9 * scale + wave, pt.y + hh);
-    ctx.stroke();
-    ctx.fillStyle = '#0C4A6E';
-    ctx.fillRect(pt.x - 10 * scale, pt.y + hh - 10 * scale, 20 * scale, 9 * scale);
-    ctx.fillStyle = '#E0F2FE';
-    ctx.font = `bold ${Math.max(7, Math.round(7.5 * scale))}px monospace`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('BJR', pt.x, pt.y + hh - 5.5 * scale);
-    ctx.restore();
+    const floodKey = resolveTilePropKey('flooded') ?? 'flooded';
+    const drewFlood = drawBiusFrame(
+      ctx,
+      'props',
+      floodKey,
+      pt.x,
+      pt.y + hh,
+      boardScaleX,
+      boardScaleY
+    );
+    if (!drewFlood) {
+      ctx.save();
+      fillDiamond(ctx, pt.x, pt.y + 1, tileW * 0.94, tileH * 0.94, 'rgba(14, 165, 233, 0.52)', '#0284C7', 1.4);
+      const wave = Math.sin(animTime * 4 + tile.x) * 3 * scale;
+      ctx.strokeStyle = '#BAE6FD';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(pt.x - 9 * scale + wave, pt.y + hh);
+      ctx.lineTo(pt.x + 9 * scale + wave, pt.y + hh);
+      ctx.stroke();
+      ctx.restore();
+    }
+    drawCompactTileChip(
+      ctx,
+      pt.x,
+      pt.y + hh + 9 * scale,
+      'BJR',
+      'rgba(12, 74, 110, 0.92)',
+      '#E0F2FE',
+      scale,
+      '#38BDF8'
+    );
   }
 
-  // Cracked / Broken road tiles (Osteoarthritis)
+  // Cracked / Broken road & bridge state overlays
   if (tile.cracked) {
-    ctx.save();
-    ctx.strokeStyle = '#1C1917';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(pt.x - 11 * scale, pt.y + hh - 2 * scale);
-    ctx.lineTo(pt.x - 2 * scale, pt.y + hh + 3 * scale);
-    ctx.lineTo(pt.x + 5 * scale, pt.y + hh - 3 * scale);
-    ctx.lineTo(pt.x + 12 * scale, pt.y + hh + 2 * scale);
-    ctx.stroke();
-    ctx.fillStyle = '#78350F';
-    ctx.fillRect(pt.x - 10 * scale, pt.y + hh + 4 * scale, 20 * scale, 8 * scale);
-    ctx.fillStyle = '#FEF3C7';
-    ctx.font = `bold ${Math.max(7, Math.round(7 * scale))}px monospace`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('RTK', pt.x, pt.y + hh + 8 * scale);
-    ctx.restore();
+    // Keep bridge clearly readable as a bridge by overlaying fracture lines on top of the bridge deck
+    if (!hasTerrainAtlas || tile.terrain === 'bridge') {
+      ctx.save();
+      ctx.strokeStyle = '#1C1917';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(pt.x - 11 * scale, pt.y + hh - 2 * scale);
+      ctx.lineTo(pt.x - 2 * scale, pt.y + hh + 3 * scale);
+      ctx.lineTo(pt.x + 5 * scale, pt.y + hh - 3 * scale);
+      ctx.lineTo(pt.x + 12 * scale, pt.y + hh + 2 * scale);
+      ctx.stroke();
+      ctx.restore();
+    }
+    drawCompactTileChip(
+      ctx,
+      pt.x,
+      pt.y + hh + 9 * scale,
+      'RTK',
+      'rgba(120, 53, 15, 0.92)',
+      '#FEF3C7',
+      scale,
+      '#F59E0B'
+    );
   } else if (tile.broken) {
-    ctx.save();
-    fillDiamond(ctx, pt.x, pt.y + 3 * scale, tileW * 0.86, tileH * 0.86, '#0F172A', '#475569', 1.6);
-    ctx.fillStyle = '#991B1B';
-    ctx.fillRect(pt.x - 10 * scale, pt.y + hh - 4 * scale, 20 * scale, 9 * scale);
-    ctx.fillStyle = '#FEE2E2';
-    ctx.font = `bold ${Math.max(7, Math.round(7.5 * scale))}px monospace`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('PCH', pt.x, pt.y + hh + 0.5 * scale);
-    ctx.restore();
+    if (!hasTerrainAtlas || tile.terrain === 'bridge') {
+      ctx.save();
+      fillDiamond(ctx, pt.x, pt.y + 4 * scale, tileW * 0.62, tileH * 0.62, '#0F172A', '#475569', 1.5);
+      ctx.restore();
+    }
+    drawCompactTileChip(
+      ctx,
+      pt.x,
+      pt.y + hh + 9 * scale,
+      'PCH',
+      'rgba(153, 27, 27, 0.94)',
+      '#FEE2E2',
+      scale,
+      '#F87171'
+    );
   }
 
-  // Corrosive acid puddle (GERD)
+  // Flat ground effect: Corrosive acid puddle (GERD)
   if ((tile.acidTurns ?? 0) > 0) {
-    ctx.save();
-    fillDiamond(ctx, pt.x, pt.y + 2, tileW * 0.84, tileH * 0.84, 'rgba(163, 230, 53, 0.45)', '#65A30D', 1.5);
-    ctx.fillStyle = '#365314';
-    ctx.fillRect(pt.x - 13 * scale, pt.y + hh - 4 * scale, 26 * scale, 9 * scale);
-    ctx.fillStyle = '#ECFCCB';
-    ctx.font = `bold ${Math.max(7, Math.round(7.2 * scale))}px monospace`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(`ASD·${tile.acidTurns}`, pt.x, pt.y + hh + 0.5 * scale);
-    ctx.restore();
+    const acidKey = resolveTilePropKey('acidTurns') ?? 'acid';
+    const drewAcid = drawBiusFrame(
+      ctx,
+      'props',
+      acidKey,
+      pt.x,
+      pt.y + hh,
+      boardScaleX,
+      boardScaleY
+    );
+    if (!drewAcid) {
+      ctx.save();
+      fillDiamond(ctx, pt.x, pt.y + 2, tileW * 0.84, tileH * 0.84, 'rgba(163, 230, 53, 0.45)', '#65A30D', 1.5);
+      ctx.restore();
+    }
+    drawCompactTileChip(
+      ctx,
+      pt.x,
+      pt.y + hh + 9 * scale,
+      `ASD·${tile.acidTurns}`,
+      'rgba(54, 83, 20, 0.92)',
+      '#ECFCCB',
+      scale,
+      '#A3E635'
+    );
   }
 
-  // Echo corridor marker (Tuberculosis)
+  // Echo corridor marker (Tuberculosis) — retained game-drawn overlay
   if (tile.echoChain) {
     ctx.save();
-    ctx.strokeStyle = 'rgba(244, 114, 182, 0.55)';
-    ctx.lineWidth = 1.4;
+    ctx.strokeStyle = 'rgba(244, 114, 182, 0.68)';
+    ctx.lineWidth = 1.6;
     ctx.setLineDash([2, 3]);
     ctx.beginPath();
     ctx.moveTo(pt.x - hw * 0.6, pt.y + hh);
@@ -752,11 +1245,11 @@ function drawTileBase(
     ctx.restore();
   }
 
-  // Coordinated corridor stripes (Clerk Koordinasi)
+  // Coordinated corridor stripes (Clerk Koordinasi) — retained game-drawn overlay
   if (tile.coordinated) {
     ctx.save();
     ctx.strokeStyle = '#10B981';
-    ctx.lineWidth = 1.8;
+    ctx.lineWidth = 1.9;
     ctx.setLineDash([4, 3]);
     ctx.beginPath();
     ctx.moveTo(pt.x, pt.y + 3);
@@ -773,89 +1266,136 @@ function drawTileStructure(
   ctx: CanvasRenderingContext2D,
   tile: TacticalTile,
   m: TacticalBoardMetrics,
-  animTime: number
+  animTime: number,
+  reducedMotion: boolean,
+  buildingBoundsMap?: Map<string, ScreenBounds>
 ): void {
   const pt = tacticalGridToScreen(tile.x, tile.y, m);
   const { tileW, tileH, scale } = m;
   const hh = tileH * 0.5;
-  const damaged = tile.buildingMaxHp !== undefined && (tile.buildingHp ?? 0) <= 0;
+  const refSize = getBiusReferenceTileSize();
+  const boardScaleX = tileW / refSize.w;
+  const boardScaleY = tileH / refSize.h;
+  const collapsed = tile.buildingMaxHp !== undefined && (tile.buildingHp ?? 0) <= 0;
 
-  if (tile.terrain === 'clinic_roof') {
-    drawCorrugatedBlueRoof(
+  let buildingBounds: ScreenBounds | null = null;
+
+  if (isBuildingTerrain(tile.terrain)) {
+    const damageState = getBuildingDamageState(tile);
+    const frameKey = `${tile.terrain}.${damageState}`;
+    buildingBounds = drawBiusFrame(
       ctx,
+      'buildings',
+      frameKey,
       pt.x,
-      pt.y,
-      tileW,
-      tileH,
-      20 * scale,
-      '#A8C5BF', // Faded clinic teal left wall
-      '#84A9A2', // Faded clinic teal right wall
-      '#1D4E9E', // Iconic Cobalt Blue roof!
-      '#4B80D6',
-      damaged,
-      true
+      pt.y + hh,
+      boardScaleX,
+      boardScaleY
     );
-  } else if (tile.terrain === 'hall_roof') {
-    drawCorrugatedBlueRoof(
+
+    if (!buildingBounds) {
+      // Procedural building fallback while buildings atlas loads or on asset error
+      if (tile.terrain === 'clinic_roof') {
+        drawCorrugatedBlueRoof(
+          ctx,
+          pt.x,
+          pt.y,
+          tileW,
+          tileH,
+          20 * scale,
+          '#A8C5BF',
+          '#84A9A2',
+          '#1D4E9E',
+          '#4B80D6',
+          collapsed,
+          true
+        );
+      } else if (tile.terrain === 'hall_roof') {
+        drawCorrugatedBlueRoof(
+          ctx,
+          pt.x,
+          pt.y,
+          tileW,
+          tileH,
+          18 * scale,
+          '#DDD6C6',
+          '#C2B9A5',
+          '#2358A8',
+          '#588DE0',
+          collapsed,
+          false
+        );
+      } else if (tile.terrain === 'market_roof') {
+        drawCorrugatedBlueRoof(
+          ctx,
+          pt.x,
+          pt.y,
+          tileW,
+          tileH,
+          16 * scale,
+          '#E6CCA8',
+          '#C9AC84',
+          '#1A6B78',
+          '#3997A6',
+          collapsed,
+          false
+        );
+      } else if (tile.terrain === 'residential') {
+        drawCorrugatedBlueRoof(
+          ctx,
+          pt.x,
+          pt.y,
+          tileW,
+          tileH,
+          15 * scale,
+          '#E8DFD0',
+          '#CEC2AF',
+          '#A84A32',
+          '#CE6B51',
+          collapsed,
+          false
+        );
+      } else if (tile.terrain === 'shophouse') {
+        drawElevatedBox(
+          ctx,
+          pt.x,
+          pt.y,
+          tileW * 0.9,
+          tileH * 0.9,
+          22 * scale,
+          '#B85D43',
+          '#E8DCC5',
+          '#CFC0A6',
+          '#2B2622'
+        );
+      }
+      buildingBounds = {
+        left: pt.x - tileW * 0.47,
+        right: pt.x + tileW * 0.47,
+        top: pt.y - 20 * scale,
+        bottom: pt.y + tileH,
+      };
+    }
+
+    if (buildingBoundsMap && buildingBounds) {
+      buildingBoundsMap.set(tileKey(tile.x, tile.y), buildingBounds);
+    }
+  }
+
+  // Pickup zone beacon prop (rendered behind standing actors in depth order)
+  if (tile.terrain === 'pickup_zone') {
+    drawBiusFrame(
       ctx,
+      'props',
+      'pickup_beacon',
       pt.x,
-      pt.y,
-      tileW,
-      tileH,
-      18 * scale,
-      '#DDD6C6',
-      '#C2B9A5',
-      '#2358A8',
-      '#588DE0',
-      damaged,
-      false
-    );
-  } else if (tile.terrain === 'market_roof') {
-    drawCorrugatedBlueRoof(
-      ctx,
-      pt.x,
-      pt.y,
-      tileW,
-      tileH,
-      16 * scale,
-      '#E6CCA8',
-      '#C9AC84',
-      '#1A6B78',
-      '#3997A6',
-      damaged,
-      false
-    );
-  } else if (tile.terrain === 'residential') {
-    drawCorrugatedBlueRoof(
-      ctx,
-      pt.x,
-      pt.y,
-      tileW,
-      tileH,
-      15 * scale,
-      '#E8DFD0',
-      '#CEC2AF',
-      '#A84A32', // Perlis terracotta residential roof
-      '#CE6B51',
-      damaged,
-      false
-    );
-  } else if (tile.terrain === 'shophouse') {
-    drawElevatedBox(
-      ctx,
-      pt.x,
-      pt.y,
-      tileW * 0.9,
-      tileH * 0.9,
-      22 * scale,
-      '#B85D43',
-      '#E8DCC5',
-      '#CFC0A6',
-      '#2B2622'
+      pt.y + hh - 3 * scale,
+      boardScaleX * 0.84,
+      boardScaleY * 0.84
     );
   }
 
-  // Building HP Pip Bar (high contrast, non-color-only filled vs hollow squares)
+  // Building HP Pip Bar positioned from the building sprite's visible content bounds
   if (tile.buildingMaxHp && tile.buildingMaxHp > 0) {
     const hp = tile.buildingHp ?? 0;
     const maxHp = tile.buildingMaxHp;
@@ -863,7 +1403,9 @@ function drawTileStructure(
     const gap = Math.round(2 * scale);
     const totalW = maxHp * pipW + (maxHp - 1) * gap;
     const startX = pt.x - totalW * 0.5;
-    const barY = pt.y - 25 * scale;
+    const barY = buildingBounds
+      ? Math.round(buildingBounds.top - pipW - 4 * scale)
+      : pt.y - 25 * scale;
     ctx.fillStyle = '#111827';
     ctx.fillRect(startX - 2, barY - 2, totalW + 4, pipW + 4);
     for (let i = 0; i < maxHp; i++) {
@@ -879,209 +1421,208 @@ function drawTileStructure(
 
   // Temporary Barrier (General Worker Baiki Laluan)
   if (tile.barrierHp > 0) {
-    drawElevatedBox(
-      ctx,
-      pt.x,
-      pt.y + 1 * scale,
-      tileW * 0.72,
-      tileH * 0.72,
-      10 * scale,
-      '#EAB308',
-      '#475569',
-      '#334155',
-      '#0F172A'
-    );
-    ctx.fillStyle = '#0F172A';
-    ctx.font = `bold ${Math.max(8, Math.round(8.5 * scale))}px monospace`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(`▥${tile.barrierHp}`, pt.x, pt.y + hh - 9 * scale);
+    const propKey = resolveTilePropKey('barrierHp') ?? 'barrier';
+    const b = drawBiusFrame(ctx, 'props', propKey, pt.x, pt.y + hh, boardScaleX, boardScaleY);
+    if (!b) {
+      drawElevatedBox(
+        ctx,
+        pt.x,
+        pt.y + 1 * scale,
+        tileW * 0.72,
+        tileH * 0.72,
+        10 * scale,
+        '#EAB308',
+        '#475569',
+        '#334155',
+        '#0F172A'
+      );
+    }
+    const chipY = b ? b.top - 5 * scale : pt.y + hh - 9 * scale;
+    drawCompactTileChip(ctx, pt.x, chipY, `▥${tile.barrierHp}`, '#0F172A', '#FDE047', scale, '#EAB308');
   }
 
   // Debris rubble
   if (tile.debris) {
-    ctx.save();
-    ctx.fillStyle = '#57534E';
-    ctx.strokeStyle = '#1C1917';
-    ctx.lineWidth = 1.2;
-    ctx.fillRect(pt.x - 10 * scale, pt.y + hh - 5 * scale, 9 * scale, 6 * scale);
-    ctx.strokeRect(pt.x - 10 * scale, pt.y + hh - 5 * scale, 9 * scale, 6 * scale);
-    ctx.fillStyle = '#78716C';
-    ctx.fillRect(pt.x - 2 * scale, pt.y + hh - 8 * scale, 10 * scale, 7 * scale);
-    ctx.strokeRect(pt.x - 2 * scale, pt.y + hh - 8 * scale, 10 * scale, 7 * scale);
-    ctx.fillStyle = '#F59E0B';
-    ctx.fillRect(pt.x - 6 * scale, pt.y + hh + 1 * scale, 12 * scale, 2.5 * scale);
-    ctx.restore();
+    const propKey = resolveTilePropKey('debris') ?? 'debris';
+    const b = drawBiusFrame(ctx, 'props', propKey, pt.x, pt.y + hh, boardScaleX, boardScaleY);
+    if (!b) {
+      ctx.save();
+      ctx.fillStyle = '#57534E';
+      ctx.strokeStyle = '#1C1917';
+      ctx.lineWidth = 1.2;
+      ctx.fillRect(pt.x - 10 * scale, pt.y + hh - 5 * scale, 9 * scale, 6 * scale);
+      ctx.strokeRect(pt.x - 10 * scale, pt.y + hh - 5 * scale, 9 * scale, 6 * scale);
+      ctx.fillStyle = '#78716C';
+      ctx.fillRect(pt.x - 2 * scale, pt.y + hh - 8 * scale, 10 * scale, 7 * scale);
+      ctx.strokeRect(pt.x - 2 * scale, pt.y + hh - 8 * scale, 10 * scale, 7 * scale);
+      ctx.fillStyle = '#F59E0B';
+      ctx.fillRect(pt.x - 6 * scale, pt.y + hh + 1 * scale, 12 * scale, 2.5 * scale);
+      ctx.restore();
+    }
   }
 
   // Fictional Swarm Marker (CD Dengue hazard)
   if (tile.swarm) {
-    ctx.save();
-    const bob = Math.sin(animTime * 5 + tile.x * 2 + tile.y) * 2 * scale;
-    // Bio-hazard dashed ring
-    ctx.strokeStyle = '#DC2626';
-    ctx.lineWidth = 1.6;
-    ctx.setLineDash([3, 2]);
-    ctx.beginPath();
-    ctx.ellipse(pt.x, pt.y + hh, 15 * scale, 7.5 * scale, 0, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.setLineDash([]);
-    // Pixel buzzing dots
-    const offsets = [
-      [-8, -7],
-      [6, -9],
-      [-2, -13],
-      [9, -3],
-      [-9, -1],
-    ];
-    for (let i = 0; i < offsets.length; i++) {
-      const ox = offsets[i][0] * scale + Math.cos(animTime * 6 + i * 1.7) * 2.5 * scale;
-      const oy = offsets[i][1] * scale + bob;
-      ctx.fillStyle = '#111827';
-      ctx.fillRect(Math.round(pt.x + ox), Math.round(pt.y + hh + oy), 3, 2);
-      ctx.fillStyle = '#EF4444';
-      ctx.fillRect(Math.round(pt.x + ox + 1), Math.round(pt.y + hh + oy - 1), 2, 1);
+    const bob = reducedMotion ? 0 : Math.sin(animTime * 5 + tile.x * 2 + tile.y) * 1.8 * scale;
+    const propKey = resolveTilePropKey('swarm') ?? 'swarm';
+    const b = drawBiusFrame(ctx, 'props', propKey, pt.x, pt.y + hh + bob, boardScaleX, boardScaleY);
+    if (!b) {
+      ctx.save();
+      ctx.strokeStyle = '#DC2626';
+      ctx.lineWidth = 1.6;
+      ctx.setLineDash([3, 2]);
+      ctx.beginPath();
+      ctx.ellipse(pt.x, pt.y + hh, 15 * scale, 7.5 * scale, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      const offsets = [
+        [-8, -7],
+        [6, -9],
+        [-2, -13],
+        [9, -3],
+        [-9, -1],
+      ];
+      for (let i = 0; i < offsets.length; i++) {
+        const ox = offsets[i][0] * scale + Math.cos(animTime * 6 + i * 1.7) * 2.5 * scale;
+        const oy = offsets[i][1] * scale + bob;
+        ctx.fillStyle = '#111827';
+        ctx.fillRect(Math.round(pt.x + ox), Math.round(pt.y + hh + oy), 3, 2);
+        ctx.fillStyle = '#EF4444';
+        ctx.fillRect(Math.round(pt.x + ox + 1), Math.round(pt.y + hh + oy - 1), 2, 1);
+      }
+      ctx.restore();
     }
-    // Crisp non-color label chip
-    ctx.fillStyle = '#7F1D1D';
-    ctx.fillRect(pt.x - 10 * scale, pt.y + hh - 2 * scale, 20 * scale, 9 * scale);
-    ctx.fillStyle = '#FEF2F2';
-    ctx.font = `bold ${Math.max(7, Math.round(7.5 * scale))}px monospace`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('SWM', pt.x, pt.y + hh + 2.5 * scale);
-    ctx.restore();
+    const chipY = b ? b.bottom + 2 * scale : pt.y + hh + 2.5 * scale;
+    drawCompactTileChip(ctx, pt.x, chipY, 'SWM', 'rgba(127, 29, 29, 0.92)', '#FEF2F2', scale, '#F87171');
   }
 
   // Glucose Crystal Cache (Diabetes)
   if (tile.crystalCache) {
-    ctx.save();
-    drawElevatedBox(
-      ctx,
-      pt.x,
-      pt.y + 1 * scale,
-      tileW * 0.52,
-      tileH * 0.52,
-      14 * scale,
-      '#FB7185',
-      '#BE123C',
-      '#881337',
-      '#1F1016'
-    );
-    ctx.fillStyle = '#4C0519';
-    ctx.fillRect(pt.x - 11 * scale, pt.y + hh - 16 * scale, 22 * scale, 9 * scale);
-    ctx.fillStyle = '#FFE4E6';
-    ctx.font = `bold ${Math.max(7, Math.round(7.2 * scale))}px monospace`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('KRS', pt.x, pt.y + hh - 11.5 * scale);
-    ctx.restore();
+    const propKey = resolveTilePropKey('crystalCache') ?? 'crystal_cache';
+    const b = drawBiusFrame(ctx, 'props', propKey, pt.x, pt.y + hh, boardScaleX, boardScaleY);
+    if (!b) {
+      drawElevatedBox(
+        ctx,
+        pt.x,
+        pt.y + 1 * scale,
+        tileW * 0.52,
+        tileH * 0.52,
+        14 * scale,
+        '#FB7185',
+        '#BE123C',
+        '#881337',
+        '#1F1016'
+      );
+    }
+    const chipY = b ? b.top - 5 * scale : pt.y + hh - 11.5 * scale;
+    drawCompactTileChip(ctx, pt.x, chipY, 'KRS', 'rgba(76, 5, 25, 0.92)', '#FFE4E6', scale, '#FB7185');
   }
 
   // Gout Crystal Wall (Gout)
   if (tile.crystalWall) {
-    ctx.save();
-    drawElevatedBox(
-      ctx,
-      pt.x,
-      pt.y + 1 * scale,
-      tileW * 0.72,
-      tileH * 0.72,
-      16 * scale,
-      '#F87171',
-      '#B91C1C',
-      '#7F1D1D',
-      '#1A0E12'
-    );
-    ctx.fillStyle = '#450A0A';
-    ctx.fillRect(pt.x - 12 * scale, pt.y + hh - 18 * scale, 24 * scale, 9 * scale);
-    ctx.fillStyle = '#FEE2E2';
-    ctx.font = `bold ${Math.max(7, Math.round(7.2 * scale))}px monospace`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('GOUT', pt.x, pt.y + hh - 13.5 * scale);
-    ctx.restore();
+    const propKey = resolveTilePropKey('crystalWall') ?? 'crystal_wall';
+    const b = drawBiusFrame(ctx, 'props', propKey, pt.x, pt.y + hh, boardScaleX, boardScaleY);
+    if (!b) {
+      drawElevatedBox(
+        ctx,
+        pt.x,
+        pt.y + 1 * scale,
+        tileW * 0.72,
+        tileH * 0.72,
+        16 * scale,
+        '#F87171',
+        '#B91C1C',
+        '#7F1D1D',
+        '#1A0E12'
+      );
+    }
+    const chipY = b ? b.top - 5 * scale : pt.y + hh - 13.5 * scale;
+    drawCompactTileChip(ctx, pt.x, chipY, 'GOUT', 'rgba(69, 10, 10, 0.92)', '#FEE2E2', scale, '#F87171');
   }
 
   // CKD Tether Anchor (Chronic Kidney Disease)
   if (tile.tetherAnchor) {
-    ctx.save();
-    drawElevatedBox(
-      ctx,
-      pt.x,
-      pt.y + 1 * scale,
-      tileW * 0.48,
-      tileH * 0.48,
-      13 * scale,
-      '#FBBF24',
-      '#7C2D12',
-      '#451A03',
-      '#0F172A'
-    );
-    ctx.fillStyle = '#451A03';
-    ctx.fillRect(pt.x - 12 * scale, pt.y + hh - 16 * scale, 24 * scale, 9 * scale);
-    ctx.fillStyle = '#FEF3C7';
-    ctx.font = `bold ${Math.max(7, Math.round(7.2 * scale))}px monospace`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('TMB', pt.x, pt.y + hh - 11.5 * scale);
-    ctx.restore();
+    const propKey = resolveTilePropKey('tetherAnchor') ?? 'tether_anchor';
+    const b = drawBiusFrame(ctx, 'props', propKey, pt.x, pt.y + hh, boardScaleX, boardScaleY);
+    if (!b) {
+      drawElevatedBox(
+        ctx,
+        pt.x,
+        pt.y + 1 * scale,
+        tileW * 0.48,
+        tileH * 0.48,
+        13 * scale,
+        '#FBBF24',
+        '#7C2D12',
+        '#451A03',
+        '#0F172A'
+      );
+    }
+    const chipY = b ? b.top - 5 * scale : pt.y + hh - 11.5 * scale;
+    drawCompactTileChip(ctx, pt.x, chipY, 'TMB', 'rgba(69, 26, 3, 0.92)', '#FEF3C7', scale, '#FBBF24');
   }
 
   // Hyperlipidaemia Plaque Serpent Segment
   if (tile.serpentSegment) {
-    ctx.save();
-    drawElevatedBox(
-      ctx,
-      pt.x,
-      pt.y + 2 * scale,
-      tileW * 0.72,
-      tileH * 0.72,
-      11 * scale,
-      '#FACC15',
-      '#B45309',
-      '#78350F',
-      '#1C1917'
-    );
-    ctx.fillStyle = '#451A03';
-    ctx.fillRect(pt.x - 11 * scale, pt.y + hh - 12 * scale, 22 * scale, 8.5 * scale);
-    ctx.fillStyle = '#FEF9C3';
-    ctx.font = `bold ${Math.max(7, Math.round(7 * scale))}px monospace`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('PLAK', pt.x, pt.y + hh - 7.8 * scale);
-    ctx.restore();
+    const propKey = resolveTilePropKey('serpentSegment') ?? 'serpent_segment';
+    const b = drawBiusFrame(ctx, 'props', propKey, pt.x, pt.y + hh, boardScaleX, boardScaleY);
+    if (!b) {
+      drawElevatedBox(
+        ctx,
+        pt.x,
+        pt.y + 2 * scale,
+        tileW * 0.72,
+        tileH * 0.72,
+        11 * scale,
+        '#FACC15',
+        '#B45309',
+        '#78350F',
+        '#1C1917'
+      );
+    }
+    const chipY = b ? b.top - 5 * scale : pt.y + hh - 7.8 * scale;
+    drawCompactTileChip(ctx, pt.x, chipY, 'PLAK', 'rgba(69, 26, 3, 0.92)', '#FEF9C3', scale, '#FACC15');
   }
 
   // Asthma Smog Cloud Band
   if (tile.smog) {
-    ctx.save();
-    ctx.fillStyle = 'rgba(71, 85, 105, 0.56)';
-    ctx.beginPath();
-    ctx.ellipse(pt.x, pt.y + hh - 6 * scale, 18 * scale, 9 * scale, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#1E293B';
-    ctx.fillRect(pt.x - 10 * scale, pt.y + hh - 11 * scale, 20 * scale, 9 * scale);
-    ctx.fillStyle = '#E2E8F0';
-    ctx.font = `bold ${Math.max(7, Math.round(7.2 * scale))}px monospace`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('JRB', pt.x, pt.y + hh - 6.5 * scale);
-    ctx.restore();
+    const drift = reducedMotion ? 0 : Math.sin(animTime * 2.2 + tile.x) * 1.5 * scale;
+    const propKey = resolveTilePropKey('smog') ?? 'smog';
+    const b = drawBiusFrame(ctx, 'props', propKey, pt.x + drift, pt.y + hh, boardScaleX, boardScaleY);
+    if (!b) {
+      ctx.save();
+      ctx.fillStyle = 'rgba(71, 85, 105, 0.56)';
+      ctx.beginPath();
+      ctx.ellipse(pt.x, pt.y + hh - 6 * scale, 18 * scale, 9 * scale, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+    const chipY = b ? b.top - 3 * scale : pt.y + hh - 6.5 * scale;
+    drawCompactTileChip(ctx, pt.x, chipY, 'JRB', 'rgba(30, 41, 59, 0.92)', '#E2E8F0', scale, '#94A3B8');
   }
 
-  // BIUS Shield overlay (MO Perisai BIUS / Nurse / Clerk protection)
+  // BIUS Shield overlay aligned to protected roof or ground
   if (tile.shielded) {
-    ctx.save();
-    fillDiamond(ctx, pt.x, pt.y + 1, tileW * 0.88, tileH * 0.88, 'rgba(56, 189, 248, 0.22)', '#38BDF8', 2);
-    ctx.fillStyle = '#0369A1';
-    ctx.fillRect(pt.x - 9 * scale, pt.y + 2 * scale, 18 * scale, 10 * scale);
-    ctx.fillStyle = '#E0F2FE';
-    ctx.font = `bold ${Math.max(7, Math.round(8 * scale))}px monospace`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('SHD', pt.x, pt.y + 7 * scale);
-    ctx.restore();
+    const propKey = resolveTilePropKey('shielded') ?? 'shield';
+    const shieldAnchorY = buildingBounds
+      ? buildingBounds.top + (buildingBounds.bottom - buildingBounds.top) * 0.56
+      : pt.y + hh;
+    const b = drawBiusFrame(
+      ctx,
+      'props',
+      propKey,
+      pt.x,
+      shieldAnchorY,
+      boardScaleX,
+      boardScaleY
+    );
+    if (!b) {
+      ctx.save();
+      fillDiamond(ctx, pt.x, pt.y + 1, tileW * 0.88, tileH * 0.88, 'rgba(56, 189, 248, 0.22)', '#38BDF8', 2);
+      ctx.restore();
+    }
+    const shdY = b ? shieldAnchorY + 2 * scale : pt.y + 7 * scale;
+    drawCompactTileChip(ctx, pt.x, shdY, 'SHD', 'rgba(3, 105, 161, 0.94)', '#E0F2FE', scale, '#7DD3FC');
   }
 }
 
@@ -1135,7 +1676,7 @@ function drawDirectionArrowIso(
   ctx.restore();
 }
 
-function drawThreatOverlays(
+function drawThreatGroundLayer(
   ctx: CanvasRenderingContext2D,
   op: TacticalOperationState,
   forecast: TacticalForecast,
@@ -1153,7 +1694,6 @@ function drawThreatOverlays(
     const pt = tacticalGridToScreen(x, y, m);
 
     ctx.save();
-    // Clip to tile diamond for diagonal hazard stripes (non-color-only pattern!)
     ctx.beginPath();
     ctx.moveTo(pt.x, pt.y + 1);
     ctx.lineTo(pt.x + hw - 2, pt.y + hh);
@@ -1163,19 +1703,19 @@ function drawThreatOverlays(
 
     const isMitigated = info.blocked || info.shielded || (info.maxDamage === 0 && !info.spreadsSwarm);
     ctx.fillStyle = isMitigated
-      ? 'rgba(56, 189, 248, 0.16)'
+      ? 'rgba(56, 189, 248, 0.18)'
       : info.spreadsSwarm && info.maxDamage === 0
-        ? 'rgba(234, 179, 8, 0.25)'
-        : 'rgba(220, 38, 38, 0.26)';
+        ? 'rgba(234, 179, 8, 0.28)'
+        : 'rgba(220, 38, 38, 0.28)';
     ctx.fill();
     ctx.clip();
 
-    // Diagonal hatch lines
+    // Diagonal hatch lines (non-color-only threat signal)
     ctx.strokeStyle = isMitigated
-      ? 'rgba(125, 211, 252, 0.55)'
+      ? 'rgba(125, 211, 252, 0.58)'
       : info.spreadsSwarm && info.maxDamage === 0
-        ? 'rgba(250, 204, 21, 0.7)'
-        : 'rgba(248, 113, 113, 0.75)';
+        ? 'rgba(250, 204, 21, 0.72)'
+        : 'rgba(248, 113, 113, 0.78)';
     ctx.lineWidth = 1.6;
     const step = Math.max(6, Math.round(7 * scale));
     const phase = (animTime * 10) % step;
@@ -1200,13 +1740,58 @@ function drawThreatOverlays(
     ctx.closePath();
     ctx.stroke();
     ctx.restore();
+  }
+
+  // Explicitly mark tiles of the 2x2 Kaiju footprint with crisp dashed outlines
+  const kTiles = getKaijuOccupiedTiles(op);
+  for (const kt of kTiles) {
+    const pt = tacticalGridToScreen(kt.x, kt.y, m);
+    ctx.save();
+    fillDiamond(ctx, pt.x, pt.y + 1, tileW * 0.94, tileH * 0.94, 'rgba(239, 68, 68, 0.18)');
+    ctx.strokeStyle = '#F97316';
+    ctx.lineWidth = 2.2;
+    ctx.setLineDash([5, 3]);
+    ctx.beginPath();
+    ctx.moveTo(pt.x, pt.y + 1);
+    ctx.lineTo(pt.x + hw - 2, pt.y + hh);
+    ctx.lineTo(pt.x, pt.y + tileH - 1);
+    ctx.lineTo(pt.x - hw + 2, pt.y + hh);
+    ctx.closePath();
+    ctx.stroke();
+    ctx.restore();
+  }
+}
+
+/**
+ * Foreground pass for attack order/damage badges and directional push arrows so tall roofs
+ * or tile props never obscure critical tactical telegraphs.
+ */
+function drawThreatForegroundBadges(
+  ctx: CanvasRenderingContext2D,
+  op: TacticalOperationState,
+  forecast: TacticalForecast,
+  m: TacticalBoardMetrics,
+  buildingBoundsMap: Map<string, ScreenBounds>
+): void {
+  const { tileH, scale } = m;
+  const hh = tileH * 0.5;
+
+  for (const [key, info] of Object.entries(forecast.threatMap)) {
+    const [xs, ys] = key.split(',');
+    const x = Number(xs);
+    const y = Number(ys);
+    const pt = tacticalGridToScreen(x, y, m);
+    const tile = getTacticalTile(op, x, y);
+    const isMitigated = info.blocked || info.shielded || (info.maxDamage === 0 && !info.spreadsSwarm);
+    const bBounds = buildingBoundsMap.get(key);
 
     // Directional wave/push arrow
     if (info.pushDir) {
+      const arrowY = bBounds ? bBounds.bottom - 5 * scale : pt.y + hh + 3 * scale;
       drawDirectionArrowIso(
         ctx,
         pt.x,
-        pt.y + hh + 3 * scale,
+        arrowY,
         info.pushDir,
         scale,
         isMitigated ? '#7DD3FC' : '#FDE047'
@@ -1225,9 +1810,15 @@ function drawThreatOverlays(
     const bw = Math.max(30, badgeText.length * 5.6) * scale;
     const bh = 12 * scale;
     const bx = pt.x - bw * 0.5;
-    const by = pt.y + hh - 13 * scale;
+    // On building tiles, place cleanly over the lower front facade so HP pips above the roof stay clear
+    const by = bBounds
+      ? tile?.shielded
+        ? bBounds.bottom - bh - 12 * scale
+        : bBounds.bottom - bh - 5 * scale
+      : pt.y + hh - 13 * scale;
 
-    ctx.fillStyle = isMitigated ? '#0C4A6E' : '#7F1D1D';
+    ctx.save();
+    ctx.fillStyle = isMitigated ? 'rgba(12, 74, 110, 0.94)' : 'rgba(127, 29, 29, 0.94)';
     ctx.fillRect(bx, by, bw, bh);
     ctx.strokeStyle = isMitigated ? '#7DD3FC' : '#FCA5A5';
     ctx.lineWidth = 1;
@@ -1237,26 +1828,57 @@ function drawThreatOverlays(
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(badgeText, pt.x, by + bh * 0.52);
-  }
-
-  // Also explicitly mark tiles of the 2x2 Kaiju footprint with crisp corner brackets!
-  const kTiles = getKaijuOccupiedTiles(op);
-  for (const kt of kTiles) {
-    const pt = tacticalGridToScreen(kt.x, kt.y, m);
-    ctx.save();
-    fillDiamond(ctx, pt.x, pt.y + 1, tileW * 0.94, tileH * 0.94, 'rgba(239, 68, 68, 0.16)');
-    ctx.strokeStyle = '#F97316';
-    ctx.lineWidth = 2.2;
-    ctx.setLineDash([5, 3]);
-    ctx.beginPath();
-    ctx.moveTo(pt.x, pt.y + 1);
-    ctx.lineTo(pt.x + hw - 2, pt.y + hh);
-    ctx.lineTo(pt.x, pt.y + tileH - 1);
-    ctx.lineTo(pt.x - hw + 2, pt.y + hh);
-    ctx.closePath();
-    ctx.stroke();
     ctx.restore();
   }
+}
+
+function resolveStaffRenderState(
+  unit: TacticalUnit,
+  anim: ActiveStaffAnim | undefined,
+  defaultFacing: IsoFacing,
+  animTime: number,
+  reducedMotion: boolean,
+  skipAnim: boolean
+): { gx: number; gy: number; facing: IsoFacing; mode: 'idle' | 'walk' | 'action'; stepPhase: number } {
+  if (!reducedMotion && !skipAnim && anim) {
+    if (anim.kind === 'move' && anim.path.length >= 2) {
+      const steps = anim.path.length - 1;
+      const totalDur = steps * STAFF_STEP_DURATION_SEC;
+      const elapsed = Math.max(0, animTime - anim.startTime);
+      if (elapsed < totalDur) {
+        const segFloat = elapsed / STAFF_STEP_DURATION_SEC;
+        const segIdx = Math.min(steps - 1, Math.floor(segFloat));
+        const frac = segFloat - segIdx;
+        const a = anim.path[segIdx];
+        const b = anim.path[segIdx + 1];
+        return {
+          gx: a.x + (b.x - a.x) * frac,
+          gy: a.y + (b.y - a.y) * frac,
+          facing: deltaToIsoFacing(b.x - a.x, b.y - a.y, anim.facing),
+          mode: 'walk',
+          stepPhase: Math.floor(segFloat * 2) % 2,
+        };
+      }
+    } else if (anim.kind === 'action') {
+      const elapsed = Math.max(0, animTime - anim.startTime);
+      if (elapsed < STAFF_ACTION_DURATION_SEC) {
+        return {
+          gx: unit.x,
+          gy: unit.y,
+          facing: anim.facing,
+          mode: 'action',
+          stepPhase: 0,
+        };
+      }
+    }
+  }
+  return {
+    gx: unit.x,
+    gy: unit.y,
+    facing: defaultFacing,
+    mode: 'idle',
+    stepPhase: 0,
+  };
 }
 
 function drawTacticalUnit(
@@ -1265,13 +1887,30 @@ function drawTacticalUnit(
   m: TacticalBoardMetrics,
   selected: boolean,
   animTime: number,
-  reducedMotion: boolean
+  reducedMotion: boolean,
+  renderState: { gx: number; gy: number; facing: IsoFacing; mode: 'idle' | 'walk' | 'action'; stepPhase: number }
 ): void {
   if (unit.hp <= 0) return;
-  const pt = tacticalGridToScreen(unit.x, unit.y, m);
-  const { scale, tileH } = m;
+  const pt = tacticalGridToScreen(renderState.gx, renderState.gy, m);
+  const { scale, tileW, tileH } = m;
   const hh = tileH * 0.5;
-  const bob = reducedMotion ? 0 : Math.sin(animTime * 3.8 + unit.x + unit.y) * 1.2 * scale;
+  const refSize = getBiusReferenceTileSize();
+  // Staff body proportions use the horizontal tile scale on both axes
+  const charScale = tileW / refSize.w;
+
+  const roleKey = resolveStaffRoleKey(unit.role);
+  const pose = resolveStaffPose(renderState.facing, renderState.mode, renderState.stepPhase);
+  const frameKey = `${roleKey}.${pose.frameSuffix}`;
+  const hasAtlas = Boolean(getBiusSheetImage('staff') && getBiusFrame('staff', frameKey));
+
+  const bob =
+    reducedMotion || renderState.mode === 'action'
+      ? 0
+      : renderState.mode === 'walk'
+        ? Math.abs(Math.sin(animTime * 14 + unit.x)) * (hasAtlas ? 1.4 : 2.2) * scale
+        : hasAtlas
+          ? 0
+          : Math.sin(animTime * 3.8 + unit.x + unit.y) * 1.2 * scale;
 
   // Selection ring under feet
   if (selected) {
@@ -1279,7 +1918,7 @@ function drawTacticalUnit(
     ctx.strokeStyle = '#FDE047';
     ctx.lineWidth = 2.4;
     ctx.beginPath();
-    ctx.ellipse(pt.x, pt.y + hh + 2 * scale, 15 * scale, 7.5 * scale, 0, 0, Math.PI * 2);
+    ctx.ellipse(pt.x, pt.y + hh + 2 * scale, 16 * scale, 8 * scale, 0, 0, Math.PI * 2);
     ctx.stroke();
     ctx.restore();
   }
@@ -1290,33 +1929,50 @@ function drawTacticalUnit(
   ctx.ellipse(pt.x, pt.y + hh + 2 * scale, 11 * scale, 5 * scale, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  // Crisp pixel sprite
-  const sprite = getCachedSprite(`unit_${unit.role}`, UNIT_PIXEL_GRID, ROLE_PALETTES[unit.role]);
-  const drawW = Math.round(sprite.width * 1.95 * scale);
-  const drawH = Math.round(sprite.height * 1.95 * scale);
-  ctx.save();
-  ctx.imageSmoothingEnabled = false;
-  ctx.drawImage(
-    sprite,
-    Math.round(pt.x - drawW * 0.5),
-    Math.round(pt.y + hh - drawH + 5 * scale + bob),
-    drawW,
-    drawH
+  const bounds = drawBiusFrame(
+    ctx,
+    'staff',
+    frameKey,
+    pt.x,
+    pt.y + hh - bob,
+    charScale,
+    charScale,
+    pose.mirrorX
   );
-  ctx.restore();
+
+  let spriteTopY: number;
+  let spriteMidY: number;
+  if (bounds) {
+    spriteTopY = bounds.top;
+    spriteMidY = (bounds.top + bounds.bottom) * 0.5;
+  } else {
+    // Procedural unit fallback while staff atlas loads or on asset error
+    const sprite = getCachedSprite(`unit_${unit.role}`, UNIT_PIXEL_GRID, ROLE_PALETTES[unit.role]);
+    const drawW = Math.round(sprite.width * 1.95 * scale);
+    const drawH = Math.round(sprite.height * 1.95 * scale);
+    const sy = Math.round(pt.y + hh - drawH + 5 * scale + bob);
+    ctx.save();
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(sprite, Math.round(pt.x - drawW * 0.5), sy, drawW, drawH);
+    ctx.restore();
+    spriteTopY = sy;
+    spriteMidY = sy + drawH * 0.5;
+  }
 
   // Defensive charge ring (Pharmacist Bekalan Sokongan)
   if (unit.defensiveCharge) {
+    ctx.save();
     ctx.strokeStyle = '#38BDF8';
     ctx.lineWidth = 1.8;
     ctx.beginPath();
-    ctx.ellipse(pt.x, pt.y + hh - 16 * scale, 13 * scale, 16 * scale, 0, 0, Math.PI * 2);
+    ctx.ellipse(pt.x, spriteMidY, 14 * scale, 17 * scale, 0, 0, Math.PI * 2);
     ctx.stroke();
+    ctx.restore();
   }
 
-  // Compact HP pips + Action Ready dots above head
-  const topY = pt.y + hh - drawH - 4 * scale;
+  // Compact HP pips + Action Ready dots positioned from visible sprite top
   const pipW = Math.round(5 * scale);
+  const topY = Math.round(spriteTopY - pipW - 4 * scale);
   const totalHpW = unit.maxHp * (pipW + 2) - 2;
   const hpStartX = pt.x - totalHpW * 0.5;
   ctx.fillStyle = '#0F172A';
@@ -1326,12 +1982,15 @@ function drawTacticalUnit(
     ctx.fillRect(hpStartX + i * (pipW + 2), topY, pipW, pipW);
   }
 
-  // Move / Action pips (M = move ready, A = action ready)
+  // Move / Action pips (G = Gerak ready, T = Tindakan ready)
   const statusStr = `${unit.movedThisRound ? '·' : 'G'}${unit.actedThisRound ? '·' : 'T'}`;
-  ctx.fillStyle = unit.movedThisRound && unit.actedThisRound ? '#64748B' : '#FEF08A';
+  ctx.save();
+  ctx.fillStyle = unit.movedThisRound && unit.actedThisRound ? '#94A3B8' : '#FEF08A';
   ctx.font = `bold ${Math.max(8, Math.round(8.5 * scale))}px monospace`;
   ctx.textAlign = 'center';
+  ctx.textBaseline = 'alphabetic';
   ctx.fillText(statusStr, pt.x, topY - 4 * scale);
+  ctx.restore();
 }
 
 function drawTacticalCivilian(
@@ -1341,71 +2000,94 @@ function drawTacticalCivilian(
   m: TacticalBoardMetrics,
   animTime: number,
   reducedMotion: boolean,
-  overridePos?: { gx: number; gy: number; alpha: number; safeBadge?: boolean }
+  skipAnim: boolean,
+  activeWalk?: ActiveCivilianWalk,
+  idleFacing?: IsoFacing
 ): void {
-  if (!overridePos && (civ.evacuated || civ.hp <= 0)) return;
-  const gx = overridePos ? overridePos.gx : civ.x;
-  const gy = overridePos ? overridePos.gy : civ.y;
-  const alpha = overridePos ? overridePos.alpha : 1;
-  if (alpha <= 0.02) return;
+  const spec = resolveCivilianRenderSpec(civ, m, {
+    idx,
+    activeWalk,
+    animTime,
+    reducedMotion,
+    skipAnim,
+    idleFacing,
+  });
+  if (!activeWalk && (civ.evacuated || civ.hp <= 0)) return;
+  if (spec.alpha <= 0.02) return;
 
-  const pt = tacticalGridToScreen(gx, gy, m);
+  const pt = tacticalGridToScreen(spec.gx, spec.gy, m);
   const { scale, tileH } = m;
   const hh = tileH * 0.5;
-  const bob = reducedMotion
-    ? 0
-    : overridePos
-      ? Math.abs(Math.sin(animTime * 14 + idx)) * 3.2 * scale
-      : Math.abs(Math.sin(animTime * 4.5 + idx)) * 2 * scale;
 
   ctx.save();
-  ctx.globalAlpha = alpha;
+  ctx.globalAlpha = spec.alpha;
 
-  ctx.fillStyle = 'rgba(15, 23, 42, 0.35)';
+  // Ground shadow
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.36)';
   ctx.beginPath();
   ctx.ellipse(pt.x, pt.y + hh + 2 * scale, 9 * scale, 4 * scale, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  const sprite = getCachedSprite(
-    `civ_${idx % 4}`,
-    CIVILIAN_PIXEL_GRID,
-    CIVILIAN_PALETTES[idx % 4]
+  const drawnBounds = drawBiusFrame(
+    ctx,
+    'civilians',
+    spec.frameKey,
+    spec.anchorX,
+    spec.anchorY,
+    spec.charScale,
+    spec.charScale,
+    spec.mirrorX
   );
-  const drawW = Math.round(sprite.width * 1.85 * scale);
-  const drawH = Math.round(sprite.height * 1.85 * scale);
-  ctx.save();
-  ctx.imageSmoothingEnabled = false;
-  ctx.drawImage(
-    sprite,
-    Math.round(pt.x - drawW * 0.5),
-    Math.round(pt.y + hh - drawH + 5 * scale - bob),
-    drawW,
-    drawH
-  );
-  ctx.restore();
 
-  // Crisp "W1·2" or "SELAMAT!" rescue marker above head
-  const topY = pt.y + hh - drawH - 5 * scale;
-  if (overridePos?.safeBadge) {
-    const bw = 42 * scale;
+  if (!drawnBounds) {
+    // Procedural civilian fallback while civilians atlas loads or on asset error
+    const sprite = getCachedSprite(
+      `civ_${idx % 4}`,
+      CIVILIAN_PIXEL_GRID,
+      CIVILIAN_PALETTES[idx % 4]
+    );
+    const drawW = Math.round(sprite.width * 1.85 * scale);
+    const drawH = Math.round(sprite.height * 1.85 * scale);
+    ctx.save();
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(
+      sprite,
+      Math.round(pt.x - drawW * 0.5),
+      Math.round(pt.y + hh - drawH + 5 * scale - spec.bob),
+      drawW,
+      drawH
+    );
+    ctx.restore();
+  }
+
+  // Crisp "W1·2" or "SELAMAT!" rescue marker above visible sprite top
+  const badgeCenterY = spec.badgeTop + 5 * scale;
+  if (spec.safeBadge) {
+    const bw = 44 * scale;
+    const bh = 11 * scale;
     ctx.fillStyle = '#065F46';
-    ctx.fillRect(pt.x - bw * 0.5, topY - 5 * scale, bw, 11 * scale);
+    ctx.fillRect(pt.x - bw * 0.5, badgeCenterY - bh * 0.5, bw, bh);
     ctx.strokeStyle = '#34D399';
     ctx.lineWidth = 1;
-    ctx.strokeRect(pt.x - bw * 0.5, topY - 5 * scale, bw, 11 * scale);
+    ctx.strokeRect(pt.x - bw * 0.5, badgeCenterY - bh * 0.5, bw, bh);
     ctx.fillStyle = '#ECFDF5';
     ctx.font = `bold ${Math.max(7, Math.round(7.5 * scale))}px monospace`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('SELAMAT!', pt.x, topY + 0.5 * scale);
+    ctx.fillText('SELAMAT!', pt.x, badgeCenterY + 0.3);
   } else {
+    const bw = 26 * scale;
+    const bh = 10 * scale;
     ctx.fillStyle = '#B45309';
-    ctx.fillRect(pt.x - 13 * scale, topY - 4 * scale, 26 * scale, 10 * scale);
+    ctx.fillRect(pt.x - bw * 0.5, badgeCenterY - bh * 0.5, bw, bh);
+    ctx.strokeStyle = '#FCD34D';
+    ctx.lineWidth = 0.8;
+    ctx.strokeRect(pt.x - bw * 0.5, badgeCenterY - bh * 0.5, bw, bh);
     ctx.fillStyle = '#FEF3C7';
     ctx.font = `bold ${Math.max(7, Math.round(7.5 * scale))}px monospace`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(`W${idx + 1}·${civ.hp}`, pt.x, topY + 1 * scale);
+    ctx.fillText(`W${idx + 1}·${civ.hp}`, pt.x, badgeCenterY + 0.3);
   }
   ctx.restore();
 }
@@ -1570,6 +2252,78 @@ function drawTacticalKaiju(
 // Main Elevated Pixel-Art Tactical Board Renderer
 // ---------------------------------------------------------------------------
 
+function getDecorativeEdgePropKey(
+  op: TacticalOperationState,
+  tile: TacticalTile,
+  occupiedKeys: Set<string>,
+  routeKeys: Set<string>,
+  targetKeys: Set<string>,
+  threatKeys: Set<string>
+): string | null {
+  if (tile.terrain !== 'road' && tile.terrain !== 'walkway') return null;
+  if (
+    tile.debris ||
+    tile.barrierHp > 0 ||
+    tile.swarm ||
+    tile.flooded ||
+    tile.smog ||
+    tile.cracked ||
+    tile.broken ||
+    tile.lowGround ||
+    tile.crystalWall ||
+    tile.crystalCache ||
+    tile.tetherAnchor ||
+    tile.serpentSegment ||
+    (tile.acidTurns ?? 0) > 0 ||
+    tile.shielded ||
+    tile.coordinated ||
+    tile.echoChain
+  ) {
+    return null;
+  }
+
+  const k = tileKey(tile.x, tile.y);
+  if (occupiedKeys.has(k) || routeKeys.has(k) || targetKeys.has(k) || threatKeys.has(k)) {
+    return null;
+  }
+
+  // Sparing, deterministic Bandar Kangar perimeter props well clear of gameplay lanes
+  if (tile.x === 0 && tile.y === 0) return 'street_lamp';
+  if (tile.x === op.width - 1 && tile.y === 0) return 'utility_cabinet';
+  if (tile.x === 0 && tile.y === op.height - 1) return 'planter';
+  if (tile.x === op.width - 1 && tile.y === op.height - 1) return 'street_lamp';
+  if (
+    tile.x === 0 &&
+    tile.y === 2 &&
+    getTacticalTile(op, 1, 2)?.terrain === 'market_roof'
+  ) {
+    return 'market_crates';
+  }
+  return null;
+}
+
+function getLandmarkGroupBounds(
+  op: TacticalOperationState,
+  terrain: TacticalTile['terrain'],
+  buildingBoundsMap: Map<string, ScreenBounds>
+): ScreenBounds | null {
+  let merged: ScreenBounds | null = null;
+  for (const tile of op.tiles) {
+    if (tile.terrain !== terrain) continue;
+    const b = buildingBoundsMap.get(tileKey(tile.x, tile.y));
+    if (!b) continue;
+    if (!merged) {
+      merged = { ...b };
+    } else {
+      merged.left = Math.min(merged.left, b.left);
+      merged.right = Math.max(merged.right, b.right);
+      merged.top = Math.min(merged.top, b.top);
+      merged.bottom = Math.max(merged.bottom, b.bottom);
+    }
+  }
+  return merged;
+}
+
 export function renderTacticalBoard(
   ctx: CanvasRenderingContext2D,
   canvasW: number,
@@ -1579,25 +2333,30 @@ export function renderTacticalBoard(
 ): void {
   const m = getTacticalBoardMetrics(canvasW, canvasH, op.width, op.height);
   const { tileW, tileH, scale } = m;
-  const hw = tileW * 0.5;
   const hh = tileH * 0.5;
+  const refSize = getBiusReferenceTileSize();
+  const boardScaleX = tileW / refSize.w;
+  const boardScaleY = tileH / refSize.h;
+  const reducedMotion = Boolean(opts.reducedMotion);
+  const skipAnim = Boolean(opts.skipAnim);
 
-  // 1. Atmospheric Perlis dusk-slate tactical backdrop (makes the elevated Bandar Kangar block pop!)
-  const bg = ctx.createLinearGradient(0, 0, 0, canvasH);
-  bg.addColorStop(0, '#111E2D');
-  bg.addColorStop(0.55, '#192C40');
-  bg.addColorStop(1, '#101B27');
-  ctx.fillStyle = bg;
-  ctx.fillRect(0, 0, canvasW, canvasH);
+  // 1. Quiet Bandar Kangar dusk backdrop (cover fit), with procedural dusk fallback while loading
+  if (!drawBiusBackdrop(ctx, canvasW, canvasH)) {
+    const bg = ctx.createLinearGradient(0, 0, 0, canvasH);
+    bg.addColorStop(0, '#111E2D');
+    bg.addColorStop(0.55, '#192C40');
+    bg.addColorStop(1, '#101B27');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, canvasW, canvasH);
 
-  // Subtle architectural grid lines in backdrop
-  ctx.strokeStyle = 'rgba(148, 163, 184, 0.06)';
-  ctx.lineWidth = 1;
-  for (let gx = 0; gx < canvasW; gx += 40) {
-    ctx.beginPath();
-    ctx.moveTo(gx, 0);
-    ctx.lineTo(gx, canvasH);
-    ctx.stroke();
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.06)';
+    ctx.lineWidth = 1;
+    for (let gx = 0; gx < canvasW; gx += 40) {
+      ctx.beginPath();
+      ctx.moveTo(gx, 0);
+      ctx.lineTo(gx, canvasH);
+      ctx.stroke();
+    }
   }
 
   // 2. Elevated 3D concrete/earth slab skirt along the south-west and south-east edges
@@ -1607,7 +2366,7 @@ export function renderTacticalBoard(
   const seCorner = tacticalGridToScreen(op.width, 0, m);
 
   // Drop shadow beneath floating board
-  ctx.fillStyle = 'rgba(0, 0, 0, 0.38)';
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.42)';
   ctx.beginPath();
   ctx.moveTo(swCorner.x, swCorner.y + slabDepth + 8);
   ctx.lineTo(southCorner.x, southCorner.y + slabDepth + 12);
@@ -1640,11 +2399,11 @@ export function renderTacticalBoard(
   ctx.fill();
   ctx.stroke();
 
-  // 3. Base terrain layer (back-to-front)
+  // 3. Base terrain & flat ground-effect layer (back-to-front)
   for (let y = 0; y < op.height; y++) {
     for (let x = 0; x < op.width; x++) {
       const tile = getTacticalTile(op, x, y);
-      if (tile) drawTileBase(ctx, tile, m, opts.animTime);
+      if (tile) drawTileBase(ctx, op, tile, m, opts.animTime);
     }
   }
 
@@ -1665,8 +2424,7 @@ export function renderTacticalBoard(
         ctx.fillStyle = '#E0F2FE';
         ctx.fillRect(pt.x - 2, pt.y + hh - 2, 4, 4);
       } else if (isAct) {
-        fillDiamond(ctx, pt.x, pt.y + 1, tileW * 0.9, tileH * 0.9, 'rgba(250, 204, 21, 0.3)', '#FACC15', 2);
-        // Crosshair tick marks
+        fillDiamond(ctx, pt.x, pt.y + 1, tileW * 0.9, tileH * 0.9, 'rgba(250, 204, 21, 0.32)', '#FACC15', 2);
         ctx.strokeStyle = '#FEF08A';
         ctx.lineWidth = 1.6;
         ctx.beginPath();
@@ -1679,15 +2437,18 @@ export function renderTacticalBoard(
     }
   }
 
-  // 5. Threat overlays + 2x2 Kaiju ground footprint outline (always visible beneath tall art!)
-  drawThreatOverlays(ctx, op, opts.forecast, m, opts.animTime);
+  // 5. Threat ground hatching + 2x2 Kaiju ground footprint outline (beneath tall art)
+  drawThreatGroundLayer(ctx, op, opts.forecast, m, opts.animTime);
 
-  // 5b. Live Planned Evacuation Routes (shortest-path preview & blocker markers beneath sprites)
+  // 5b. Live Planned Evacuation Routes (shortest-path preview beneath sprites)
   const selectedUnitObj = op.units.find((u) => u.id === opts.selectedUnitId) ?? null;
   const isNurseEscortMode =
     selectedUnitObj?.role === 'nurse' &&
     opts.actionMode === 'action' &&
     !selectedUnitObj.actedThisRound;
+
+  const routeKeys = new Set<string>();
+  const blockedRouteMarkers: Array<{ x: number; y: number; focused: boolean }> = [];
 
   if (!isNcdOperation(op) || op.operationId === 'op_tutorial_bius') {
     ctx.save();
@@ -1700,8 +2461,9 @@ export function renderTacticalBoard(
         isNurseEscortMode;
 
       if (plan.reachable && plan.path.length >= 2) {
-        // Draw full planned shortest route
-        ctx.strokeStyle = isFocused ? '#34D399' : 'rgba(52, 211, 153, 0.72)';
+        for (const p of plan.path) routeKeys.add(tileKey(p.x, p.y));
+
+        ctx.strokeStyle = isFocused ? '#34D399' : 'rgba(52, 211, 153, 0.78)';
         ctx.lineWidth = Math.max(2, (isFocused ? 3.2 : 2.3) * scale);
         ctx.setLineDash([6 * scale, 4 * scale]);
         ctx.beginPath();
@@ -1713,18 +2475,16 @@ export function renderTacticalBoard(
         ctx.stroke();
         ctx.setLineDash([]);
 
-        // Step waypoint dots (highlight first 2 steps when nurse escort is active, else 1 auto-step)
         const previewSteps = isNurseEscortMode ? 2 : 1;
         for (let i = 1; i < plan.path.length; i++) {
           const sp = tacticalGridToScreen(plan.path[i].x, plan.path[i].y, m);
           const isImmediate = i <= previewSteps;
-          ctx.fillStyle = isImmediate ? '#6EE7B7' : 'rgba(52, 211, 153, 0.65)';
+          ctx.fillStyle = isImmediate ? '#6EE7B7' : 'rgba(52, 211, 153, 0.72)';
           ctx.beginPath();
           ctx.arc(sp.x, sp.y + hh, (isImmediate ? 3.8 : 2.6) * scale, 0, Math.PI * 2);
           ctx.fill();
         }
 
-        // Direction arrow into the final safe pickup tile
         const prevGrid = plan.path[plan.path.length - 2];
         const endGrid = plan.path[plan.path.length - 1];
         const endSp = tacticalGridToScreen(endGrid.x, endGrid.y, m);
@@ -1733,10 +2493,10 @@ export function renderTacticalBoard(
         const endDir: Direction = dx > 0 ? 'E' : dx < 0 ? 'W' : dy > 0 ? 'S' : 'N';
         drawDirectionArrowIso(ctx, endSp.x, endSp.y + hh - 2 * scale, endDir, scale, '#34D399');
       } else if (!plan.reachable && plan.blockedAt) {
-        // Draw dashed amber-red indicator toward the blocking obstacle
+        routeKeys.add(tileKey(plan.blockedAt.x, plan.blockedAt.y));
         const startSp = tacticalGridToScreen(civ.x, civ.y, m);
         const blkSp = tacticalGridToScreen(plan.blockedAt.x, plan.blockedAt.y, m);
-        ctx.strokeStyle = isFocused ? '#F87171' : 'rgba(248, 113, 113, 0.7)';
+        ctx.strokeStyle = isFocused ? '#F87171' : 'rgba(248, 113, 113, 0.78)';
         ctx.lineWidth = Math.max(1.8, 2.2 * scale);
         ctx.setLineDash([4 * scale, 4 * scale]);
         ctx.beginPath();
@@ -1744,17 +2504,11 @@ export function renderTacticalBoard(
         ctx.lineTo(blkSp.x, blkSp.y + hh);
         ctx.stroke();
         ctx.setLineDash([]);
-
-        // Crisp blocker "×" mark on the blocking tile
-        const r = 5.5 * scale;
-        ctx.strokeStyle = '#FCA5A5';
-        ctx.lineWidth = Math.max(2, 2.2 * scale);
-        ctx.beginPath();
-        ctx.moveTo(blkSp.x - r, blkSp.y + hh - r * 0.6);
-        ctx.lineTo(blkSp.x + r, blkSp.y + hh + r * 0.6);
-        ctx.moveTo(blkSp.x + r, blkSp.y + hh - r * 0.6);
-        ctx.lineTo(blkSp.x - r, blkSp.y + hh + r * 0.6);
-        ctx.stroke();
+        blockedRouteMarkers.push({
+          x: plan.blockedAt.x,
+          y: plan.blockedAt.y,
+          focused: Boolean(isFocused),
+        });
       }
     }
     ctx.restore();
@@ -1766,19 +2520,32 @@ export function renderTacticalBoard(
     fillDiamond(ctx, pt.x, pt.y, tileW, tileH, 'rgba(255, 255, 255, 0.14)', '#F8FAFC', 2.2);
   }
 
-  // 7. Depth-sorted structures, civilians, squad units, and 2x2 kaiju
+  // Collect occupied & targeted tile sets so sparing decorative edge props never collide with gameplay
+  const occupiedKeys = new Set<string>();
+  for (const u of op.units) {
+    if (u.hp > 0) occupiedKeys.add(tileKey(u.x, u.y));
+  }
+  for (const c of op.civilians) {
+    if (!c.evacuated && c.hp > 0) occupiedKeys.add(tileKey(c.x, c.y));
+  }
+  for (const kt of getKaijuOccupiedTiles(op)) {
+    occupiedKeys.add(tileKey(kt.x, kt.y));
+  }
+  const targetKeys = new Set<string>([...moveSet, ...actSet]);
+  const threatKeys = new Set<string>(Object.keys(opts.forecast.threatMap));
+
+  // 7. Depth-sorted structures, props, sparing edge decor, civilians, squad units, and 2x2 kaiju
+  const buildingBoundsMap = new Map<string, ScreenBounds>();
   const drawables: Array<{ depth: number; draw: () => void }> = [];
 
   for (let y = 0; y < op.height; y++) {
     for (let x = 0; x < op.width; x++) {
       const tile = getTacticalTile(op, x, y);
       if (!tile) continue;
-      if (
-        tile.terrain === 'clinic_roof' ||
-        tile.terrain === 'hall_roof' ||
-        tile.terrain === 'market_roof' ||
-        tile.terrain === 'residential' ||
-        tile.terrain === 'shophouse' ||
+
+      const hasStructureOrProp =
+        isBuildingTerrain(tile.terrain) ||
+        tile.terrain === 'pickup_zone' ||
         tile.barrierHp > 0 ||
         tile.debris ||
         tile.swarm ||
@@ -1787,19 +2554,49 @@ export function renderTacticalBoard(
         tile.crystalWall ||
         tile.tetherAnchor ||
         tile.serpentSegment ||
-        tile.smog
-      ) {
+        tile.smog;
+
+      if (hasStructureOrProp) {
+        const depthOffset =
+          tile.terrain === 'pickup_zone' && !tile.shielded && !tile.swarm ? 0.12 : 0.15;
         drawables.push({
-          depth: x + y + 0.15,
-          draw: () => drawTileStructure(ctx, tile, m, opts.animTime),
+          depth: x + y + depthOffset,
+          draw: () =>
+            drawTileStructure(ctx, tile, m, opts.animTime, reducedMotion, buildingBoundsMap),
         });
+      } else {
+        const decorKey = getDecorativeEdgePropKey(
+          op,
+          tile,
+          occupiedKeys,
+          routeKeys,
+          targetKeys,
+          threatKeys
+        );
+        if (decorKey) {
+          const pt = tacticalGridToScreen(x, y, m);
+          drawables.push({
+            depth: x + y + 0.1,
+            draw: () => {
+              drawBiusFrame(
+                ctx,
+                'props',
+                decorKey,
+                pt.x,
+                pt.y + hh,
+                boardScaleX * 0.9,
+                boardScaleY * 0.9
+              );
+            },
+          });
+        }
       }
     }
   }
 
-  // Build active walk override map so civilians visibly step tile-by-tile before disappearing
+  // Active civilian walks (route interpolation + arrival fade-out)
   const walkByCivId = new Map<string, ActiveCivilianWalk>();
-  if (!opts.reducedMotion && !opts.skipAnim && opts.activeCivilianWalks) {
+  if (!reducedMotion && !skipAnim && opts.activeCivilianWalks) {
     for (const w of opts.activeCivilianWalks) {
       walkByCivId.set(w.civilianId, w);
     }
@@ -1807,38 +2604,43 @@ export function renderTacticalBoard(
 
   op.civilians.forEach((civ, idx) => {
     const walk = walkByCivId.get(civ.id);
+    const plan = opts.forecast.civilianRoutes?.[civ.id];
+    let idleFacing: IsoFacing = civ.x >= 5 ? 'sw' : 'se';
+    if (plan?.reachable && plan.path.length >= 2) {
+      const nextStep = plan.path[1];
+      const nextFacing = deltaToIsoFacing(nextStep.x - civ.x, nextStep.y - civ.y, idleFacing);
+      // Prefer recognizable front-facing SE/SW while waiting, aligned with route side
+      idleFacing = nextFacing === 'sw' || nextFacing === 'nw' ? 'sw' : 'se';
+    }
+
     if (walk && walk.path.length >= 1) {
       const steps = Math.max(0, walk.path.length - 1);
-      const walkDur = steps * CIVILIAN_STEP_DURATION_SEC;
+      const totalDur =
+        steps * CIVILIAN_STEP_DURATION_SEC + (walk.evacuated ? CIVILIAN_EVAC_FADE_SEC : 0);
       const elapsed = Math.max(0, opts.animTime - walk.startTime);
-      const totalDur = walkDur + (walk.evacuated ? CIVILIAN_EVAC_FADE_SEC : 0);
       if (elapsed < totalDur) {
-        let gx = walk.path[walk.path.length - 1].x;
-        let gy = walk.path[walk.path.length - 1].y;
-        let alpha = 1;
-        let safeBadge = false;
-        if (steps > 0 && elapsed < walkDur) {
-          const segFloat = elapsed / CIVILIAN_STEP_DURATION_SEC;
-          const segIdx = Math.min(steps - 1, Math.floor(segFloat));
-          const frac = segFloat - segIdx;
-          const a = walk.path[segIdx];
-          const b = walk.path[segIdx + 1];
-          gx = a.x + (b.x - a.x) * frac;
-          gy = a.y + (b.y - a.y) * frac;
-        } else if (walk.evacuated) {
-          const fadeFrac = (elapsed - walkDur) / Math.max(0.05, CIVILIAN_EVAC_FADE_SEC);
-          alpha = Math.max(0, 1 - fadeFrac * 0.9);
-          safeBadge = true;
-        }
+        const spec = resolveCivilianRenderSpec(civ, m, {
+          idx,
+          activeWalk: walk,
+          animTime: opts.animTime,
+          reducedMotion,
+          skipAnim,
+          idleFacing,
+        });
         drawables.push({
-          depth: gx + gy + 0.45,
+          depth: spec.gx + spec.gy + 0.45,
           draw: () =>
-            drawTacticalCivilian(ctx, civ, idx, m, opts.animTime, Boolean(opts.reducedMotion), {
-              gx,
-              gy,
-              alpha,
-              safeBadge,
-            }),
+            drawTacticalCivilian(
+              ctx,
+              civ,
+              idx,
+              m,
+              opts.animTime,
+              reducedMotion,
+              skipAnim,
+              walk,
+              idleFacing
+            ),
         });
         return;
       }
@@ -1847,15 +2649,44 @@ export function renderTacticalBoard(
     if (!civ.evacuated && civ.hp > 0) {
       drawables.push({
         depth: civ.x + civ.y + 0.45,
-        draw: () => drawTacticalCivilian(ctx, civ, idx, m, opts.animTime, Boolean(opts.reducedMotion)),
+        draw: () =>
+          drawTacticalCivilian(
+            ctx,
+            civ,
+            idx,
+            m,
+            opts.animTime,
+            reducedMotion,
+            skipAnim,
+            undefined,
+            idleFacing
+          ),
       });
     }
   });
 
+  // Active staff move/action animations
+  const staffAnimByUnitId = new Map<string, ActiveStaffAnim>();
+  if (!reducedMotion && !skipAnim && opts.activeStaffAnims) {
+    for (const a of opts.activeStaffAnims) {
+      staffAnimByUnitId.set(a.unitId, a);
+    }
+  }
+
   for (const unit of op.units) {
     if (unit.hp > 0) {
+      const defaultFacing: IsoFacing =
+        opts.staffFacings?.[unit.id] ?? (unit.x >= 5 ? 'sw' : 'se');
+      const renderState = resolveStaffRenderState(
+        unit,
+        staffAnimByUnitId.get(unit.id),
+        defaultFacing,
+        opts.animTime,
+        reducedMotion,
+        skipAnim
+      );
       drawables.push({
-        depth: unit.x + unit.y + 0.5,
+        depth: renderState.gx + renderState.gy + 0.5,
         draw: () =>
           drawTacticalUnit(
             ctx,
@@ -1863,7 +2694,8 @@ export function renderTacticalBoard(
             m,
             opts.selectedUnitId === unit.id,
             opts.animTime,
-            Boolean(opts.reducedMotion)
+            reducedMotion,
+            renderState
           ),
       });
     }
@@ -1880,26 +2712,135 @@ export function renderTacticalBoard(
     d.draw();
   }
 
-  // 8. Landmark Labels (clamped softly inside canvas width so narrow phone viewports never clip labels)
+  // 7b. Foreground Readability Pass (above building roofs & tile props)
+  // Keep EVAC pickup zone chips crisp above adjacent tall shophouses
+  if (getBiusSheetImage('terrain')) {
+    for (const tile of op.tiles) {
+      if (tile.terrain !== 'pickup_zone') continue;
+      const pt = tacticalGridToScreen(tile.x, tile.y, m);
+      drawCompactTileChip(
+        ctx,
+        pt.x,
+        pt.y + hh + 10 * scale,
+        'EVAC',
+        'rgba(6, 78, 59, 0.94)',
+        '#FEF3C7',
+        scale,
+        '#34D399'
+      );
+    }
+  }
+
+  // Threat order/damage badges & push arrows
+  drawThreatForegroundBadges(ctx, op, opts.forecast, m, buildingBoundsMap);
+
+  // Blocked evacuation route "×" markers cleanly above debris/hazards
+  if (blockedRouteMarkers.length > 0) {
+    ctx.save();
+    for (const bm of blockedRouteMarkers) {
+      const blkSp = tacticalGridToScreen(bm.x, bm.y, m);
+      const r = 6 * scale;
+      ctx.strokeStyle = '#0F172A';
+      ctx.lineWidth = Math.max(3.6, 4 * scale);
+      ctx.beginPath();
+      ctx.moveTo(blkSp.x - r, blkSp.y + hh - r * 0.6);
+      ctx.lineTo(blkSp.x + r, blkSp.y + hh + r * 0.6);
+      ctx.moveTo(blkSp.x + r, blkSp.y + hh - r * 0.6);
+      ctx.lineTo(blkSp.x - r, blkSp.y + hh + r * 0.6);
+      ctx.stroke();
+
+      ctx.strokeStyle = bm.focused ? '#FCA5A5' : '#F87171';
+      ctx.lineWidth = Math.max(2, 2.2 * scale);
+      ctx.beginPath();
+      ctx.moveTo(blkSp.x - r, blkSp.y + hh - r * 0.6);
+      ctx.lineTo(blkSp.x + r, blkSp.y + hh + r * 0.6);
+      ctx.moveTo(blkSp.x + r, blkSp.y + hh - r * 0.6);
+      ctx.lineTo(blkSp.x - r, blkSp.y + hh + r * 0.6);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  // Action crosshair cues above targetable building roofs (e.g. Dr. Nadia's Perisai BIUS on clinic)
+  if (opts.actionMode === 'action' && actSet.size > 0) {
+    ctx.save();
+    for (const k of actSet) {
+      const bBounds = buildingBoundsMap.get(k);
+      if (!bBounds) continue;
+      const cx = (bBounds.left + bBounds.right) * 0.5;
+      const cy = bBounds.top + (bBounds.bottom - bBounds.top) * 0.48;
+      const r = 7 * scale;
+      ctx.strokeStyle = 'rgba(15, 23, 42, 0.85)';
+      ctx.lineWidth = 3.2;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.strokeStyle = '#FACC15';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.moveTo(cx - r * 1.35, cy);
+      ctx.lineTo(cx + r * 1.35, cy);
+      ctx.moveTo(cx, cy - r * 1.35);
+      ctx.lineTo(cx, cy + r * 1.35);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  // 8. Landmark Labels positioned from rendered building sprite visible bounds
   ctx.save();
   ctx.font = `bold ${Math.max(8, Math.round(9.2 * scale))}px system-ui, sans-serif`;
   ctx.textAlign = 'center';
   const clinicLabel = scale < 0.72 ? 'KLINIK KANGAR' : 'KLINIK KESIHATAN BANDAR KANGAR';
+
   if (op.operationId === 'op_tutorial_bius') {
-    const kPos = tacticalGridToScreen(2.6, 6, m);
+    const clinicBounds = getLandmarkGroupBounds(op, 'clinic_roof', buildingBoundsMap);
+    const kPos = tacticalGridToScreen(3, 6, m);
+    const clinicX = clinicBounds ? (clinicBounds.left + clinicBounds.right) * 0.5 : kPos.x;
+    const clinicY = clinicBounds ? clinicBounds.bottom + 12 * scale : kPos.y + tileH + 14 * scale;
+    drawMapLabel(ctx, clinicX, clinicY, clinicLabel, canvasW);
+
     const zPos = tacticalGridToScreen(8, 6, m);
-    drawMapLabel(ctx, kPos.x, kPos.y + tileH + 14 * scale, clinicLabel, canvasW);
-    drawMapLabel(ctx, zPos.x, zPos.y - 12 * scale, 'ZON SELAMAT', canvasW);
+    drawMapLabel(ctx, zPos.x, zPos.y - 16 * scale, 'ZON SELAMAT', canvasW);
   } else if (isNcdOperation(op)) {
+    const clinicBounds = getLandmarkGroupBounds(op, 'clinic_roof', buildingBoundsMap);
+    const hallBounds = getLandmarkGroupBounds(op, 'hall_roof', buildingBoundsMap);
     const kPos = tacticalGridToScreen(1.5, 6, m);
     const dPos = tacticalGridToScreen(6.5, 6, m);
-    drawMapLabel(ctx, kPos.x, kPos.y + tileH + 14 * scale, clinicLabel, canvasW);
-    drawMapLabel(ctx, dPos.x, dPos.y + tileH + 14 * scale, 'DEWAN KOMUNITI', canvasW);
+    drawMapLabel(
+      ctx,
+      clinicBounds ? (clinicBounds.left + clinicBounds.right) * 0.5 : kPos.x,
+      clinicBounds ? clinicBounds.bottom + 12 * scale : kPos.y + tileH + 14 * scale,
+      clinicLabel,
+      canvasW
+    );
+    drawMapLabel(
+      ctx,
+      hallBounds ? (hallBounds.left + hallBounds.right) * 0.5 : dPos.x,
+      hallBounds ? hallBounds.bottom + 12 * scale : dPos.y + tileH + 14 * scale,
+      'DEWAN KOMUNITI',
+      canvasW
+    );
   } else {
+    const marketBounds = getLandmarkGroupBounds(op, 'market_roof', buildingBoundsMap);
+    const resBounds = getLandmarkGroupBounds(op, 'residential', buildingBoundsMap);
     const pPos = tacticalGridToScreen(1.5, 2, m);
     const tPos = tacticalGridToScreen(6.5, 2, m);
-    drawMapLabel(ctx, pPos.x, pPos.y - 26 * scale, 'PASAR PAGI KANGAR', canvasW);
-    drawMapLabel(ctx, tPos.x, tPos.y - 26 * scale, 'TAMAN PERUMAHAN', canvasW);
+    drawMapLabel(
+      ctx,
+      marketBounds ? (marketBounds.left + marketBounds.right) * 0.5 : pPos.x,
+      marketBounds ? marketBounds.top - 18 * scale : pPos.y - 26 * scale,
+      'PASAR PAGI KANGAR',
+      canvasW
+    );
+    drawMapLabel(
+      ctx,
+      resBounds ? (resBounds.left + resBounds.right) * 0.5 : tPos.x,
+      resBounds ? resBounds.top - 18 * scale : tPos.y - 26 * scale,
+      'TAMAN PERUMAHAN',
+      canvasW
+    );
   }
   ctx.restore();
 }

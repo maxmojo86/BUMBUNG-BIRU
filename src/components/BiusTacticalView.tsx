@@ -19,17 +19,23 @@ import {
 } from 'lucide-react';
 import { ROLE_SHORT_LABELS } from '../sim/data';
 import { SimCommand } from '../sim/types';
+import { preloadBiusTacticalArt } from '../bius/biusArtAtlas';
 import {
   createMonsterAnimPlayback,
   syncMonsterAnimPlayback,
 } from '../bius/monsterSpriteCache';
 import {
   ActiveCivilianWalk,
+  ActiveStaffAnim,
   CIVILIAN_EVAC_FADE_SEC,
   CIVILIAN_STEP_DURATION_SEC,
+  deltaToIsoFacing,
   hitTestTacticalCivilian,
+  IsoFacing,
   renderTacticalBoard,
   screenToTacticalTile,
+  STAFF_ACTION_DURATION_SEC,
+  STAFF_STEP_DURATION_SEC,
 } from '../bius/pixelArtRenderer';
 import {
   computeTurnForecast,
@@ -37,11 +43,57 @@ import {
   getTacticalTile,
   getValidActionTargets,
   isNcdOperation,
+  isTileWalkableForUnit,
   ROLE_TACTICAL_ACTIONS,
   tileKey,
 } from '../bius/tacticsEngine';
 import { TacticalOperationState } from '../bius/types';
 import { MusicVolumeControl } from './MusicVolumeControl';
+
+function findStaffMovePath(
+  op: TacticalOperationState,
+  unitId: string,
+  from: { x: number; y: number },
+  to: { x: number; y: number }
+): Array<{ x: number; y: number }> {
+  if (from.x === to.x && from.y === to.y) return [from];
+  const visited = new Set<string>([tileKey(from.x, from.y)]);
+  const parent = new Map<string, { x: number; y: number }>();
+  const queue: Array<{ x: number; y: number }> = [from];
+  const dirs = [
+    { dx: 1, dy: 0 },
+    { dx: -1, dy: 0 },
+    { dx: 0, dy: 1 },
+    { dx: 0, dy: -1 },
+  ];
+
+  while (queue.length > 0) {
+    const cur = queue.shift()!;
+    if (cur.x === to.x && cur.y === to.y) {
+      const path: Array<{ x: number; y: number }> = [];
+      let node: { x: number; y: number } | undefined = cur;
+      while (node) {
+        path.push(node);
+        const k = tileKey(node.x, node.y);
+        if (node.x === from.x && node.y === from.y) break;
+        node = parent.get(k);
+      }
+      return path.reverse();
+    }
+    for (const d of dirs) {
+      const nx = cur.x + d.dx;
+      const ny = cur.y + d.dy;
+      const nk = tileKey(nx, ny);
+      if (visited.has(nk)) continue;
+      const isDest = nx === to.x && ny === to.y;
+      if (!isDest && !isTileWalkableForUnit(op, nx, ny, unitId)) continue;
+      visited.add(nk);
+      parent.set(nk, cur);
+      queue.push({ x: nx, y: ny });
+    }
+  }
+  return [from, to];
+}
 
 interface BiusTacticalViewProps {
   operation: TacticalOperationState;
@@ -68,6 +120,8 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
   const monsterPlaybackRef = useRef(createMonsterAnimPlayback());
   const lastWalkSeqRef = useRef<number>(operation.civilianWalkSeq ?? 0);
   const activeWalksRef = useRef<ActiveCivilianWalk[]>([]);
+  const activeStaffAnimsRef = useRef<ActiveStaffAnim[]>([]);
+  const staffFacingsRef = useRef<Record<string, IsoFacing>>({});
   const toastTimerRef = useRef<number | null>(null);
   const [selectedUnitId, setSelectedUnitId] = useState<string | null>(
     operation.units[0]?.id ?? null
@@ -89,11 +143,18 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
     () => operation.round === 1 && operation.turnLog.length <= 1 && !reducedMotion
   );
 
+  // Ensure BIUS tactical art atlas & sprites are preloaded on mount
+  useEffect(() => {
+    preloadBiusTacticalArt();
+  }, []);
+
   // Reset animation playback cleanly when switching operations
   useEffect(() => {
     monsterPlaybackRef.current = createMonsterAnimPlayback();
     lastWalkSeqRef.current = operation.civilianWalkSeq ?? 0;
     activeWalksRef.current = [];
+    activeStaffAnimsRef.current = [];
+    staffFacingsRef.current = {};
     setMobileForecastOpen(false);
   }, [operation.instanceId]);
 
@@ -185,6 +246,16 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
         });
       }
 
+      if (activeStaffAnimsRef.current.length > 0) {
+        activeStaffAnimsRef.current = activeStaffAnimsRef.current.filter((a) => {
+          const dur =
+            a.kind === 'action'
+              ? STAFF_ACTION_DURATION_SEC
+              : Math.max(1, a.path.length - 1) * STAFF_STEP_DURATION_SEC;
+          return nowSec <= a.startTime + dur + 0.05;
+        });
+      }
+
       const canvas = canvasRef.current;
       if (canvas) {
         const dpr = window.devicePixelRatio || 1;
@@ -210,6 +281,8 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
             skipAnim,
             monsterPlayback: monsterPlaybackRef.current,
             activeCivilianWalks: activeWalksRef.current,
+            activeStaffAnims: activeStaffAnimsRef.current,
+            staffFacings: staffFacingsRef.current,
             threatHighlighted,
           });
         }
@@ -250,6 +323,54 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
     }, 3200);
   };
 
+  const triggerStaffMoveAnim = (
+    unitId: string,
+    from: { x: number; y: number },
+    to: { x: number; y: number }
+  ) => {
+    const prevFacing = staffFacingsRef.current[unitId] ?? (from.x >= 5 ? 'sw' : 'se');
+    const path = findStaffMovePath(operation, unitId, from, to);
+    const lastSegA = path[Math.max(0, path.length - 2)];
+    const lastSegB = path[path.length - 1];
+    const endFacing = deltaToIsoFacing(lastSegB.x - lastSegA.x, lastSegB.y - lastSegA.y, prevFacing);
+    // Keep front-facing SE/SW idle after finishing a move so staff faces stay recognizable
+    staffFacingsRef.current[unitId] =
+      endFacing === 'sw' || endFacing === 'nw' ? 'sw' : 'se';
+    if (reducedMotion || skipAnim) return;
+    activeStaffAnimsRef.current = [
+      ...activeStaffAnimsRef.current.filter((a) => a.unitId !== unitId),
+      {
+        unitId,
+        kind: 'move',
+        path,
+        facing: endFacing,
+        startTime: performance.now() / 1000,
+      },
+    ];
+  };
+
+  const triggerStaffActionAnim = (
+    unitId: string,
+    from: { x: number; y: number },
+    target: { x: number; y: number }
+  ) => {
+    const prevFacing = staffFacingsRef.current[unitId] ?? (from.x >= 5 ? 'sw' : 'se');
+    const actionFacing = deltaToIsoFacing(target.x - from.x, target.y - from.y, prevFacing);
+    staffFacingsRef.current[unitId] =
+      actionFacing === 'sw' || actionFacing === 'nw' ? 'sw' : 'se';
+    if (reducedMotion || skipAnim) return;
+    activeStaffAnimsRef.current = [
+      ...activeStaffAnimsRef.current.filter((a) => a.unitId !== unitId),
+      {
+        unitId,
+        kind: 'action',
+        path: [from],
+        facing: actionFacing,
+        startTime: performance.now() / 1000,
+      },
+    ];
+  };
+
   const resolveBoardPointerTarget = (
     sx: number,
     sy: number,
@@ -263,7 +384,12 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
       actionMode === 'action' &&
       !selectedUnit.actedThisRound
     ) {
-      const civHit = hitTestTacticalCivilian(sx, sy, width, height, operation);
+      const civHit = hitTestTacticalCivilian(sx, sy, width, height, operation, {
+        activeCivilianWalks: activeWalksRef.current,
+        animTime: performance.now() / 1000,
+        reducedMotion,
+        skipAnim,
+      });
       if (civHit) {
         return { x: civHit.x, y: civHit.y };
       }
@@ -300,12 +426,16 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
       !selectedUnit.actedThisRound &&
       validActionTargets.some((t) => t.x === hit.x && t.y === hit.y)
     ) {
+      const unitOrigin = { x: selectedUnit.x, y: selectedUnit.y };
       const res = onCommand({
         type: 'BIUS_TACTICAL_ACTION',
         unitId: selectedUnit.id,
         targetX: hit.x,
         targetY: hit.y,
       });
+      if (res.ok) {
+        triggerStaffActionAnim(selectedUnit.id, unitOrigin, hit);
+      }
       showNotice(res.message, res.ok);
       return;
     }
@@ -317,12 +447,16 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
       !selectedUnit.movedThisRound &&
       reachableMoveTiles.some((t) => t.x === hit.x && t.y === hit.y)
     ) {
+      const unitOrigin = { x: selectedUnit.x, y: selectedUnit.y };
       const res = onCommand({
         type: 'BIUS_TACTICAL_MOVE',
         unitId: selectedUnit.id,
         x: hit.x,
         y: hit.y,
       });
+      if (res.ok) {
+        triggerStaffMoveAnim(selectedUnit.id, unitOrigin, hit);
+      }
       showNotice(res.message, res.ok);
       return;
     }
@@ -991,7 +1125,12 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
                             title="Batal Pergerakan"
                             onClick={(e) => {
                               e.stopPropagation();
+                              const from = { x: u.x, y: u.y };
+                              const to = u.moveStartPos ? { ...u.moveStartPos } : null;
                               const res = onCommand({ type: 'BIUS_TACTICAL_UNDO_MOVE', unitId: u.id });
+                              if (res.ok && to) {
+                                triggerStaffMoveAnim(u.id, from, to);
+                              }
                               showNotice(res.message, res.ok);
                             }}
                             className="p-1.5 bg-[#263C56] hover:bg-[#335175] text-[#E2E8F0] rounded cursor-pointer"
@@ -1087,10 +1226,15 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
                         type="button"
                         title="Batal Pergerakan"
                         onClick={() => {
+                          const from = { x: selectedUnit.x, y: selectedUnit.y };
+                          const to = selectedUnit.moveStartPos ? { ...selectedUnit.moveStartPos } : null;
                           const res = onCommand({
                             type: 'BIUS_TACTICAL_UNDO_MOVE',
                             unitId: selectedUnit.id,
                           });
+                          if (res.ok && to) {
+                            triggerStaffMoveAnim(selectedUnit.id, from, to);
+                          }
                           showNotice(res.message, res.ok);
                         }}
                         className="p-1.5 bg-[#263C56] text-[#E2E8F0] rounded cursor-pointer"
