@@ -571,6 +571,47 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
     </div>
   );
 
+  const renderCreatorCredit = (centered = false) => (
+    <div className={`w-full flex ${centered ? 'justify-center' : 'justify-start'}`}>
+      <a
+        href="https://www.facebook.com/maxmojo86/"
+        target="_blank"
+        rel="noopener noreferrer"
+        aria-label="a game by drmujahid — buka profil Facebook"
+        data-testid="creator-credit-link"
+        className={`group inline-flex items-center gap-2 ${
+          isMobileLandscape ? 'px-2 py-1 min-h-[34px]' : 'px-2.5 py-1.5 min-h-[40px]'
+        } rounded-xl border backdrop-blur-md transition-all duration-150 hover:scale-[1.02] active:scale-[0.99] focus-visible:outline-2 focus-visible:outline-offset-2 ${
+          isBiusTheme
+            ? 'bg-[#0A1829]/82 border-[#26608F]/80 text-[#D0E7FA] hover:border-[#38BDF8] hover:text-white focus-visible:outline-[#38BDF8]'
+            : isPortrait
+              ? 'bg-[#102236]/75 border-white/25 text-[#F4F7FA] hover:bg-[#102236]/90 focus-visible:outline-[#38BDF8]'
+              : 'bg-[#F8F5EE]/88 border-[#C8C0AF] text-[#243440] hover:border-[#1D4E9E] hover:text-[#143672] focus-visible:outline-[#1D4E9E]'
+        } shadow-sm`}
+      >
+        <span
+          className={`${
+            isMobileLandscape ? 'w-6 h-6' : 'w-7 h-7'
+          } rounded-lg bg-white p-0.5 flex items-center justify-center shrink-0 border border-black/10 shadow-xs`}
+        >
+          <img
+            src="/assets/aistudio/favicon__1__3cd13136.png"
+            alt="drmujahid"
+            draggable={false}
+            className="w-full h-full object-contain select-none"
+          />
+        </span>
+        <span
+          className={`${
+            isMobileLandscape ? 'text-[11px]' : 'text-xs'
+          } font-semibold tracking-tight whitespace-nowrap group-hover:underline underline-offset-2`}
+        >
+          a game by drmujahid
+        </span>
+      </a>
+    </div>
+  );
+
   return (
     <div
       data-ui-theme={theme}
@@ -820,6 +861,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             </div>
 
             {renderSelectedModeTray()}
+            {renderCreatorCredit(true)}
           </div>
         </main>
       ) : (
@@ -873,6 +915,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               </div>
 
               {renderSelectedModeTray()}
+              {renderCreatorCredit(false)}
             </section>
           </div>
         </main>
