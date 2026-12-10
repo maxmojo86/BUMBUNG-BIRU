@@ -31,12 +31,41 @@ import {
   TacticalUnit,
 } from './types';
 
+export type TacticalBoardRotation = 0 | 1 | 2 | 3;
+
+export interface TacticalCameraState {
+  rotation: TacticalBoardRotation;
+  zoom: number;
+  panX: number;
+  panY: number;
+}
+
+export const TACTICAL_CAMERA_MIN_ZOOM = 1;
+export const TACTICAL_CAMERA_MAX_ZOOM = 2.6;
+
+export const DEFAULT_TACTICAL_CAMERA: TacticalCameraState = {
+  rotation: 0,
+  zoom: 1,
+  panX: 0,
+  panY: 0,
+};
+
 export interface TacticalBoardMetrics {
   originX: number;
   originY: number;
   tileW: number;
   tileH: number;
   scale: number;
+  rotation: TacticalBoardRotation;
+  gridW: number;
+  gridH: number;
+  rotW: number;
+  rotH: number;
+  zoom: number;
+  fitCenterX: number;
+  fitCenterY: number;
+  baseTileW: number;
+  baseTileH: number;
 }
 
 export type IsoFacing = 'se' | 'sw' | 'nw' | 'ne';
@@ -66,6 +95,7 @@ export interface TacticalRenderOptions {
   validActionTargets: Array<{ x: number; y: number }>;
   forecast: TacticalForecast;
   animTime: number;
+  camera?: TacticalCameraState;
   reducedMotion?: boolean;
   skipAnim?: boolean;
   monsterPlayback?: MonsterAnimPlayback;
@@ -159,30 +189,342 @@ function resolveCivilianPose(
 }
 
 // ---------------------------------------------------------------------------
-// Isometric Projection (Elevated Pixel-Art Tactics Slab)
+// Isometric Projection (Shared Rotated & Zoomable Tactics Slab)
 // ---------------------------------------------------------------------------
+
+const CW_DIRECTIONS: Direction[] = ['N', 'E', 'S', 'W'];
+const CW_ISO_FACINGS: IsoFacing[] = ['ne', 'se', 'sw', 'nw'];
+
+export function rotateDirectionClockwise(
+  dir: Direction,
+  rotation: TacticalBoardRotation
+): Direction {
+  const idx = CW_DIRECTIONS.indexOf(dir);
+  if (idx < 0) return dir;
+  return CW_DIRECTIONS[(idx + rotation) % 4];
+}
+
+export function rotateIsoFacing(
+  facing: IsoFacing,
+  rotation: TacticalBoardRotation
+): IsoFacing {
+  const idx = CW_ISO_FACINGS.indexOf(facing);
+  if (idx < 0) return facing;
+  return CW_ISO_FACINGS[(idx + rotation) % 4];
+}
+
+export function logicalToRotatedGrid(
+  gx: number,
+  gy: number,
+  gridW: number,
+  gridH: number,
+  rotation: TacticalBoardRotation
+): { rx: number; ry: number } {
+  switch (rotation) {
+    case 1:
+      return { rx: gridH - 1 - gy, ry: gx };
+    case 2:
+      return { rx: gridW - 1 - gx, ry: gridH - 1 - gy };
+    case 3:
+      return { rx: gy, ry: gridW - 1 - gx };
+    default:
+      return { rx: gx, ry: gy };
+  }
+}
+
+export function rotatedToLogicalGrid(
+  rx: number,
+  ry: number,
+  gridW: number,
+  gridH: number,
+  rotation: TacticalBoardRotation
+): { x: number; y: number } {
+  switch (rotation) {
+    case 1:
+      return { x: ry, y: gridH - 1 - rx };
+    case 2:
+      return { x: gridW - 1 - rx, y: gridH - 1 - ry };
+    case 3:
+      return { x: gridW - 1 - ry, y: rx };
+    default:
+      return { x: rx, y: ry };
+  }
+}
+
+export function getRotatedDepth(
+  gx: number,
+  gy: number,
+  m: TacticalBoardMetrics
+): number {
+  const { rx, ry } = logicalToRotatedGrid(gx, gy, m.gridW, m.gridH, m.rotation);
+  return rx + ry;
+}
+
+export function rotatedGridToScreen(
+  rx: number,
+  ry: number,
+  m: TacticalBoardMetrics
+): { x: number; y: number } {
+  return {
+    x: m.originX + (rx - ry) * (m.tileW * 0.5),
+    y: m.originY + (rx + ry) * (m.tileH * 0.5),
+  };
+}
 
 export function getTacticalBoardMetrics(
   canvasW: number,
   canvasH: number,
   gridW: number,
-  gridH: number
+  gridH: number,
+  camera?: TacticalCameraState
 ): TacticalBoardMetrics {
+  const rotation: TacticalBoardRotation = camera?.rotation ?? 0;
+  const rotW = rotation % 2 === 1 ? gridH : gridW;
+  const rotH = rotation % 2 === 1 ? gridW : gridH;
+  const zoom = Math.max(
+    TACTICAL_CAMERA_MIN_ZOOM,
+    Math.min(TACTICAL_CAMERA_MAX_ZOOM, camera?.zoom ?? 1)
+  );
+  const panX = zoom <= 1.001 ? 0 : (camera?.panX ?? 0);
+  const panY = zoom <= 1.001 ? 0 : (camera?.panY ?? 0);
+
   // Fit the full 9x9 diamond cleanly across both desktop and narrow phone canvases (e.g. 390x844),
   // leaving headroom for 2x2 kaiju art above and elevated slab + clinic labels below.
-  const maxTileWByWidth = (canvasW * 0.92) / ((gridW + gridH) * 0.5);
-  const maxTileWByHeight = (canvasH * 0.64) / ((gridW + gridH) * 0.25);
+  const maxTileWByWidth = (canvasW * 0.92) / ((rotW + rotH) * 0.5);
+  const maxTileWByHeight = (canvasH * 0.64) / ((rotW + rotH) * 0.25);
   const fitTileW = Math.floor(Math.min(maxTileWByWidth, maxTileWByHeight));
-  const tileW = Math.max(24, Math.min(82, fitTileW));
-  const tileH = Math.round(tileW * 0.5);
+  const baseTileW = Math.max(24, Math.min(82, fitTileW));
+  const baseTileH = Math.round(baseTileW * 0.5);
+  const baseScale = baseTileW / 64;
+  const baseBoardPixelH = (rotW + rotH) * (baseTileH * 0.5);
+  const baseOriginX = Math.round(canvasW * 0.5);
+  const topHeadroom = Math.round(74 * baseScale);
+  const bottomMargin = Math.round(36 * baseScale);
+  const freeV = Math.max(0, canvasH - baseBoardPixelH - topHeadroom - bottomMargin);
+  const baseOriginY = Math.round(topHeadroom + freeV * 0.48);
+
+  const fitCenterX = baseOriginX;
+  const fitCenterY = baseOriginY + baseBoardPixelH * 0.5;
+
+  const tileW = baseTileW * zoom;
+  const tileH = baseTileH * zoom;
   const scale = tileW / 64;
-  const boardPixelH = (gridW + gridH) * (tileH * 0.5);
-  const originX = Math.round(canvasW * 0.5);
-  const topHeadroom = Math.round(74 * scale);
-  const bottomMargin = Math.round(36 * scale);
-  const freeV = Math.max(0, canvasH - boardPixelH - topHeadroom - bottomMargin);
-  const originY = Math.round(topHeadroom + freeV * 0.48);
-  return { originX, originY, tileW, tileH, scale };
+  const zoomedBoardH = baseBoardPixelH * zoom;
+  const originX = fitCenterX + panX;
+  const originY = fitCenterY - zoomedBoardH * 0.5 + panY;
+
+  return {
+    originX,
+    originY,
+    tileW,
+    tileH,
+    scale,
+    rotation,
+    gridW,
+    gridH,
+    rotW,
+    rotH,
+    zoom,
+    fitCenterX,
+    fitCenterY,
+    baseTileW,
+    baseTileH,
+  };
+}
+
+export function clampTacticalCamera(
+  camera: TacticalCameraState,
+  canvasW: number,
+  canvasH: number,
+  gridW: number,
+  gridH: number
+): TacticalCameraState {
+  const zoom = Math.max(
+    TACTICAL_CAMERA_MIN_ZOOM,
+    Math.min(TACTICAL_CAMERA_MAX_ZOOM, camera.zoom)
+  );
+  if (zoom <= 1.001) {
+    return {
+      rotation: camera.rotation,
+      zoom: 1,
+      panX: 0,
+      panY: 0,
+    };
+  }
+  const m = getTacticalBoardMetrics(canvasW, canvasH, gridW, gridH, {
+    rotation: camera.rotation,
+    zoom,
+    panX: 0,
+    panY: 0,
+  });
+  const zoomedBoardW = (m.rotW + m.rotH) * (m.tileW * 0.5);
+  const zoomedBoardH = (m.rotW + m.rotH) * (m.tileH * 0.5);
+  const maxPanX = Math.max(canvasW * 0.16, zoomedBoardW * 0.52 - canvasW * 0.08);
+  const maxPanY = Math.max(canvasH * 0.16, zoomedBoardH * 0.55 - canvasH * 0.06);
+  return {
+    rotation: camera.rotation,
+    zoom,
+    panX: Math.max(-maxPanX, Math.min(maxPanX, camera.panX)),
+    panY: Math.max(-maxPanY, Math.min(maxPanY, camera.panY)),
+  };
+}
+
+export function zoomTacticalCameraAtPoint(
+  camera: TacticalCameraState,
+  nextZoomRaw: number,
+  cursorX: number,
+  cursorY: number,
+  canvasW: number,
+  canvasH: number,
+  gridW: number,
+  gridH: number
+): TacticalCameraState {
+  const nextZoom = Math.max(
+    TACTICAL_CAMERA_MIN_ZOOM,
+    Math.min(TACTICAL_CAMERA_MAX_ZOOM, nextZoomRaw)
+  );
+  if (nextZoom <= 1.001) {
+    return {
+      rotation: camera.rotation,
+      zoom: 1,
+      panX: 0,
+      panY: 0,
+    };
+  }
+  const oldM = getTacticalBoardMetrics(canvasW, canvasH, gridW, gridH, camera);
+  const k = nextZoom / oldM.zoom;
+  const relX = cursorX - oldM.fitCenterX;
+  const relY = cursorY - oldM.fitCenterY;
+  const nextPanX = relX - (relX - (oldM.zoom <= 1.001 ? 0 : camera.panX)) * k;
+  const nextPanY = relY - (relY - (oldM.zoom <= 1.001 ? 0 : camera.panY)) * k;
+  return clampTacticalCamera(
+    {
+      rotation: camera.rotation,
+      zoom: nextZoom,
+      panX: nextPanX,
+      panY: nextPanY,
+    },
+    canvasW,
+    canvasH,
+    gridW,
+    gridH
+  );
+}
+
+export function rotateTacticalCameraClockwise(
+  camera: TacticalCameraState,
+  canvasW: number,
+  canvasH: number,
+  gridW: number,
+  gridH: number
+): TacticalCameraState {
+  const nextRot = ((camera.rotation + 1) % 4) as TacticalBoardRotation;
+  if (camera.zoom <= 1.001) {
+    return {
+      rotation: nextRot,
+      zoom: 1,
+      panX: 0,
+      panY: 0,
+    };
+  }
+  // Keep the same logical point centered under the viewport when rotating while zoomed
+  const oldM = getTacticalBoardMetrics(canvasW, canvasH, gridW, gridH, camera);
+  const cx = canvasW * 0.5;
+  const cy = canvasH * 0.5;
+  const dx = cx - oldM.originX;
+  const dy = cy - oldM.originY;
+  const ru = (dx / (oldM.tileW * 0.5) + dy / (oldM.tileH * 0.5)) * 0.5 - 0.5;
+  const rv = (dy / (oldM.tileH * 0.5) - dx / (oldM.tileW * 0.5)) * 0.5 - 0.5;
+  const logicalCenter = rotatedToLogicalGrid(ru, rv, gridW, gridH, oldM.rotation);
+
+  const probeM = getTacticalBoardMetrics(canvasW, canvasH, gridW, gridH, {
+    rotation: nextRot,
+    zoom: camera.zoom,
+    panX: 0,
+    panY: 0,
+  });
+  const projected = tacticalGridToScreen(logicalCenter.x, logicalCenter.y, probeM);
+  const panX = cx - projected.x;
+  const panY = cy - (projected.y + probeM.tileH * 0.5);
+  return clampTacticalCamera(
+    {
+      rotation: nextRot,
+      zoom: camera.zoom,
+      panX,
+      panY,
+    },
+    canvasW,
+    canvasH,
+    gridW,
+    gridH
+  );
+}
+
+export function focusTacticalCameraOnTiles(
+  camera: TacticalCameraState,
+  tiles: Array<{ x: number; y: number }>,
+  canvasW: number,
+  canvasH: number,
+  gridW: number,
+  gridH: number,
+  minZoom = 1.4,
+  maxZoom = 1.95
+): TacticalCameraState {
+  if (tiles.length === 0 || canvasW <= 0 || canvasH <= 0) {
+    return camera;
+  }
+  const baseM = getTacticalBoardMetrics(canvasW, canvasH, gridW, gridH, {
+    rotation: camera.rotation,
+    zoom: 1,
+    panX: 0,
+    panY: 0,
+  });
+
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const t of tiles) {
+    const pt = tacticalGridToScreen(t.x, t.y, baseM);
+    minX = Math.min(minX, pt.x - baseM.tileW * 0.65);
+    maxX = Math.max(maxX, pt.x + baseM.tileW * 0.65);
+    minY = Math.min(minY, pt.y - baseM.tileH * 1.15);
+    maxY = Math.max(maxY, pt.y + baseM.tileH * 1.25);
+  }
+
+  const spanW = Math.max(baseM.tileW, maxX - minX);
+  const spanH = Math.max(baseM.tileH, maxY - minY);
+  const availW = canvasW * 0.78;
+  const availH = canvasH * 0.64;
+  const fitZoom = Math.min(availW / spanW, availH / spanH);
+  const targetZoom = Math.max(
+    TACTICAL_CAMERA_MIN_ZOOM,
+    Math.min(maxZoom, Math.max(minZoom, fitZoom))
+  );
+  // Ensure the cluster never overflows on narrow mobile screens
+  const safeZoom = Math.min(targetZoom, fitZoom);
+  const zoom = Math.max(TACTICAL_CAMERA_MIN_ZOOM, Math.min(TACTICAL_CAMERA_MAX_ZOOM, safeZoom));
+
+  const clusterCenterX = (minX + maxX) * 0.5;
+  const clusterCenterY = (minY + maxY) * 0.5;
+  const desiredScreenX = canvasW * 0.5;
+  const desiredScreenY = canvasH * 0.52;
+
+  const panX = desiredScreenX - baseM.fitCenterX - (clusterCenterX - baseM.fitCenterX) * zoom;
+  const panY = desiredScreenY - baseM.fitCenterY - (clusterCenterY - baseM.fitCenterY) * zoom;
+
+  return clampTacticalCamera(
+    {
+      rotation: camera.rotation,
+      zoom,
+      panX,
+      panY,
+    },
+    canvasW,
+    canvasH,
+    gridW,
+    gridH
+  );
 }
 
 export function tacticalGridToScreen(
@@ -190,10 +532,8 @@ export function tacticalGridToScreen(
   gy: number,
   m: TacticalBoardMetrics
 ): { x: number; y: number } {
-  return {
-    x: m.originX + (gx - gy) * (m.tileW * 0.5),
-    y: m.originY + (gx + gy) * (m.tileH * 0.5),
-  };
+  const { rx, ry } = logicalToRotatedGrid(gx, gy, m.gridW, m.gridH, m.rotation);
+  return rotatedGridToScreen(rx, ry, m);
 }
 
 export function screenToTacticalTile(
@@ -202,17 +542,20 @@ export function screenToTacticalTile(
   canvasW: number,
   canvasH: number,
   gridW: number,
-  gridH: number
+  gridH: number,
+  camera?: TacticalCameraState
 ): { x: number; y: number } | null {
-  const m = getTacticalBoardMetrics(canvasW, canvasH, gridW, gridH);
+  const m = getTacticalBoardMetrics(canvasW, canvasH, gridW, gridH, camera);
   const dx = sx - m.originX;
   const dy = sy - m.originY;
   const hw = m.tileW * 0.5;
   const hh = m.tileH * 0.5;
-  const gx = Math.floor((dx / hw + dy / hh) * 0.5);
-  const gy = Math.floor((dy / hh - dx / hw) * 0.5);
-  if (gx < 0 || gy < 0 || gx >= gridW || gy >= gridH) return null;
-  return { x: gx, y: gy };
+  const rx = Math.floor((dx / hw + dy / hh) * 0.5);
+  const ry = Math.floor((dy / hh - dx / hw) * 0.5);
+  if (rx < 0 || ry < 0 || rx >= m.rotW || ry >= m.rotH) return null;
+  const logical = rotatedToLogicalGrid(rx, ry, gridW, gridH, m.rotation);
+  if (logical.x < 0 || logical.y < 0 || logical.x >= gridW || logical.y >= gridH) return null;
+  return logical;
 }
 
 export interface ScreenBounds {
@@ -312,7 +655,8 @@ function resolveCivilianRenderSpec(
   const charScale = tileW / refSize.w;
 
   const designKey = resolveCivilianDesignKey(civ.label, idx);
-  const pose = resolveCivilianPose(facing, isWalking, stepPhase);
+  const displayFacing = rotateIsoFacing(facing, m.rotation);
+  const pose = resolveCivilianPose(displayFacing, isWalking, stepPhase);
   const frameKey = `${designKey}.${pose.frameSuffix}`;
   const atlasFrame = getBiusFrame('civilians', frameKey);
   const usesAtlas = Boolean(atlasFrame && getBiusSheetImage('civilians'));
@@ -393,6 +737,7 @@ export function getCivilianSpriteBounds(
 }
 
 export interface HitTestCivilianOptions {
+  camera?: TacticalCameraState;
   activeCivilianWalks?: ActiveCivilianWalk[];
   animTime?: number;
   reducedMotion?: boolean;
@@ -411,7 +756,7 @@ export function hitTestTacticalCivilian(
   op: TacticalOperationState,
   opts?: HitTestCivilianOptions
 ): { x: number; y: number; civilianId: string } | null {
-  const m = getTacticalBoardMetrics(canvasW, canvasH, op.width, op.height);
+  const m = getTacticalBoardMetrics(canvasW, canvasH, op.width, op.height, opts?.camera);
   const walkByCivId = new Map<string, ActiveCivilianWalk>();
   if (!opts?.reducedMotion && !opts?.skipAnim && opts?.activeCivilianWalks) {
     for (const w of opts.activeCivilianWalks) {
@@ -432,7 +777,10 @@ export function hitTestTacticalCivilian(
       return { civ, idx, walk, spec };
     })
     .filter(({ civ }) => !civ.evacuated && civ.hp > 0)
-    .sort((a, b) => b.spec.gx + b.spec.gy - (a.spec.gx + a.spec.gy));
+    .sort(
+      (a, b) =>
+        getRotatedDepth(b.spec.gx, b.spec.gy, m) - getRotatedDepth(a.spec.gx, a.spec.gy, m)
+    );
 
   for (const { civ, idx, walk } of candidates) {
     const b = getCivilianSpriteBounds(civ, m, {
@@ -996,7 +1344,19 @@ function drawTileBase(
   const refSize = getBiusReferenceTileSize();
   const boardScaleX = tileW / refSize.w;
   const boardScaleY = tileH / refSize.h;
-  const terrainFrameKey = selectTerrainFrameKey(op, tile);
+  const rawTerrainFrameKey = selectTerrainFrameKey(op, tile);
+  const oddRotation = m.rotation % 2 === 1;
+  const terrainFrameKey =
+    oddRotation && rawTerrainFrameKey === 'road_lane_x'
+      ? 'road_lane_y'
+      : oddRotation && rawTerrainFrameKey === 'road_lane_y'
+        ? 'road_lane_x'
+        : rawTerrainFrameKey;
+  const flipTerrainX =
+    oddRotation &&
+    (terrainFrameKey === 'longkang' ||
+      terrainFrameKey === 'bridge' ||
+      terrainFrameKey === 'crossing');
   const hasTerrainAtlas = Boolean(
     getBiusSheetImage('terrain') && getBiusFrame('terrain', terrainFrameKey)
   );
@@ -1014,7 +1374,16 @@ function drawTileBase(
     ctx.lineTo(pt.x - hw, pt.y + hh);
     ctx.closePath();
     ctx.clip();
-    drawBiusFrame(ctx, 'terrain', terrainFrameKey, pt.x, pt.y + hh, boardScaleX, boardScaleY);
+    drawBiusFrame(
+      ctx,
+      'terrain',
+      terrainFrameKey,
+      pt.x,
+      pt.y + hh,
+      boardScaleX,
+      boardScaleY,
+      flipTerrainX
+    );
     ctx.restore();
 
     // Subtle crisp tile border so tactical grid coordinates remain easy to scan
@@ -1262,13 +1631,48 @@ function drawTileBase(
   }
 }
 
+function computeTileBuildingProjectedBounds(
+  tile: TacticalTile,
+  m: TacticalBoardMetrics
+): ScreenBounds | null {
+  if (!isBuildingTerrain(tile.terrain)) return null;
+  const pt = tacticalGridToScreen(tile.x, tile.y, m);
+  const { tileW, tileH, scale } = m;
+  const hh = tileH * 0.5;
+  const refSize = getBiusReferenceTileSize();
+  const boardScaleX = tileW / refSize.w;
+  const boardScaleY = tileH / refSize.h;
+  const damageState = getBuildingDamageState(tile);
+  const frameKey = `${tile.terrain}.${damageState}`;
+  const frame = getBiusFrame('buildings', frameKey);
+  if (frame && getBiusSheetImage('buildings')) {
+    return computeBiusFrameContentBounds(frame, pt.x, pt.y + hh, boardScaleX, boardScaleY, false);
+  }
+  return {
+    left: pt.x - tileW * 0.47,
+    right: pt.x + tileW * 0.47,
+    top: pt.y - 20 * scale,
+    bottom: pt.y + tileH,
+  };
+}
+
+function boundsOverlap(a: ScreenBounds, b: ScreenBounds, pad = 0): boolean {
+  return (
+    a.left <= b.right + pad &&
+    a.right >= b.left - pad &&
+    a.top <= b.bottom + pad &&
+    a.bottom >= b.top - pad
+  );
+}
+
 function drawTileStructure(
   ctx: CanvasRenderingContext2D,
   tile: TacticalTile,
   m: TacticalBoardMetrics,
   animTime: number,
   reducedMotion: boolean,
-  buildingBoundsMap?: Map<string, ScreenBounds>
+  buildingBoundsMap?: Map<string, ScreenBounds>,
+  buildingAlpha = 1
 ): void {
   const pt = tacticalGridToScreen(tile.x, tile.y, m);
   const { tileW, tileH, scale } = m;
@@ -1283,6 +1687,10 @@ function drawTileStructure(
   if (isBuildingTerrain(tile.terrain)) {
     const damageState = getBuildingDamageState(tile);
     const frameKey = `${tile.terrain}.${damageState}`;
+    ctx.save();
+    if (buildingAlpha < 0.999) {
+      ctx.globalAlpha *= buildingAlpha;
+    }
     buildingBounds = drawBiusFrame(
       ctx,
       'buildings',
@@ -1376,6 +1784,7 @@ function drawTileStructure(
         bottom: pt.y + tileH,
       };
     }
+    ctx.restore();
 
     if (buildingBoundsMap && buildingBounds) {
       buildingBoundsMap.set(tileKey(tile.x, tile.y), buildingBounds);
@@ -1785,14 +2194,14 @@ function drawThreatForegroundBadges(
     const isMitigated = info.blocked || info.shielded || (info.maxDamage === 0 && !info.spreadsSwarm);
     const bBounds = buildingBoundsMap.get(key);
 
-    // Directional wave/push arrow
+    // Directional wave/push arrow (rotated into current board view)
     if (info.pushDir) {
       const arrowY = bBounds ? bBounds.bottom - 5 * scale : pt.y + hh + 3 * scale;
       drawDirectionArrowIso(
         ctx,
         pt.x,
         arrowY,
-        info.pushDir,
+        rotateDirectionClockwise(info.pushDir, m.rotation),
         scale,
         isMitigated ? '#7DD3FC' : '#FDE047'
       );
@@ -1899,7 +2308,8 @@ function drawTacticalUnit(
   const charScale = tileW / refSize.w;
 
   const roleKey = resolveStaffRoleKey(unit.role);
-  const pose = resolveStaffPose(renderState.facing, renderState.mode, renderState.stepPhase);
+  const displayFacing = rotateIsoFacing(renderState.facing, m.rotation);
+  const pose = resolveStaffPose(displayFacing, renderState.mode, renderState.stepPhase);
   const frameKey = `${roleKey}.${pose.frameSuffix}`;
   const hasAtlas = Boolean(getBiusSheetImage('staff') && getBiusFrame('staff', frameKey));
 
@@ -2160,8 +2570,9 @@ function drawTacticalKaiju(
     const hoverOffset = isHovering ? Math.sin(opts.animTime * 3.6) * 2.5 * scale : 0;
     const recoilX = resolved.recoilOffsetPx * scale;
 
-    // Mirror horizontally ONLY when facing W or N while preserving ground-anchor pivot!
-    const flipX = kaiju.facing === 'W' || kaiju.facing === 'N';
+    // Mirror horizontally ONLY when screen-facing W or N while preserving ground-anchor pivot!
+    const displayFacing = rotateDirectionClockwise(kaiju.facing, m.rotation);
+    const flipX = displayFacing === 'W' || displayFacing === 'N';
 
     ctx.save();
     ctx.imageSmoothingEnabled = false;
@@ -2212,13 +2623,13 @@ function drawTacticalKaiju(
     labelTopY = sy - 14 * scale;
   }
 
-  // Authoritative ground facing indicator (never mirrored!)
+  // Authoritative ground facing indicator (rotated into current view, never mirrored!)
   if (!op.kaijuDefeated) {
     drawDirectionArrowIso(
       ctx,
       center.x,
       footY + 6 * scale,
-      kaiju.facing,
+      rotateDirectionClockwise(kaiju.facing, m.rotation),
       scale * 1.15,
       kaiju.category === 'CD' ? '#EF4444' : '#F97316'
     );
@@ -2331,7 +2742,7 @@ export function renderTacticalBoard(
   op: TacticalOperationState,
   opts: TacticalRenderOptions
 ): void {
-  const m = getTacticalBoardMetrics(canvasW, canvasH, op.width, op.height);
+  const m = getTacticalBoardMetrics(canvasW, canvasH, op.width, op.height, opts.camera);
   const { tileW, tileH, scale } = m;
   const hh = tileH * 0.5;
   const refSize = getBiusReferenceTileSize();
@@ -2359,11 +2770,11 @@ export function renderTacticalBoard(
     }
   }
 
-  // 2. Elevated 3D concrete/earth slab skirt along the south-west and south-east edges
+  // 2. Elevated 3D concrete/earth slab skirt along the screen-space south-west and south-east edges
   const slabDepth = Math.round(22 * scale);
-  const swCorner = tacticalGridToScreen(0, op.height, m);
-  const southCorner = tacticalGridToScreen(op.width, op.height, m);
-  const seCorner = tacticalGridToScreen(op.width, 0, m);
+  const swCorner = rotatedGridToScreen(0, m.rotH, m);
+  const southCorner = rotatedGridToScreen(m.rotW, m.rotH, m);
+  const seCorner = rotatedGridToScreen(m.rotW, 0, m);
 
   // Drop shadow beneath floating board
   ctx.fillStyle = 'rgba(0, 0, 0, 0.42)';
@@ -2399,9 +2810,10 @@ export function renderTacticalBoard(
   ctx.fill();
   ctx.stroke();
 
-  // 3. Base terrain & flat ground-effect layer (back-to-front)
-  for (let y = 0; y < op.height; y++) {
-    for (let x = 0; x < op.width; x++) {
+  // 3. Base terrain & flat ground-effect layer (strictly back-to-front in rotated view)
+  for (let ry = 0; ry < m.rotH; ry++) {
+    for (let rx = 0; rx < m.rotW; rx++) {
+      const { x, y } = rotatedToLogicalGrid(rx, ry, op.width, op.height, m.rotation);
       const tile = getTacticalTile(op, x, y);
       if (tile) drawTileBase(ctx, op, tile, m, opts.animTime);
     }
@@ -2491,7 +2903,14 @@ export function renderTacticalBoard(
         const dx = endGrid.x - prevGrid.x;
         const dy = endGrid.y - prevGrid.y;
         const endDir: Direction = dx > 0 ? 'E' : dx < 0 ? 'W' : dy > 0 ? 'S' : 'N';
-        drawDirectionArrowIso(ctx, endSp.x, endSp.y + hh - 2 * scale, endDir, scale, '#34D399');
+        drawDirectionArrowIso(
+          ctx,
+          endSp.x,
+          endSp.y + hh - 2 * scale,
+          rotateDirectionClockwise(endDir, m.rotation),
+          scale,
+          '#34D399'
+        );
       } else if (!plan.reachable && plan.blockedAt) {
         routeKeys.add(tileKey(plan.blockedAt.x, plan.blockedAt.y));
         const startSp = tacticalGridToScreen(civ.x, civ.y, m);
@@ -2534,6 +2953,37 @@ export function renderTacticalBoard(
   const targetKeys = new Set<string>([...moveSet, ...actSet]);
   const threatKeys = new Set<string>(Object.keys(opts.forecast.threatMap));
 
+  // Tutorial Round 2 hidden rubble detection: fade foreground shophouses covering (7,6)
+  const tutorialR2DebrisTile =
+    op.operationId === 'op_tutorial_bius' && op.round === 2
+      ? getTacticalTile(op, 7, 6)
+      : null;
+  const showTutorialR2RubbleFocus = Boolean(tutorialR2DebrisTile?.debris);
+  const rubbleFocusPt = showTutorialR2RubbleFocus ? tacticalGridToScreen(7, 6, m) : null;
+  const rubbleFocusDepth = showTutorialR2RubbleFocus ? getRotatedDepth(7, 6, m) : -Infinity;
+  const rubbleFocusBox: ScreenBounds | null = rubbleFocusPt
+    ? {
+        left: rubbleFocusPt.x - tileW * 0.48,
+        right: rubbleFocusPt.x + tileW * 0.48,
+        top: rubbleFocusPt.y - 10 * scale,
+        bottom: rubbleFocusPt.y + tileH,
+      }
+    : null;
+  const fadedShophouseKeys = new Set<string>();
+  const overlappingRubbleBuildingTops: number[] = [];
+
+  if (showTutorialR2RubbleFocus && rubbleFocusBox) {
+    for (const tile of op.tiles) {
+      if (tile.terrain !== 'shophouse') continue;
+      if (getRotatedDepth(tile.x, tile.y, m) <= rubbleFocusDepth) continue;
+      const projBounds = computeTileBuildingProjectedBounds(tile, m);
+      if (projBounds && boundsOverlap(projBounds, rubbleFocusBox, 2 * scale)) {
+        fadedShophouseKeys.add(tileKey(tile.x, tile.y));
+        overlappingRubbleBuildingTops.push(projBounds.top);
+      }
+    }
+  }
+
   // 7. Depth-sorted structures, props, sparing edge decor, civilians, squad units, and 2x2 kaiju
   const buildingBoundsMap = new Map<string, ScreenBounds>();
   const drawables: Array<{ depth: number; draw: () => void }> = [];
@@ -2556,13 +3006,24 @@ export function renderTacticalBoard(
         tile.serpentSegment ||
         tile.smog;
 
+      const rotDepth = getRotatedDepth(x, y, m);
+
       if (hasStructureOrProp) {
         const depthOffset =
           tile.terrain === 'pickup_zone' && !tile.shielded && !tile.swarm ? 0.12 : 0.15;
+        const bAlpha = fadedShophouseKeys.has(tileKey(x, y)) ? 0.28 : 1;
         drawables.push({
-          depth: x + y + depthOffset,
+          depth: rotDepth + depthOffset,
           draw: () =>
-            drawTileStructure(ctx, tile, m, opts.animTime, reducedMotion, buildingBoundsMap),
+            drawTileStructure(
+              ctx,
+              tile,
+              m,
+              opts.animTime,
+              reducedMotion,
+              buildingBoundsMap,
+              bAlpha
+            ),
         });
       } else {
         const decorKey = getDecorativeEdgePropKey(
@@ -2576,7 +3037,7 @@ export function renderTacticalBoard(
         if (decorKey) {
           const pt = tacticalGridToScreen(x, y, m);
           drawables.push({
-            depth: x + y + 0.1,
+            depth: rotDepth + 0.1,
             draw: () => {
               drawBiusFrame(
                 ctx,
@@ -2628,7 +3089,7 @@ export function renderTacticalBoard(
           idleFacing,
         });
         drawables.push({
-          depth: spec.gx + spec.gy + 0.45,
+          depth: getRotatedDepth(spec.gx, spec.gy, m) + 0.45,
           draw: () =>
             drawTacticalCivilian(
               ctx,
@@ -2648,7 +3109,7 @@ export function renderTacticalBoard(
 
     if (!civ.evacuated && civ.hp > 0) {
       drawables.push({
-        depth: civ.x + civ.y + 0.45,
+        depth: getRotatedDepth(civ.x, civ.y, m) + 0.45,
         draw: () =>
           drawTacticalCivilian(
             ctx,
@@ -2686,7 +3147,7 @@ export function renderTacticalBoard(
         skipAnim
       );
       drawables.push({
-        depth: renderState.gx + renderState.gy + 0.5,
+        depth: getRotatedDepth(renderState.gx, renderState.gy, m) + 0.5,
         draw: () =>
           drawTacticalUnit(
             ctx,
@@ -2701,9 +3162,12 @@ export function renderTacticalBoard(
     }
   }
 
-  // Kaiju depth centered on the front-most tile of its 2x2 footprint
+  // Kaiju depth anchored to the front-most rotated tile of its 2x2 footprint
+  const kaijuFrontDepth = Math.max(
+    ...getKaijuOccupiedTiles(op).map((kt) => getRotatedDepth(kt.x, kt.y, m))
+  );
   drawables.push({
-    depth: op.kaiju.x + op.kaiju.w - 1 + (op.kaiju.y + op.kaiju.h - 1) + 0.55,
+    depth: kaijuFrontDepth + 0.55,
     draw: () => drawTacticalKaiju(ctx, op, m, opts),
   });
 
@@ -2758,6 +3222,87 @@ export function renderTacticalBoard(
       ctx.lineTo(blkSp.x - r, blkSp.y + hh + r * 0.6);
       ctx.stroke();
     }
+    ctx.restore();
+  }
+
+  // Tutorial Round 2 Rubble Tile Outline + High-Contrast RUNTUHAN Leader Callout (above buildings)
+  if (showTutorialR2RubbleFocus && rubbleFocusPt) {
+    const pulse = reducedMotion ? 1 : 0.72 + 0.28 * Math.sin(opts.animTime * 4.5);
+    const rx = rubbleFocusPt.x;
+    const ry = rubbleFocusPt.y;
+    const centerY = ry + hh;
+
+    ctx.save();
+    // Exact tile (7,6) diamond outline with dark halo + glowing amber/gold stroke
+    ctx.beginPath();
+    ctx.moveTo(rx, ry);
+    ctx.lineTo(rx + tileW * 0.5, centerY);
+    ctx.lineTo(rx, ry + tileH);
+    ctx.lineTo(rx - tileW * 0.5, centerY);
+    ctx.closePath();
+    ctx.fillStyle = `rgba(245, 158, 11, ${0.18 + 0.08 * pulse})`;
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.92)';
+    ctx.lineWidth = Math.max(4, 4.4 * scale);
+    ctx.stroke();
+    ctx.strokeStyle = '#FACC15';
+    ctx.lineWidth = Math.max(2.2, 2.5 * scale);
+    ctx.stroke();
+
+    // Place RUNTUHAN label clearly above nearby building artwork with leader line to tile center
+    const highestObstacleTop =
+      overlappingRubbleBuildingTops.length > 0
+        ? Math.min(ry, ...overlappingRubbleBuildingTops)
+        : ry - 18 * scale;
+    const fontPx = Math.max(10, Math.min(13, Math.round(10.5 * scale)));
+    ctx.font = `800 ${fontPx}px system-ui, -apple-system, sans-serif`;
+    const labelText = 'RUNTUHAN';
+    const textW = ctx.measureText(labelText).width;
+    const pillW = textW + 14;
+    const pillH = Math.max(18, fontPx + 8);
+    const pillCenterX = Math.max(
+      pillW * 0.5 + 8,
+      Math.min(canvasW - pillW * 0.5 - 8, rx)
+    );
+    const pillBottomY = Math.max(pillH + 10, highestObstacleTop - Math.max(10, 12 * scale));
+    const pillTopY = pillBottomY - pillH;
+
+    // Two-tone leader line from callout pill down to exact tile (7,6) center
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.94)';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(pillCenterX, pillBottomY);
+    ctx.lineTo(rx, centerY);
+    ctx.stroke();
+
+    ctx.strokeStyle = '#FDE047';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(pillCenterX, pillBottomY);
+    ctx.lineTo(rx, centerY);
+    ctx.stroke();
+
+    // Anchor dot at tile (7,6) center
+    ctx.fillStyle = '#0F172A';
+    ctx.beginPath();
+    ctx.arc(rx, centerY, Math.max(4, 4.2 * scale), 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#FACC15';
+    ctx.beginPath();
+    ctx.arc(rx, centerY, Math.max(2.6, 2.7 * scale), 0, Math.PI * 2);
+    ctx.fill();
+
+    // High-contrast RUNTUHAN label pill
+    ctx.fillStyle = '#991B1B';
+    ctx.fillRect(pillCenterX - pillW * 0.5, pillTopY, pillW, pillH);
+    ctx.strokeStyle = '#FDE047';
+    ctx.lineWidth = 1.8;
+    ctx.strokeRect(pillCenterX - pillW * 0.5, pillTopY, pillW, pillH);
+
+    ctx.fillStyle = '#FEF9C3';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(labelText, pillCenterX, pillTopY + pillH * 0.52);
     ctx.restore();
   }
 

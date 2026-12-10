@@ -13,6 +13,11 @@ import {
   Clock,
   FastForward,
   RotateCcw,
+  RotateCw,
+  ZoomIn,
+  ZoomOut,
+  Maximize2,
+  LocateFixed,
   Home,
   ListChecks,
   X,
@@ -29,13 +34,21 @@ import {
   ActiveStaffAnim,
   CIVILIAN_EVAC_FADE_SEC,
   CIVILIAN_STEP_DURATION_SEC,
+  clampTacticalCamera,
+  DEFAULT_TACTICAL_CAMERA,
   deltaToIsoFacing,
+  focusTacticalCameraOnTiles,
   hitTestTacticalCivilian,
   IsoFacing,
   renderTacticalBoard,
+  rotateTacticalCameraClockwise,
   screenToTacticalTile,
   STAFF_ACTION_DURATION_SEC,
   STAFF_STEP_DURATION_SEC,
+  TACTICAL_CAMERA_MAX_ZOOM,
+  TACTICAL_CAMERA_MIN_ZOOM,
+  TacticalCameraState,
+  zoomTacticalCameraAtPoint,
 } from '../bius/pixelArtRenderer';
 import {
   computeTurnForecast,
@@ -133,6 +146,38 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
   const [showLog, setShowLog] = useState<boolean>(false);
   const [mobileForecastOpen, setMobileForecastOpen] = useState<boolean>(false);
   const [toast, setToast] = useState<{ text: string; ok: boolean } | null>(null);
+  const [camera, setCamera] = useState<TacticalCameraState>(DEFAULT_TACTICAL_CAMERA);
+  const cameraRef = useRef<TacticalCameraState>(DEFAULT_TACTICAL_CAMERA);
+  const [isDraggingCamera, setIsDraggingCamera] = useState<boolean>(false);
+  const activePointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const gestureRef = useRef<{
+    mode: 'idle' | 'tap' | 'pan' | 'pinch';
+    pointerId: number | null;
+    startX: number;
+    startY: number;
+    lastX: number;
+    lastY: number;
+    moved: boolean;
+    pinchDist: number;
+    pinchMidX: number;
+    pinchMidY: number;
+  }>({
+    mode: 'idle',
+    pointerId: null,
+    startX: 0,
+    startY: 0,
+    lastX: 0,
+    lastY: 0,
+    moved: false,
+    pinchDist: 0,
+    pinchMidX: 0,
+    pinchMidY: 0,
+  });
+
+  const applyCamera = (next: TacticalCameraState) => {
+    cameraRef.current = next;
+    setCamera(next);
+  };
 
   // Brief BIUS suit-up transition cue (respects prefers-reduced-motion)
   const reducedMotion = useMemo(() => {
@@ -148,13 +193,17 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
     preloadBiusTacticalArt();
   }, []);
 
-  // Reset animation playback cleanly when switching operations
+  // Reset animation playback & camera cleanly when switching operations
   useEffect(() => {
     monsterPlaybackRef.current = createMonsterAnimPlayback();
     lastWalkSeqRef.current = operation.civilianWalkSeq ?? 0;
     activeWalksRef.current = [];
     activeStaffAnimsRef.current = [];
     staffFacingsRef.current = {};
+    activePointersRef.current.clear();
+    gestureRef.current.mode = 'idle';
+    setIsDraggingCamera(false);
+    applyCamera(DEFAULT_TACTICAL_CAMERA);
     setMobileForecastOpen(false);
   }, [operation.instanceId]);
 
@@ -265,6 +314,22 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
         if (canvas.width !== targetW || canvas.height !== targetH) {
           canvas.width = targetW;
           canvas.height = targetH;
+          if (cameraRef.current.zoom > 1.001 && rect.width > 0 && rect.height > 0) {
+            const clamped = clampTacticalCamera(
+              cameraRef.current,
+              rect.width,
+              rect.height,
+              operation.width,
+              operation.height
+            );
+            if (
+              Math.abs(clamped.panX - cameraRef.current.panX) > 0.5 ||
+              Math.abs(clamped.panY - cameraRef.current.panY) > 0.5
+            ) {
+              cameraRef.current = clamped;
+              setCamera(clamped);
+            }
+          }
         }
         const ctx = canvas.getContext('2d');
         if (ctx) {
@@ -277,6 +342,7 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
             validActionTargets,
             forecast,
             animTime: nowSec,
+            camera: cameraRef.current,
             reducedMotion,
             skipAnim,
             monsterPlayback: monsterPlaybackRef.current,
@@ -371,6 +437,99 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
     ];
   };
 
+  // Mouse-wheel zoom around the cursor (passive: false so page does not scroll)
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const rect = canvas.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      const sx = e.clientX - rect.left;
+      const sy = e.clientY - rect.top;
+      const factor = Math.max(0.75, Math.min(1.35, Math.exp(-e.deltaY * 0.0016)));
+      const next = zoomTacticalCameraAtPoint(
+        cameraRef.current,
+        cameraRef.current.zoom * factor,
+        sx,
+        sy,
+        rect.width,
+        rect.height,
+        operation.width,
+        operation.height
+      );
+      applyCamera(next);
+    };
+    canvas.addEventListener('wheel', onWheel, { passive: false });
+    return () => canvas.removeEventListener('wheel', onWheel);
+  }, [operation.width, operation.height]);
+
+  const handleRotateMap = () => {
+    const rect = canvasRef.current?.getBoundingClientRect();
+    const w = rect?.width || 640;
+    const h = rect?.height || 480;
+    applyCamera(
+      rotateTacticalCameraClockwise(
+        cameraRef.current,
+        w,
+        h,
+        operation.width,
+        operation.height
+      )
+    );
+  };
+
+  const handleZoomByStep = (delta: number) => {
+    const rect = canvasRef.current?.getBoundingClientRect();
+    const w = rect?.width || 640;
+    const h = rect?.height || 480;
+    applyCamera(
+      zoomTacticalCameraAtPoint(
+        cameraRef.current,
+        cameraRef.current.zoom + delta,
+        w * 0.5,
+        h * 0.5,
+        w,
+        h,
+        operation.width,
+        operation.height
+      )
+    );
+  };
+
+  const handleFitFullMap = () => {
+    applyCamera({
+      rotation: cameraRef.current.rotation,
+      zoom: 1,
+      panX: 0,
+      panY: 0,
+    });
+  };
+
+  const handleFocusTutorialRubble = () => {
+    const rect = canvasRef.current?.getBoundingClientRect();
+    const w = rect?.width || 640;
+    const h = rect?.height || 480;
+    const repairTiles = [
+      { x: 7, y: 5 },
+      { x: 6, y: 6 },
+      { x: 7, y: 6 },
+      { x: 8, y: 6 },
+    ];
+    applyCamera(
+      focusTacticalCameraOnTiles(
+        cameraRef.current,
+        repairTiles,
+        w,
+        h,
+        operation.width,
+        operation.height,
+        w < 500 ? 1.32 : 1.45,
+        w < 500 ? 1.85 : 1.95
+      )
+    );
+  };
+
   const resolveBoardPointerTarget = (
     sx: number,
     sy: number,
@@ -385,6 +544,7 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
       !selectedUnit.actedThisRound
     ) {
       const civHit = hitTestTacticalCivilian(sx, sy, width, height, operation, {
+        camera: cameraRef.current,
         activeCivilianWalks: activeWalksRef.current,
         animTime: performance.now() / 1000,
         reducedMotion,
@@ -394,29 +554,20 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
         return { x: civHit.x, y: civHit.y };
       }
     }
-    return screenToTacticalTile(sx, sy, width, height, operation.width, operation.height);
-  };
-
-  const handleCanvasPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    const hit = resolveBoardPointerTarget(
-      e.clientX - rect.left,
-      e.clientY - rect.top,
-      rect.width,
-      rect.height
+    return screenToTacticalTile(
+      sx,
+      sy,
+      width,
+      height,
+      operation.width,
+      operation.height,
+      cameraRef.current
     );
-    setHoveredTile(hit);
   };
 
-  const handleCanvasClick = (e: React.PointerEvent<HTMLCanvasElement>) => {
+  const commitBoardTap = (sx: number, sy: number, width: number, height: number) => {
     if (operation.status !== 'active') return;
-    const rect = e.currentTarget.getBoundingClientRect();
-    const hit = resolveBoardPointerTarget(
-      e.clientX - rect.left,
-      e.clientY - rect.top,
-      rect.width,
-      rect.height
-    );
+    const hit = resolveBoardPointerTarget(sx, sy, width, height);
     if (!hit) return;
 
     // 1. If in Action mode and target is a valid action target -> execute action!
@@ -472,7 +623,194 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
       } else {
         setActionMode('move');
       }
+    }
+  };
+
+  const handleCanvasPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const sx = e.clientX - rect.left;
+    const sy = e.clientY - rect.top;
+
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore synthetic events without active pointer capture support
+    }
+
+    activePointersRef.current.set(e.pointerId, { x: sx, y: sy });
+
+    if (activePointersRef.current.size === 1) {
+      gestureRef.current = {
+        mode: 'tap',
+        pointerId: e.pointerId,
+        startX: sx,
+        startY: sy,
+        lastX: sx,
+        lastY: sy,
+        moved: false,
+        pinchDist: 0,
+        pinchMidX: 0,
+        pinchMidY: 0,
+      };
+    } else if (activePointersRef.current.size >= 2) {
+      const pts = Array.from(activePointersRef.current.values());
+      const p0 = pts[0];
+      const p1 = pts[1];
+      gestureRef.current = {
+        mode: 'pinch',
+        pointerId: null,
+        startX: (p0.x + p1.x) * 0.5,
+        startY: (p0.y + p1.y) * 0.5,
+        lastX: (p0.x + p1.x) * 0.5,
+        lastY: (p0.y + p1.y) * 0.5,
+        moved: true,
+        pinchDist: Math.max(10, Math.hypot(p1.x - p0.x, p1.y - p0.y)),
+        pinchMidX: (p0.x + p1.x) * 0.5,
+        pinchMidY: (p0.y + p1.y) * 0.5,
+      };
+      setIsDraggingCamera(true);
+    }
+  };
+
+  const handleCanvasPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const sx = e.clientX - rect.left;
+    const sy = e.clientY - rect.top;
+
+    if (activePointersRef.current.has(e.pointerId)) {
+      activePointersRef.current.set(e.pointerId, { x: sx, y: sy });
+    }
+
+    const g = gestureRef.current;
+
+    // Two-finger pinch zoom around live midpoint
+    if (g.mode === 'pinch' && activePointersRef.current.size >= 2) {
+      const pts = Array.from(activePointersRef.current.values());
+      const p0 = pts[0];
+      const p1 = pts[1];
+      const nextDist = Math.max(10, Math.hypot(p1.x - p0.x, p1.y - p0.y));
+      const nextMidX = (p0.x + p1.x) * 0.5;
+      const nextMidY = (p0.y + p1.y) * 0.5;
+      const ratio = nextDist / Math.max(10, g.pinchDist);
+
+      const panned = clampTacticalCamera(
+        {
+          ...cameraRef.current,
+          panX: cameraRef.current.panX + (nextMidX - g.pinchMidX),
+          panY: cameraRef.current.panY + (nextMidY - g.pinchMidY),
+        },
+        rect.width,
+        rect.height,
+        operation.width,
+        operation.height
+      );
+      const nextCam = zoomTacticalCameraAtPoint(
+        panned,
+        panned.zoom * ratio,
+        nextMidX,
+        nextMidY,
+        rect.width,
+        rect.height,
+        operation.width,
+        operation.height
+      );
+      g.pinchDist = nextDist;
+      g.pinchMidX = nextMidX;
+      g.pinchMidY = nextMidY;
+      g.moved = true;
+      applyCamera(nextCam);
       return;
+    }
+
+    // Single-pointer drag-to-pan while zoomed
+    if (
+      (g.mode === 'tap' || g.mode === 'pan') &&
+      g.pointerId === e.pointerId &&
+      activePointersRef.current.size === 1
+    ) {
+      const totalMove = Math.hypot(sx - g.startX, sy - g.startY);
+      const dx = sx - g.lastX;
+      const dy = sy - g.lastY;
+      g.lastX = sx;
+      g.lastY = sy;
+
+      if (totalMove > 7) {
+        g.moved = true;
+        if (cameraRef.current.zoom > 1.001) {
+          g.mode = 'pan';
+          setIsDraggingCamera(true);
+        }
+      }
+
+      if (g.mode === 'pan' && cameraRef.current.zoom > 1.001) {
+        const nextCam = clampTacticalCamera(
+          {
+            ...cameraRef.current,
+            panX: cameraRef.current.panX + dx,
+            panY: cameraRef.current.panY + dy,
+          },
+          rect.width,
+          rect.height,
+          operation.width,
+          operation.height
+        );
+        applyCamera(nextCam);
+        return;
+      }
+    }
+
+    // Desktop hover readout when not actively dragging/pinching
+    if (activePointersRef.current.size === 0) {
+      const hit = resolveBoardPointerTarget(sx, sy, rect.width, rect.height);
+      setHoveredTile(hit);
+    }
+  };
+
+  const handleCanvasPointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const sx = e.clientX - rect.left;
+    const sy = e.clientY - rect.top;
+
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // Ignore
+    }
+
+    activePointersRef.current.delete(e.pointerId);
+    const g = gestureRef.current;
+
+    const shouldCommitTap =
+      g.mode === 'tap' &&
+      !g.moved &&
+      g.pointerId === e.pointerId &&
+      activePointersRef.current.size === 0;
+
+    if (activePointersRef.current.size === 0) {
+      g.mode = 'idle';
+      g.pointerId = null;
+      g.moved = false;
+      setIsDraggingCamera(false);
+    } else {
+      // Remaining finger after pinch lifts must never trigger an accidental tap
+      g.moved = true;
+    }
+
+    if (shouldCommitTap) {
+      commitBoardTap(sx, sy, rect.width, rect.height);
+    }
+  };
+
+  const handleCanvasPointerCancel = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    activePointersRef.current.delete(e.pointerId);
+    if (activePointersRef.current.size === 0) {
+      gestureRef.current.mode = 'idle';
+      gestureRef.current.pointerId = null;
+      gestureRef.current.moved = false;
+      setIsDraggingCamera(false);
     }
   };
 
@@ -906,13 +1244,27 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
           data-testid="bius-tutorial-coach"
           className="bg-[#112B45] border-b border-[#2A6294] px-2.5 md:px-4 py-1.5 text-xs flex flex-wrap items-center justify-between gap-1.5 md:gap-2 shrink-0"
         >
-          <div className="min-w-0 flex-1 flex items-start md:items-center gap-1.5 md:gap-2">
-            <span className="font-mono text-[10px] font-bold text-[#7DD3FC] shrink-0 mt-0.5 md:mt-0">
-              P{operation.round}/3
-            </span>
-            <span className="text-[11px] text-[#E2E8F0] leading-snug">
-              {tutorialCoachText}
-            </span>
+          <div className="min-w-0 flex-1 flex items-center justify-between gap-2">
+            <div className="min-w-0 flex items-start md:items-center gap-1.5 md:gap-2">
+              <span className="font-mono text-[10px] font-bold text-[#7DD3FC] shrink-0 mt-0.5 md:mt-0">
+                P{operation.round}/3
+              </span>
+              <span className="text-[11px] text-[#E2E8F0] leading-snug">
+                {tutorialCoachText}
+              </span>
+            </div>
+            {operation.round === 2 && !routeCleared && (
+              <button
+                type="button"
+                data-testid="bius-focus-rubble"
+                onClick={handleFocusTutorialRubble}
+                title="Zum ke kawasan runtuhan (7,6)"
+                className="shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1.5 min-h-[34px] rounded-md bg-[#92400E] hover:bg-[#B45309] border border-[#FACC15] text-[#FEF9C3] text-[11px] font-bold shadow-sm transition-colors cursor-pointer"
+              >
+                <LocateFixed className="w-3.5 h-3.5 text-[#FDE047]" />
+                <span>Lihat runtuhan</span>
+              </button>
+            )}
           </div>
           <div className="hidden sm:flex flex-wrap items-center gap-2 text-[11px] font-mono shrink-0">
             {operation.round === 1 && (
@@ -969,9 +1321,26 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
             <canvas
               ref={canvasRef}
               data-testid="bius-tactical-canvas"
+              data-camera-rotation={camera.rotation}
+              data-camera-zoom={camera.zoom.toFixed(2)}
+              data-camera-pan-x={camera.panX.toFixed(1)}
+              data-camera-pan-y={camera.panY.toFixed(1)}
+              onPointerDown={handleCanvasPointerDown}
               onPointerMove={handleCanvasPointerMove}
-              onPointerDown={handleCanvasClick}
-              className="block w-full h-full cursor-pointer touch-none"
+              onPointerUp={handleCanvasPointerUp}
+              onPointerCancel={handleCanvasPointerCancel}
+              onPointerLeave={() => {
+                if (activePointersRef.current.size === 0) {
+                  setHoveredTile(null);
+                }
+              }}
+              className={`block w-full h-full touch-none select-none ${
+                isDraggingCamera
+                  ? 'cursor-grabbing'
+                  : camera.zoom > 1.001
+                    ? 'cursor-grab'
+                    : 'cursor-pointer'
+              }`}
             />
 
             {/* Compact Top-Left Kaiju & Hovered Tile Readout */}
@@ -1022,11 +1391,67 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
               )}
             </div>
 
+            {/* Compact Lower-Right Tactical Camera Controls (44px touch targets) */}
+            <div
+              role="group"
+              aria-label="Kawalan Kamera Peta Taktikal"
+              data-testid="bius-camera-controls"
+              onPointerDown={(e) => e.stopPropagation()}
+              className="absolute bottom-2 right-2 md:bottom-3 md:right-3 z-20 flex items-center gap-1 bg-[#0F1B29]/90 border border-[#2B435E] rounded-xl p-1 shadow-lg backdrop-blur-sm"
+            >
+              <button
+                type="button"
+                onClick={handleRotateMap}
+                title="Putar Peta"
+                aria-label="Putar Peta"
+                className="w-11 h-11 min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded-lg bg-[#182B41] hover:bg-[#233E5C] active:bg-[#2B4C70] text-[#E2E8F0] border border-[#2C4766] transition-colors cursor-pointer"
+              >
+                <RotateCw className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => handleZoomByStep(-0.3)}
+                disabled={camera.zoom <= TACTICAL_CAMERA_MIN_ZOOM + 0.01}
+                title="Zum Keluar"
+                aria-label="Zum Keluar"
+                className={`w-11 h-11 min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded-lg border transition-colors ${
+                  camera.zoom <= TACTICAL_CAMERA_MIN_ZOOM + 0.01
+                    ? 'bg-[#122030] text-[#475569] border-[#1E3147] cursor-not-allowed'
+                    : 'bg-[#182B41] hover:bg-[#233E5C] active:bg-[#2B4C70] text-[#E2E8F0] border-[#2C4766] cursor-pointer'
+                }`}
+              >
+                <ZoomOut className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => handleZoomByStep(0.3)}
+                disabled={camera.zoom >= TACTICAL_CAMERA_MAX_ZOOM - 0.01}
+                title="Zum Masuk"
+                aria-label="Zum Masuk"
+                className={`w-11 h-11 min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded-lg border transition-colors ${
+                  camera.zoom >= TACTICAL_CAMERA_MAX_ZOOM - 0.01
+                    ? 'bg-[#122030] text-[#475569] border-[#1E3147] cursor-not-allowed'
+                    : 'bg-[#182B41] hover:bg-[#233E5C] active:bg-[#2B4C70] text-[#E2E8F0] border-[#2C4766] cursor-pointer'
+                }`}
+              >
+                <ZoomIn className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={handleFitFullMap}
+                title="Papar Seluruh Peta"
+                aria-label="Papar Seluruh Peta"
+                className="w-11 h-11 min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded-lg bg-[#182B41] hover:bg-[#233E5C] active:bg-[#2B4C70] text-[#E2E8F0] border border-[#2C4766] transition-colors cursor-pointer"
+              >
+                <Maximize2 className="w-4 h-4" />
+              </button>
+            </div>
+
             {/* Action Feedback Toast */}
             {toast && (
               <div
                 data-testid="bius-toast"
-                className={`pointer-events-none absolute bottom-2.5 md:bottom-3 left-1/2 -translate-x-1/2 max-w-[92%] text-center px-3.5 py-2 rounded-md text-xs font-semibold border shadow-md ${
+                className={`pointer-events-none absolute bottom-16 md:bottom-16 left-1/2 -translate-x-1/2 max-w-[92%] text-center px-3.5 py-2 rounded-md text-xs font-semibold border shadow-md z-10 ${
                   toast.ok
                     ? 'bg-[#113D36] border-[#267A6B] text-white'
                     : 'bg-[#7F1D1D] border-[#DC2626] text-white'
