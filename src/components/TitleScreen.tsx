@@ -1,5 +1,15 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Check, CheckCircle2, CircleHelp, ClipboardPlus, Lock, RotateCcw, Shield } from 'lucide-react';
+import {
+  Check,
+  CheckCircle2,
+  CircleHelp,
+  ClipboardPlus,
+  Lock,
+  RotateCcw,
+  Shield,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
 import { formatDayClockFromMinuteOfDay, getDayNameBm } from '../bius/campaign';
 import { formatGameClock, TICKS_PER_GAME_MINUTE } from '../sim/data';
 import { PlayerProfile } from '../sim/profile';
@@ -12,7 +22,6 @@ import {
 } from '../ui/theme';
 import { AtlasButton } from './SkinnedUi';
 import { HowToPlayModal } from './HowToPlayModal';
-import { MusicVolumeControl } from './MusicVolumeControl';
 
 export type TitleModeId = 'classic' | 'bius' | 'survive';
 
@@ -67,9 +76,9 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   onContinueCampaign,
   onReplayCampaignSeed,
   muted,
-  musicVolume,
+  musicVolume: _musicVolume,
   onToggleMute,
-  onChangeMusicVolume,
+  onChangeMusicVolume: _onChangeMusicVolume,
   onOpenPatientRecords,
   selectedMode: controlledSelectedMode,
   onSelectMode,
@@ -97,6 +106,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
     setInternalSelectedMode(mode);
     onSelectMode?.(mode);
   };
+  const [soundTooltipVisible, setSoundTooltipVisible] = useState(false);
   const [recordsTooltipVisible, setRecordsTooltipVisible] = useState(false);
   const [howToPlayTooltipVisible, setHowToPlayTooltipVisible] = useState(false);
   const [howToPlayOpen, setHowToPlayOpen] = useState(false);
@@ -626,7 +636,67 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
         }`}
       />
 
-      {/* Persistent Audio Controls + Rekod Pesakit & Cara Bermain Circular Icon Buttons respecting safe areas */}
+      {/* Simplified Sound Button at Upper-Left so Splash Artwork Stays Unobstructed */}
+      <div
+        data-audio-control="muzik"
+        className="fixed z-20 left-2 top-3 sm:left-5 sm:top-4 inline-flex items-center"
+        style={{
+          top: isMobileLandscape
+            ? 'max(0.5rem, calc(env(safe-area-inset-top) + 0.35rem))'
+            : 'max(0.75rem, calc(env(safe-area-inset-top) + 0.4rem))',
+          left: 'max(0.5rem, env(safe-area-inset-left))',
+        }}
+      >
+        <div className="relative inline-flex items-center">
+          <AtlasButton
+            theme={theme}
+            skin="circle"
+            aria-label={muted ? 'Aktifkan Bunyi' : 'Senyapkan Bunyi'}
+            aria-pressed={muted}
+            aria-describedby="tooltip-bunyi-title"
+            data-testid="title-sound-button"
+            onClick={onToggleMute}
+            onMouseEnter={() => setSoundTooltipVisible(true)}
+            onMouseLeave={() => setSoundTooltipVisible(false)}
+            onFocus={() => setSoundTooltipVisible(true)}
+            onBlur={() => setSoundTooltipVisible(false)}
+            className="w-11 h-11 shadow-md"
+          >
+            {muted ? (
+              <VolumeX
+                className={`w-[19px] h-[19px] pointer-events-none ${
+                  isBiusTheme ? 'text-[#F87171]' : 'text-[#A62B1E]'
+                }`}
+                aria-hidden="true"
+              />
+            ) : (
+              <Volume2
+                className={`w-[19px] h-[19px] pointer-events-none ${
+                  isBiusTheme ? 'text-[#7DD3FC]' : 'text-[#143672]'
+                }`}
+                aria-hidden="true"
+              />
+            )}
+          </AtlasButton>
+
+          <span
+            id="tooltip-bunyi-title"
+            role="tooltip"
+            aria-hidden={!soundTooltipVisible}
+            className={`pointer-events-none absolute left-0 top-full mt-2 px-2.5 py-1 rounded-md text-[11px] font-bold tracking-wide whitespace-nowrap border shadow-lg transition-opacity duration-150 ${
+              soundTooltipVisible ? 'opacity-100' : 'opacity-0'
+            } ${
+              isBiusTheme
+                ? 'bg-[#07182B] border-[#38BDF8] text-[#EAF5FF]'
+                : 'bg-[#143672] border-[#1D4E9E] text-[#FCFBF7]'
+            }`}
+          >
+            {muted ? 'BUNYI SENYAP' : 'BUNYI AKTIF'}
+          </span>
+        </div>
+      </div>
+
+      {/* Persistent Rekod Pesakit & Cara Bermain Circular Icon Buttons respecting safe areas */}
       <div
         className="fixed z-20 right-2 top-3 sm:right-5 sm:top-4 flex items-center gap-1.5 sm:gap-2"
         style={{
@@ -636,16 +706,6 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           right: 'max(0.5rem, env(safe-area-inset-right))',
         }}
       >
-        <MusicVolumeControl
-          theme={theme}
-          muted={muted}
-          musicVolume={musicVolume}
-          onToggleMute={onToggleMute}
-          onChangeMusicVolume={onChangeMusicVolume}
-          compact={isPortrait || isMobileLandscape}
-          className="shadow-md backdrop-blur-md"
-        />
-
         <div className="relative inline-flex items-center">
           <AtlasButton
             theme={theme}
@@ -776,7 +836,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               ? 'max(0.6rem, env(safe-area-inset-bottom))'
               : 'max(1.5rem, env(safe-area-inset-bottom))',
             paddingLeft: isMobileLandscape
-              ? 'max(1rem, env(safe-area-inset-left))'
+              ? 'max(3.75rem, calc(env(safe-area-inset-left) + 3.25rem))'
               : 'max(2rem, env(safe-area-inset-left))',
             paddingRight: isMobileLandscape
               ? 'max(1rem, env(safe-area-inset-right))'
