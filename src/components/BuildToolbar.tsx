@@ -40,6 +40,7 @@ interface BuildToolbarProps {
   biusReady?: boolean;
   biusUnlocked?: boolean;
   activeWaveCount?: number;
+  reserveBottomBiusBar?: boolean;
   feedbackToast: { text: string; ok: boolean } | null;
   onSelectTool: (tool: ToolMode) => void;
   onRotateFixture: () => void;
@@ -85,6 +86,7 @@ export const BuildToolbar: React.FC<BuildToolbarProps> = ({
   biusReady,
   biusUnlocked,
   activeWaveCount = 0,
+  reserveBottomBiusBar = false,
   feedbackToast,
   onSelectTool,
   onRotateFixture,
@@ -198,9 +200,13 @@ export const BuildToolbar: React.FC<BuildToolbarProps> = ({
           data-ui-theme={theme}
           className="pointer-events-auto fixed right-2 sm:right-4 z-30 flex flex-col items-end gap-1.5"
           style={{
-            bottom: isBuilding
-              ? 'calc(8.75rem + env(safe-area-inset-bottom))'
-              : 'calc(5rem + env(safe-area-inset-bottom))',
+            bottom: reserveBottomBiusBar
+              ? isBuilding
+                ? 'calc(12.75rem + env(safe-area-inset-bottom))'
+                : 'calc(9rem + env(safe-area-inset-bottom))'
+              : isBuilding
+                ? 'calc(8.75rem + env(safe-area-inset-bottom))'
+                : 'calc(5rem + env(safe-area-inset-bottom))',
             right: 'max(0.5rem, env(safe-area-inset-right))',
           }}
         >
@@ -288,6 +294,13 @@ export const BuildToolbar: React.FC<BuildToolbarProps> = ({
           paddingRight: 'max(0.5rem, env(safe-area-inset-right))',
         }}
       >
+        {/* Stack sheets, active build strip, and feedback toast cleanly above portrait Kerah BIUS bar */}
+        <div
+          className="pointer-events-none w-full flex flex-col items-center gap-1.5"
+          style={{
+            marginBottom: reserveBottomBiusBar ? '4.5rem' : undefined,
+          }}
+        >
         {/* Action Feedback Toast */}
         {feedbackToast && (
           <div
@@ -307,7 +320,9 @@ export const BuildToolbar: React.FC<BuildToolbarProps> = ({
           <section
             aria-label="Menu Bina"
             data-testid="sheet-bina"
-            className={`pointer-events-auto w-full max-w-lg max-h-[58vh] backdrop-blur-md border rounded-2xl shadow-lg flex flex-col overflow-hidden ui-theme-transition ${pal.panelSurface}`}
+            className={`pointer-events-auto w-full max-w-lg ${
+              reserveBottomBiusBar ? 'max-h-[48vh]' : 'max-h-[58vh]'
+            } backdrop-blur-md border rounded-2xl shadow-lg flex flex-col overflow-hidden ui-theme-transition ${pal.panelSurface}`}
           >
             <div className={`px-3.5 py-2 border-b flex items-center justify-between gap-2 shrink-0 ${pal.borderSubtle}`}>
               <div className="min-w-0">
@@ -463,7 +478,9 @@ export const BuildToolbar: React.FC<BuildToolbarProps> = ({
           <section
             aria-label="Menu Urus"
             data-testid="sheet-urus"
-            className={`pointer-events-auto w-full max-w-lg max-h-[58vh] backdrop-blur-md border rounded-2xl shadow-lg flex flex-col overflow-hidden ui-theme-transition ${pal.panelSurface}`}
+            className={`pointer-events-auto w-full max-w-lg ${
+              reserveBottomBiusBar ? 'max-h-[48vh]' : 'max-h-[58vh]'
+            } backdrop-blur-md border rounded-2xl shadow-lg flex flex-col overflow-hidden ui-theme-transition ${pal.panelSurface}`}
           >
             <div className={`px-3.5 py-2 border-b flex items-center justify-between gap-2 shrink-0 ${pal.borderSubtle}`}>
               <h2 className={`font-display font-bold text-sm ${pal.titleText}`}>Urus Klinik</h2>
@@ -637,6 +654,7 @@ export const BuildToolbar: React.FC<BuildToolbarProps> = ({
             </div>
           </div>
         )}
+        </div>
 
         {/* Fixed 3-Button Bottom Dock — fits 320px without horizontal scrolling */}
         <nav

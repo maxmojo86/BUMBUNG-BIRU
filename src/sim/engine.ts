@@ -11,6 +11,7 @@ import {
   BIUS_INITIAL_PKD_BUDGET_RM,
   createDistrictBenefit,
   getActiveDistrictBenefitModifiers,
+  getDeployableClinicStaff,
   getNextScreeningBatch,
   previewDeploymentCoverageGaps,
   recordOperatingExpense,
@@ -2841,26 +2842,74 @@ export function applyCommand(state: SimState, cmd: SimCommand): CommandResult {
     case 'DEPLOY_BIUS_OPERATION': {
       const bius = state.bius;
       if (!bius.facilityUnlocked) {
-        return { ok: false, message: 'Buka kemudahan Unit Tindak Balas BIUS terlebih dahulu.' };
+        return { ok: false, message: 'BIUS belum dibuka.' };
       }
       if (bius.activeOperation) {
-        return { ok: false, message: 'Satu operasi BIUS sedang berjalan.' };
+        return { ok: false, message: 'Sedang dikerah… Satu operasi BIUS sedang berjalan.' };
       }
+      if (state.shiftEnded) {
+        return { ok: false, message: 'Syif klinik telah tamat.' };
+      }
+
+      // Revalidate campaign incident status and exact deadline BEFORE mutating any staff or rooms
+      let targetIncident: import('../bius/types').CampaignIncident | null = null;
+      let campaignAbsMin = 0;
+      let campaignEscalated = false;
+
+      if (cmd.incidentId && state.campaign?.active) {
+        const inc = state.campaign.incidents.find((i) => i.incidentId === cmd.incidentId);
+        if (!inc) {
+          return { ok: false, message: 'Insiden gelombang kempen tidak ditemui.' };
+        }
+        campaignAbsMin = getCurrentCampaignAbsMinute(state);
+        if (
+          inc.status === 'missed' ||
+          inc.deadlinePenaltyApplied ||
+          ((inc.status === 'alerted' || inc.status === 'escalated') &&
+            campaignAbsMin >= inc.deadlineAbsMinute)
+        ) {
+          if (!inc.deadlinePenaltyApplied && campaignAbsMin >= inc.deadlineAbsMinute) {
+            applyMissedIncidentPenaltyOnce(state, inc, campaignAbsMin);
+          }
+          return { ok: false, message: 'Gelombang sudah tamat' };
+        }
+        if (inc.status === 'in_progress') {
+          return { ok: false, message: 'Sedang dikerah… Gelombang ini sedang ditangani.' };
+        }
+        if (inc.status !== 'alerted' && inc.status !== 'escalated') {
+          return {
+            ok: false,
+            message:
+              inc.status === 'scheduled'
+                ? 'Gelombang ini belum aktif.'
+                : 'Gelombang sudah tamat',
+          };
+        }
+        targetIncident = inc;
+        campaignEscalated =
+          inc.status === 'escalated' || campaignAbsMin >= inc.escalationAbsMinute;
+      }
+
+      const deployableNow = getDeployableClinicStaff(state);
+      if (deployableNow.length < 3) {
+        return { ok: false, message: 'Perlu 3 staf tersedia.' };
+      }
+
       const uniqueIds = Array.from(new Set(cmd.staffIds));
       if (uniqueIds.length !== 3) {
         return { ok: false, message: 'Pilih tepat 3 orang staf klinik untuk skuad BIUS.' };
       }
       const deployedStaff: StaffMember[] = [];
       for (const sid of uniqueIds) {
-        const st = state.staff.find((s) => s.id === sid && s.state !== 'deployed');
+        const st = deployableNow.find((s) => s.id === sid);
         if (!st) {
           return { ok: false, message: 'Staf dipilih tidak ditemui atau sedang dikerah.' };
         }
         deployedStaff.push(st);
       }
 
+      // All validations passed — now safely mutate clinic stations, staff, and active operation
       const coverageLostRooms = previewDeploymentCoverageGaps(state, uniqueIds);
-      const deployedSet = new Set(uniqueIds);
       for (const st of deployedStaff) {
         for (const room of state.rooms) {
           if (room.activeStaffId === st.id && room.activePatientId) {
@@ -2890,47 +2939,41 @@ export function applyCommand(state: SimState, cmd: SimCommand): CommandResult {
         st.onBreak = false;
         st.path = [];
       }
-      void deployedSet;
       state.stationVersion++;
 
       bius.operationCounter++;
-      if (cmd.incidentId && state.campaign?.active) {
-        const inc = state.campaign.incidents.find((i) => i.incidentId === cmd.incidentId);
-        if (!inc) {
-          return { ok: false, message: 'Insiden gelombang kempen tidak ditemui.' };
-        }
-        if (inc.status !== 'alerted' && inc.status !== 'escalated') {
-          return { ok: false, message: 'Gelombang ini belum aktif atau sudah diselesaikan.' };
-        }
-        const absMin = getCurrentCampaignAbsMinute(state);
-        const escalated = inc.status === 'escalated' || absMin >= inc.escalationAbsMinute;
-        inc.status = 'in_progress';
-        inc.deployedAtAbsMinute = absMin;
-        inc.deployedEscalated = escalated;
+      if (targetIncident) {
+        targetIncident.status = 'in_progress';
+        targetIncident.deployedAtAbsMinute = campaignAbsMin;
+        targetIncident.deployedEscalated = campaignEscalated;
 
         // Assign BIUS music set strictly by order of actual deployments (1,3,5 -> main; 2,4 -> alt)
         // and retain the same set if this incident is ever retried.
-        if (!inc.musicSet) {
+        if (!targetIncident.musicSet) {
           bius.deploymentCount = (bius.deploymentCount ?? 0) + 1;
-          inc.musicSet = getBiusMusicSetForDeploymentOrder(bius.deploymentCount);
+          targetIncident.musicSet = getBiusMusicSetForDeploymentOrder(bius.deploymentCount);
         }
         const deploymentOrder = Math.max(1, bius.deploymentCount ?? bius.operationCounter);
 
-        const instanceId = `bius_op_${bius.operationCounter}_${inc.incidentId}`;
+        const instanceId = `bius_op_${bius.operationCounter}_${targetIncident.incidentId}`;
         const createdOp = createCampaignTacticalOperation(
           instanceId,
-          inc,
+          targetIncident,
           deployedStaff,
           coverageLostRooms,
-          escalated
+          campaignEscalated
         );
-        createdOp.musicSet = inc.musicSet;
+        createdOp.musicSet = targetIncident.musicSet;
         createdOp.deploymentOrder = deploymentOrder;
         bius.activeOperation = createdOp;
-        emitSoundCue(state, 'bius_deploy', `Skuad BIUS dikerah menangani ${inc.monsterNameBm}!`);
+        emitSoundCue(
+          state,
+          'bius_deploy',
+          `Skuad BIUS dikerah menangani ${targetIncident.monsterNameBm}!`
+        );
         return {
           ok: true,
-          message: `Skuad BIUS dikerah ke ${inc.operationTitle} (${escalated ? 'Meningkat' : 'Tindak Balas Awal'}). Masa klinik dibekukan.`,
+          message: `Skuad BIUS dikerah ke ${targetIncident.operationTitle} (${campaignEscalated ? 'Meningkat' : 'Tindak Balas Awal'}). Masa klinik dibekukan.`,
           createdId: instanceId,
         };
       }

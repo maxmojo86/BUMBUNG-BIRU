@@ -10,6 +10,7 @@ import {
 } from './audio/musicRouting';
 import { ClinicSoundEngine, loadAudioSettings } from './audio/soundEngine';
 import { onBiusArtLoaded, preloadBiusTacticalArt } from './bius/biusArtAtlas';
+import { deriveKerahBiusState } from './bius/deploymentControl';
 import { onMonsterSpritesLoaded, preloadMonsterSpriteSheets } from './bius/monsterSpriteCache';
 import {
   createBiusTutorialOperation,
@@ -26,6 +27,11 @@ import { ClassicTutorialGuide } from './components/ClassicTutorialGuide';
 import { DailyCloseModal } from './components/DailyCloseModal';
 import { DevSpritePreview } from './components/DevSpritePreview';
 import { InspectorPanel } from './components/InspectorPanel';
+import {
+  BiusSquadPickerModal,
+  KerahBiusControl,
+  useKerahBiusPlacement,
+} from './components/KerahBiusControl';
 import { OnboardingBrief } from './components/OnboardingBrief';
 import { PatientRecordsPage } from './components/PatientRecordsPage';
 import { ShiftReportModal } from './components/ShiftReportModal';
@@ -106,6 +112,12 @@ export default function App() {
   const [saveToast, setSaveToast] = useState<string | null>(null);
   const [feedbackToast, setFeedbackToast] = useState<{ text: string; ok: boolean } | null>(null);
   const [cameraZoomDisplay, setCameraZoomDisplay] = useState(1);
+  const [selectedBiusSquadIds, setSelectedBiusSquadIds] = useState<string[]>([]);
+  const [squadPickerIncidentId, setSquadPickerIncidentId] = useState<string | null>(null);
+  const [squadPickerError, setSquadPickerError] = useState<string | null>(null);
+  const [isDeployingBius, setIsDeployingBius] = useState(false);
+  const deployingBiusRef = useRef(false);
+  const kerahBiusPlacement = useKerahBiusPlacement();
   const [showSpritePreview, setShowSpritePreview] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     return new URLSearchParams(window.location.search).get('preview') === 'sprites';
@@ -288,6 +300,11 @@ export default function App() {
     setDrawer('none');
     setActiveSheet('none');
     setSelection({ kind: 'none' });
+    setSelectedBiusSquadIds([]);
+    setSquadPickerIncidentId(null);
+    setSquadPickerError(null);
+    setIsDeployingBius(false);
+    deployingBiusRef.current = false;
     setShowOnboarding(true);
     setShowCertificateOverride(false);
     cameraRef.current = createCenteredCamera(window.innerWidth, window.innerHeight);
@@ -319,6 +336,11 @@ export default function App() {
     setDrawer('none');
     setActiveSheet('none');
     setSelection({ kind: 'none' });
+    setSelectedBiusSquadIds([]);
+    setSquadPickerIncidentId(null);
+    setSquadPickerError(null);
+    setIsDeployingBius(false);
+    deployingBiusRef.current = false;
     setShowOnboarding(false);
     setShowCertificateOverride(false);
     cameraRef.current = createCenteredCamera(window.innerWidth, window.innerHeight);
@@ -424,6 +446,10 @@ export default function App() {
   }, [savedGame]);
 
   const returnFromClinicToTitle = useCallback(() => {
+    setSquadPickerIncidentId(null);
+    setSquadPickerError(null);
+    setIsDeployingBius(false);
+    deployingBiusRef.current = false;
     persistAutosave(true);
     const latestSaved = loadAutosaveFromStorage();
     setSavedGame(latestSaved);
@@ -432,6 +458,53 @@ export default function App() {
       createDirectLoopDirective(getTitleLoop(latestSaved), 0.5)
     );
   }, [persistAutosave]);
+
+  const handleDeployBiusOperation = useCallback(
+    (cmd: Extract<SimCommand, { type: 'DEPLOY_BIUS_OPERATION' }>) => {
+      if (deployingBiusRef.current || simRef.current.bius.activeOperation) {
+        return;
+      }
+      deployingBiusRef.current = true;
+      setIsDeployingBius(true);
+      setSquadPickerError(null);
+      try {
+        const res = executeCommand(cmd);
+        if (res.ok) {
+          setSquadPickerIncidentId(null);
+          setSquadPickerError(null);
+          setDrawer('none');
+          setActiveSheet('none');
+        } else {
+          setSquadPickerError(res.message || 'Pengerahan BIUS tidak dapat diteruskan.');
+        }
+      } finally {
+        deployingBiusRef.current = false;
+        setIsDeployingBius(false);
+      }
+    },
+    [executeCommand]
+  );
+
+  const handlePressKerahBius = useCallback(() => {
+    const live = deriveKerahBiusState(
+      simRef.current,
+      selectedBiusSquadIds,
+      deployingBiusRef.current
+    );
+    if (!live.canClick || !live.activeIncident) return;
+    if (live.hasValidSquad) {
+      handleDeployBiusOperation({
+        type: 'DEPLOY_BIUS_OPERATION',
+        operationId: 'op_campaign_wave',
+        incidentId: live.activeIncident.incidentId,
+        staffIds: live.validSelectedStaffIds,
+      });
+      return;
+    }
+    setSquadPickerError(null);
+    setActiveSheet('none');
+    setSquadPickerIncidentId(live.activeIncident.incidentId);
+  }, [selectedBiusSquadIds, handleDeployBiusOperation]);
 
   const handleBiusTutorialCommand = useCallback(
     (cmd: SimCommand): { ok: boolean; message: string } => {
@@ -575,7 +648,11 @@ export default function App() {
       // Advance fixed-step simulation strictly according to sim speed (0, 1, 2, 4)
       // Freeze clinic clock completely while a BIUS tactical operation board is open!
       const state = simRef.current;
+      let waveStatusChanged = false;
       if (state.speed > 0 && !state.shiftEnded && !state.bius.activeOperation) {
+        const prevWaveSig = state.campaign?.active
+          ? state.campaign.incidents.map((i) => i.status).join(',')
+          : '';
         accumulator += dtMs * state.speed;
         let stepped = false;
         let maxSteps = 12;
@@ -594,6 +671,12 @@ export default function App() {
               setSavedGame(loadAutosaveFromStorage());
             }
             break;
+          }
+        }
+        if (stepped && state.campaign?.active) {
+          const nextWaveSig = state.campaign.incidents.map((i) => i.status).join(',');
+          if (nextWaveSig !== prevWaveSig) {
+            waveStatusChanged = true;
           }
         }
 
@@ -622,8 +705,8 @@ export default function App() {
       // Sync ambient rain audio with simulation weather
       soundRef.current?.setRainIntensity(state.weather.rainIntensity);
 
-      // Sync React HUD ~5 times/sec or immediately when shift ends
-      if (now - lastUiSyncTime >= 200 || state.shiftEnded) {
+      // Sync React HUD ~5 times/sec or immediately when a wave changes status or shift ends
+      if (now - lastUiSyncTime >= 200 || state.shiftEnded || waveStatusChanged) {
         lastUiSyncTime = now;
         setSimVersion((v) => v + 1);
       }
@@ -916,6 +999,13 @@ export default function App() {
   const classicCompletion = isClassicTutorial ? evaluateClassicCompletion(state) : null;
 
   const isCampaign = Boolean(state.campaign?.active);
+  const kerahBiusDerived = deriveKerahBiusState(state, selectedBiusSquadIds, isDeployingBius);
+  const showBottomKerahBiusBar = Boolean(
+    isCampaign &&
+      kerahBiusPlacement === 'bottom' &&
+      !state.bius.activeOperation &&
+      !state.shiftEnded
+  );
   const showCampaignCertificate = Boolean(
     isCampaign &&
       state.campaign?.frozenResult &&
@@ -957,6 +1047,8 @@ export default function App() {
         theme={visualTheme}
         biusUnlockPulseKey={biusUnlockPulseKey}
         tutorialHighlight={classicStepView?.uiHighlight ?? 'none'}
+        kerahBiusPlacement={kerahBiusPlacement}
+        kerahBiusDerived={kerahBiusDerived}
         muted={muted}
         musicVolume={musicVolume}
         saveToast={saveToast}
@@ -992,6 +1084,7 @@ export default function App() {
           setActiveSheet('none');
           setDrawer((d) => (d === 'bius' ? 'none' : 'bius'));
         }}
+        onPressKerahBius={handlePressKerahBius}
         onOpenCertificate={() => setShowCertificateOverride(true)}
       />
 
@@ -1016,7 +1109,14 @@ export default function App() {
       {state.bius.lastReturnDebrief &&
         !state.bius.lastReturnDebrief.dismissed &&
         !state.bius.activeOperation && (
-          <aside className="pointer-events-auto fixed left-4 bottom-24 z-30 w-96 max-w-[calc(100vw-2rem)] bg-[#F7F5EF]/98 backdrop-blur-sm border border-[#1D4E9E] rounded-xl shadow-lg p-4 space-y-2.5 text-xs">
+          <aside
+            className="pointer-events-auto fixed left-4 z-30 w-96 max-w-[calc(100vw-2rem)] bg-[#F7F5EF]/98 backdrop-blur-sm border border-[#1D4E9E] rounded-xl shadow-lg p-4 space-y-2.5 text-xs"
+            style={{
+              bottom: showBottomKerahBiusBar
+                ? 'calc(9rem + env(safe-area-inset-bottom))'
+                : 'calc(5.5rem + env(safe-area-inset-bottom))',
+            }}
+          >
             <div className="flex items-start justify-between gap-2 pb-2 border-b border-[#DED9CC]">
               <div>
                 <div className="font-display font-bold text-sm text-[#143672] flex items-center gap-1.5">
@@ -1085,6 +1185,11 @@ export default function App() {
         state={state}
         drawer={drawer}
         selection={selection}
+        selectedBiusSquadIds={selectedBiusSquadIds}
+        isDeployingBius={isDeployingBius}
+        reserveBottomBiusBar={showBottomKerahBiusBar}
+        onChangeSelectedBiusSquadIds={setSelectedBiusSquadIds}
+        onDeployBiusOperation={handleDeployBiusOperation}
         onClose={() => {
           setDrawer('none');
           setSelection({ kind: 'none' });
@@ -1103,6 +1208,20 @@ export default function App() {
         onCommand={(cmd) => executeCommand(cmd)}
       />
 
+      {/* Mobile & Tablet Portrait: Fixed Full-Width Kerah BIUS Action Area above Bottom Controls */}
+      {showBottomKerahBiusBar && (
+        <KerahBiusControl
+          variant="bottom"
+          theme={visualTheme}
+          derived={kerahBiusDerived}
+          onPressKerah={handlePressKerahBius}
+          onOpenWaveDrawer={() => {
+            setActiveSheet('none');
+            setDrawer((d) => (d === 'bius' ? 'none' : 'bius'));
+          }}
+        />
+      )}
+
       {/* Bottom Build & Management Toolbar */}
       <BuildToolbar
         theme={visualTheme}
@@ -1115,13 +1234,8 @@ export default function App() {
         zoom={cameraZoomDisplay}
         biusReady={state.bius.qualified && !state.bius.facilityUnlocked}
         biusUnlocked={state.bius.facilityUnlocked}
-        activeWaveCount={
-          state.campaign?.active
-            ? state.campaign.incidents.filter(
-                (inc) => inc.status === 'alerted' || inc.status === 'escalated'
-              ).length
-            : 0
-        }
+        activeWaveCount={kerahBiusDerived.activeIncidents.length}
+        reserveBottomBiusBar={showBottomKerahBiusBar}
         feedbackToast={feedbackToast}
         onSelectTool={(nextTool) => {
           hoverRef.current.dragStart = null;
@@ -1147,6 +1261,36 @@ export default function App() {
         onZoomOut={() => adjustZoom(0.86)}
         onResetCamera={resetCamera}
       />
+
+      {/* Compact BIUS Squad Picker Modal (opened when Kerah BIUS is pressed without 3 preselected valid staff) */}
+      {squadPickerIncidentId && !state.bius.activeOperation && !state.shiftEnded && (
+        <BiusSquadPickerModal
+          theme={visualTheme}
+          state={state}
+          incidentId={squadPickerIncidentId}
+          selectedStaffIds={selectedBiusSquadIds}
+          isDeploying={isDeployingBius}
+          errorMessage={squadPickerError}
+          onChangeSelectedStaffIds={(nextIds) => {
+            setSelectedBiusSquadIds(nextIds);
+            if (squadPickerError && !squadPickerError.includes('tamat')) {
+              setSquadPickerError(null);
+            }
+          }}
+          onConfirmDeploy={(incId, staffIds) =>
+            handleDeployBiusOperation({
+              type: 'DEPLOY_BIUS_OPERATION',
+              operationId: 'op_campaign_wave',
+              incidentId: incId,
+              staffIds,
+            })
+          }
+          onClose={() => {
+            setSquadPickerIncidentId(null);
+            setSquadPickerError(null);
+          }}
+        />
+      )}
 
       {/* Elevated Pixel-Art BIUS Tactical Operation Layer */}
       {state.bius.activeOperation && (

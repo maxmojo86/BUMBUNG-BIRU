@@ -11,7 +11,6 @@ import {
   Droplets,
   X,
   Award,
-  AlertTriangle,
   MoreHorizontal,
   Pause,
   Play,
@@ -20,12 +19,14 @@ import {
   formatDayClockFromMinuteOfDay,
   getDayNameBm,
 } from '../bius/campaign';
+import type { KerahBiusDerivedState } from '../bius/deploymentControl';
 import { formatGameClock, TARGET_COMPLETED_VISITS, TICKS_PER_GAME_MINUTE } from '../sim/data';
 import { getCompletedCount } from '../sim/engine';
 import { normalizeMalayDisplayText } from '../sim/locale';
 import { SimSpeed, SimState } from '../sim/types';
 import { TutorialUiHighlight } from '../sim/classicTutorial';
 import { THEME_PALETTE, VisualTheme } from '../ui/theme';
+import { KerahBiusControl, KerahBiusPlacement } from './KerahBiusControl';
 import { AtlasButton, AtlasIcon } from './SkinnedUi';
 import { MusicVolumeControl } from './MusicVolumeControl';
 
@@ -34,6 +35,8 @@ interface TopHudProps {
   theme: VisualTheme;
   biusUnlockPulseKey: number;
   tutorialHighlight?: TutorialUiHighlight;
+  kerahBiusPlacement: KerahBiusPlacement;
+  kerahBiusDerived: KerahBiusDerivedState;
   muted: boolean;
   musicVolume: number;
   saveToast: string | null;
@@ -48,6 +51,7 @@ interface TopHudProps {
   onToggleAlertsDrawer: () => void;
   onOpenProgramsDrawer: () => void;
   onOpenBiusDrawer: () => void;
+  onPressKerahBius: () => void;
   onOpenCertificate?: () => void;
 }
 
@@ -56,6 +60,8 @@ export const TopHud: React.FC<TopHudProps> = ({
   theme,
   biusUnlockPulseKey,
   tutorialHighlight = 'none',
+  kerahBiusPlacement,
+  kerahBiusDerived,
   muted,
   musicVolume,
   saveToast,
@@ -70,6 +76,7 @@ export const TopHud: React.FC<TopHudProps> = ({
   onToggleAlertsDrawer,
   onOpenProgramsDrawer,
   onOpenBiusDrawer,
+  onPressKerahBius,
   onOpenCertificate,
 }) => {
   const [dismissedPaId, setDismissedPaId] = useState<string | null>(null);
@@ -116,13 +123,10 @@ export const TopHud: React.FC<TopHudProps> = ({
   const visitFeeRm = state.economy?.visitOperationFeeRm ?? 90;
 
   const camp = state.campaign?.active ? state.campaign : null;
+  const showHeaderKerahBius = Boolean(camp && kerahBiusPlacement === 'header');
   const clockText = camp
     ? formatDayClockFromMinuteOfDay(Math.floor(state.tick / TICKS_PER_GAME_MINUTE), camp.hours)
     : formatGameClock(state.tick);
-  const activeCampaignWaves = camp
-    ? camp.incidents.filter((inc) => inc.status === 'alerted' || inc.status === 'escalated')
-    : [];
-  const hasEscalatedWave = activeCampaignWaves.some((inc) => inc.status === 'escalated');
 
   const speeds: Array<{ val: SimSpeed; label: string; title: string }> = [
     { val: 0, label: '', title: 'Jeda (Space)' },
@@ -236,9 +240,9 @@ export const TopHud: React.FC<TopHudProps> = ({
             )}
           </div>
 
-          {/* Mobile (< sm): Compact 44px Pause/Play + 44px Speed Cycle */}
+          {/* Compact 44px Pause/Play + 44px Speed Cycle (mobile & tight landscape campaign header) */}
           <div
-            className={`flex sm:hidden items-center gap-0.5 rounded-lg border p-0.5 shrink-0 ${
+            className={`flex ${showHeaderKerahBius ? 'md:hidden' : 'sm:hidden'} items-center gap-0.5 rounded-lg border p-0.5 shrink-0 ${
               isBius
                 ? 'bg-[#091421] border-[#1F4B70]'
                 : 'bg-[#E8E4D8] border-[#D5D0C3]'
@@ -289,9 +293,9 @@ export const TopHud: React.FC<TopHudProps> = ({
             </button>
           </div>
 
-          {/* Tablet / Landscape / Desktop (sm+): Full 4-button Speed Segmented Control */}
+          {/* Tablet / Landscape / Desktop: Full 4-button Speed Segmented Control */}
           <div
-            className={`hidden sm:flex items-center gap-0.5 p-0.5 rounded-lg border ui-theme-transition shrink-0 ${
+            className={`hidden ${showHeaderKerahBius ? 'md:flex' : 'sm:flex'} items-center gap-0.5 p-0.5 rounded-lg border ui-theme-transition shrink-0 ${
               isBius
                 ? 'bg-[#091421] border-[#1F4B70]'
                 : 'bg-[#E8E4D8] border-[#D5D0C3]'
@@ -334,17 +338,17 @@ export const TopHud: React.FC<TopHudProps> = ({
           </div>
         </div>
 
-        {/* Center: Always-Visible Baki Tunai (tappable to view detailed Program & Hasil) */}
-        <div className="flex items-center justify-center gap-3 min-w-0 flex-1">
+        {/* Center: Always-Visible Baki Tunai + Permanent Campaign BIUS Deployment Control (Desktop & Landscape) */}
+        <div className="flex items-center justify-center gap-1.5 sm:gap-2.5 min-w-0 flex-1">
           <button
             type="button"
             onClick={onOpenProgramsDrawer}
             title={`Baki Tunai semasa (+RM ${visitFeeRm} Bayaran Operasi PKD/lawatan). Ketik untuk pecahan Program & Hasil.`}
             aria-label={`Baki Tunai RM ${state.cash.toLocaleString('en-MY')}. Buka Program dan Hasil`}
             data-testid="hud-cash"
-            className="min-h-[44px] px-1.5 sm:px-2.5 rounded-lg flex items-center gap-1.5 whitespace-nowrap cursor-pointer hover:opacity-85 transition-opacity focus-visible:outline-2 focus-visible:outline-offset-1"
+            className="min-h-[44px] px-1.5 sm:px-2.5 rounded-lg flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer hover:opacity-85 transition-opacity focus-visible:outline-2 focus-visible:outline-offset-1"
           >
-            <span className={`hidden md:inline text-xs font-medium ${pal.mutedText}`}>
+            <span className={`hidden ${showHeaderKerahBius ? 'xl:inline' : 'md:inline'} text-xs font-medium ${pal.mutedText}`}>
               Baki Tunai
             </span>
             <span
@@ -363,7 +367,7 @@ export const TopHud: React.FC<TopHudProps> = ({
           {/* Subtle progress counter on spacious desktop only */}
           <div
             title="Rawatan Selesai"
-            className="hidden xl:flex items-baseline gap-1 text-xs whitespace-nowrap"
+            className={`hidden ${showHeaderKerahBius ? '2xl:flex' : 'xl:flex'} items-baseline gap-1 text-xs whitespace-nowrap shrink-0`}
           >
             <span className="opacity-35 mr-1" aria-hidden="true">·</span>
             <span className={pal.mutedText}>Selesai</span>
@@ -371,6 +375,16 @@ export const TopHud: React.FC<TopHudProps> = ({
               {completedCount}/{TARGET_COMPLETED_VISITS}
             </span>
           </div>
+
+          {showHeaderKerahBius && (
+            <KerahBiusControl
+              variant="header"
+              theme={theme}
+              derived={kerahBiusDerived}
+              onPressKerah={onPressKerahBius}
+              onOpenWaveDrawer={onOpenBiusDrawer}
+            />
+          )}
         </div>
 
         {/* Right: Compact More (⋯) Menu + Fixed Home (Menu Utama) Slot */}
@@ -547,50 +561,27 @@ export const TopHud: React.FC<TopHudProps> = ({
         </div>
       )}
 
-      {/* Urgent Action Bar: Hujan Lebat (Lap Air) and/or Active BIUS Wave */}
-      {(hasFloodedTiles || activeCampaignWaves.length > 0) && (
+      {/* Urgent Action Bar: Hujan Lebat (Lap Air) */}
+      {hasFloodedTiles && (
         <div className="pointer-events-auto self-center mt-1.5 px-2 w-full max-w-lg flex flex-wrap items-center justify-center gap-2">
-          {hasFloodedTiles && (
-            <button
-              type="button"
-              onClick={onDispatchMop}
-              title="Kerah Pekerja Am Lap Air"
-              data-testid="urgent-lap-air"
-              className={`min-h-[44px] px-3.5 py-2 text-xs font-bold rounded-xl border shadow-md inline-flex items-center gap-2 transition-colors cursor-pointer ${
-                isBius
-                  ? 'bg-[#0E4B78] border-[#38BDF8] text-white hover:bg-[#136099]'
-                  : 'bg-[#1D4E9E] border-[#143672] text-white hover:bg-[#163D7D]'
-              } ${
-                tutorialHighlight === 'mop'
-                  ? 'ring-2 ring-[#F59E0B] ring-offset-2 ring-offset-[#F7F5EF]'
-                  : ''
-              }`}
-            >
-              <Droplets className="w-4 h-4 shrink-0" />
-              <span>Hujan Lebat · Lap Air</span>
-            </button>
-          )}
-
-          {activeCampaignWaves.length > 0 && (
-            <button
-              type="button"
-              onClick={onOpenBiusDrawer}
-              title="Buka Unit BIUS untuk gelombang aktif"
-              data-testid="urgent-bius-wave"
-              className={`min-h-[44px] px-3.5 py-2 text-xs font-bold rounded-xl border shadow-md inline-flex items-center gap-2 transition-colors cursor-pointer ${
-                hasEscalatedWave
-                  ? isBius
-                    ? 'bg-[#3D1418] border-[#F87171] text-[#FECACA] hover:bg-[#521A20]'
-                    : 'bg-[#FDF1EE] border-[#DC2626] text-[#991B1B] hover:bg-[#FEE2E2]'
-                  : isBius
-                    ? 'bg-[#10304F] border-[#38BDF8] text-[#E0F2FE] hover:bg-[#17416A]'
-                    : 'bg-[#EFF6FF] border-[#1D4E9E] text-[#143672] hover:bg-[#DBEAFE]'
-              }`}
-            >
-              <AlertTriangle className="w-4 h-4 shrink-0" />
-              <span>Gelombang BIUS ({activeCampaignWaves.length})</span>
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={onDispatchMop}
+            title="Kerah Pekerja Am Lap Air"
+            data-testid="urgent-lap-air"
+            className={`min-h-[44px] px-3.5 py-2 text-xs font-bold rounded-xl border shadow-md inline-flex items-center gap-2 transition-colors cursor-pointer ${
+              isBius
+                ? 'bg-[#0E4B78] border-[#38BDF8] text-white hover:bg-[#136099]'
+                : 'bg-[#1D4E9E] border-[#143672] text-white hover:bg-[#163D7D]'
+            } ${
+              tutorialHighlight === 'mop'
+                ? 'ring-2 ring-[#F59E0B] ring-offset-2 ring-offset-[#F7F5EF]'
+                : ''
+            }`}
+          >
+            <Droplets className="w-4 h-4 shrink-0" />
+            <span>Hujan Lebat · Lap Air</span>
+          </button>
         </div>
       )}
 

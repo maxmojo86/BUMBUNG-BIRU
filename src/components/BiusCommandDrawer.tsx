@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   X,
   CheckCircle2,
@@ -17,6 +17,10 @@ import {
   getDayNameBm,
   WAVE_RULES_VERSION,
 } from '../bius/campaign';
+import {
+  getActionableCampaignIncidents,
+  getSuggestedBiusSquadIds,
+} from '../bius/deploymentControl';
 import {
   BIUS_MONSTER_DOSSIER,
   BIUS_OPERATIONS_META,
@@ -37,6 +41,10 @@ import { AtlasButton, AtlasIcon, AtlasProgressBar } from './SkinnedUi';
 interface BiusCommandDrawerProps {
   theme: VisualTheme;
   state: SimState;
+  selectedStaffIds: string[];
+  isDeploying: boolean;
+  onChangeSelectedStaffIds: (nextIds: string[]) => void;
+  onDeployOperation: (cmd: Extract<SimCommand, { type: 'DEPLOY_BIUS_OPERATION' }>) => void;
   onClose: () => void;
   onOpenStaffDrawer: () => void;
   onCommand: (cmd: SimCommand) => void;
@@ -71,6 +79,10 @@ function getIncidentStatusMeta(
 export const BiusCommandDrawer: React.FC<BiusCommandDrawerProps> = ({
   theme,
   state,
+  selectedStaffIds,
+  isDeploying,
+  onChangeSelectedStaffIds,
+  onDeployOperation,
   onClose,
   onOpenStaffDrawer,
   onCommand,
@@ -85,13 +97,9 @@ export const BiusCommandDrawer: React.FC<BiusCommandDrawerProps> = ({
   const [showDossier, setShowDossier] = useState(false);
   const [dossierSeries, setDossierSeries] = useState<'I' | 'II'>('I');
 
-  const activeCampaignIncidents = useMemo(
-    () =>
-      camp
-        ? camp.incidents.filter((inc) => inc.status === 'alerted' || inc.status === 'escalated')
-        : [],
-    [camp]
-  );
+  // Always derive live from SimState (never memoized on mutable object references!)
+  const activeCampaignIncidents = camp ? getActionableCampaignIncidents(state) : [];
+  const activeIncidentIdsKey = activeCampaignIncidents.map((inc) => inc.incidentId).join(',');
 
   useEffect(() => {
     if (!camp) return;
@@ -102,35 +110,18 @@ export const BiusCommandDrawer: React.FC<BiusCommandDrawerProps> = ({
       return;
     }
     setSelectedIncidentId(activeCampaignIncidents[0]?.incidentId ?? null);
-  }, [camp, activeCampaignIncidents, selectedIncidentId]);
+  }, [camp, activeIncidentIdsKey, selectedIncidentId]);
 
-  const selectedIncident = useMemo(
-    () =>
-      activeCampaignIncidents.find((inc) => inc.incidentId === selectedIncidentId) ??
-      activeCampaignIncidents[0] ??
-      null,
-    [activeCampaignIncidents, selectedIncidentId]
-  );
+  const selectedIncident =
+    activeCampaignIncidents.find((inc) => inc.incidentId === selectedIncidentId) ??
+    activeCampaignIncidents[0] ??
+    null;
 
-  const deployableStaff = useMemo(() => getDeployableClinicStaff(state), [state]);
-  const [selectedStaffIds, setSelectedStaffIds] = useState<string[]>(() => {
-    const preferred = ['mo', 'general', 'nurse', 'clerk', 'pharmacist'];
-    const picked: string[] = [];
-    for (const r of preferred) {
-      const found = deployableStaff.find((s) => s.role === r && !picked.includes(s.id));
-      if (found) picked.push(found.id);
-      if (picked.length === 3) break;
-    }
-    return picked;
-  });
-
-  const validSelectedIds = selectedStaffIds.filter((id) =>
+  const deployableStaff = getDeployableClinicStaff(state);
+  const validSelectedIds = Array.from(new Set(selectedStaffIds)).filter((id) =>
     deployableStaff.some((s) => s.id === id)
   );
-  const coverageGaps = useMemo(
-    () => previewDeploymentCoverageGaps(state, validSelectedIds),
-    [state, validSelectedIds]
-  );
+  const coverageGaps = previewDeploymentCoverageGaps(state, validSelectedIds);
 
   const rolling = getRollingOperatingBreakdown(state);
   const sustainPct = Math.min(
@@ -142,15 +133,19 @@ export const BiusCommandDrawer: React.FC<BiusCommandDrawerProps> = ({
   const campaignScore = camp ? computeCampaignScoreBreakdown(state) : null;
 
   const toggleStaff = (staffId: string) => {
-    setSelectedStaffIds((prev) => {
-      if (prev.includes(staffId)) {
-        return prev.filter((id) => id !== staffId);
-      }
-      if (prev.length >= 3) {
-        return [...prev.slice(1), staffId];
-      }
-      return [...prev, staffId];
-    });
+    if (validSelectedIds.includes(staffId)) {
+      onChangeSelectedStaffIds(validSelectedIds.filter((id) => id !== staffId));
+      return;
+    }
+    if (validSelectedIds.length >= 3) {
+      onChangeSelectedStaffIds([...validSelectedIds.slice(1), staffId]);
+      return;
+    }
+    onChangeSelectedStaffIds([...validSelectedIds, staffId]);
+  };
+
+  const handleAutoPick = () => {
+    onChangeSelectedStaffIds(getSuggestedBiusSquadIds(state));
   };
 
   const deployAbsenceMinutes = camp
@@ -159,9 +154,10 @@ export const BiusCommandDrawer: React.FC<BiusCommandDrawerProps> = ({
       : 18
     : selectedOpMeta.campaignTimeMinutes;
 
+  const busyDeploying = isDeploying || Boolean(state.bius.activeOperation);
   const canDeploy = camp
-    ? validSelectedIds.length === 3 && Boolean(selectedIncident) && !state.shiftEnded
-    : validSelectedIds.length === 3 && !state.shiftEnded;
+    ? !busyDeploying && validSelectedIds.length === 3 && Boolean(selectedIncident) && !state.shiftEnded
+    : !busyDeploying && validSelectedIds.length === 3 && !state.shiftEnded;
 
   return (
     <>
@@ -476,18 +472,29 @@ export const BiusCommandDrawer: React.FC<BiusCommandDrawerProps> = ({
 
             {/* 3-Staff Roster Picker */}
             <section className={`space-y-2 pt-2 border-t ${pal.borderSubtle}`}>
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <span className={`font-semibold ${pal.bodyText}`}>
                   Pilih 3 Staf Skuad ({validSelectedIds.length}/3)
                 </span>
-                <button
-                  type="button"
-                  onClick={onOpenStaffDrawer}
-                  className={`text-[11px] font-semibold hover:underline inline-flex items-center gap-1 cursor-pointer ${pal.accentText}`}
-                >
-                  <Users className="w-3 h-3" />
-                  Lantik / Urus Staf
-                </button>
+                <div className="flex items-center gap-2.5">
+                  {deployableStaff.length >= 3 && validSelectedIds.length < 3 && (
+                    <button
+                      type="button"
+                      onClick={handleAutoPick}
+                      className={`text-[11px] font-semibold hover:underline cursor-pointer ${pal.accentText}`}
+                    >
+                      Cadang 3
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={onOpenStaffDrawer}
+                    className={`text-[11px] font-semibold hover:underline inline-flex items-center gap-1 cursor-pointer ${pal.accentText}`}
+                  >
+                    <Users className="w-3 h-3" />
+                    Lantik / Urus Staf
+                  </button>
+                </div>
               </div>
 
               <div className="space-y-1.5">
@@ -578,14 +585,14 @@ export const BiusCommandDrawer: React.FC<BiusCommandDrawerProps> = ({
                   disabled={!canDeploy}
                   onClick={() => {
                     if (camp && selectedIncident) {
-                      onCommand({
+                      onDeployOperation({
                         type: 'DEPLOY_BIUS_OPERATION',
                         operationId: 'op_campaign_wave',
                         incidentId: selectedIncident.incidentId,
                         staffIds: validSelectedIds,
                       });
                     } else if (!camp) {
-                      onCommand({
+                      onDeployOperation({
                         type: 'DEPLOY_BIUS_OPERATION',
                         operationId: selectedOpId,
                         staffIds: validSelectedIds,
@@ -596,9 +603,11 @@ export const BiusCommandDrawer: React.FC<BiusCommandDrawerProps> = ({
                 >
                   <Rocket className="w-3.5 h-3.5" />
                   <span className="truncate">
-                    {camp && selectedIncident
-                      ? `Kerah: G${selectedIncident.waveNumber} (${selectedIncident.monsterNameBm})`
-                      : 'Kerahkan Skuad BIUS'}
+                    {busyDeploying
+                      ? 'Sedang dikerah…'
+                      : camp && selectedIncident
+                        ? `Kerah: G${selectedIncident.waveNumber} (${selectedIncident.monsterNameBm})`
+                        : 'Kerahkan Skuad BIUS'}
                   </span>
                 </AtlasButton>
               </div>

@@ -39,6 +39,11 @@ interface InspectorPanelProps {
   state: SimState;
   drawer: DrawerMode;
   selection: SelectionState;
+  selectedBiusSquadIds: string[];
+  isDeployingBius: boolean;
+  reserveBottomBiusBar?: boolean;
+  onChangeSelectedBiusSquadIds: (nextIds: string[]) => void;
+  onDeployBiusOperation: (cmd: Extract<SimCommand, { type: 'DEPLOY_BIUS_OPERATION' }>) => void;
   onClose: () => void;
   onSelect: (sel: SelectionState) => void;
   onSelectFixtureToPlace: (kind: FixtureKind) => void;
@@ -81,6 +86,11 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   state,
   drawer,
   selection,
+  selectedBiusSquadIds,
+  isDeployingBius,
+  reserveBottomBiusBar = false,
+  onChangeSelectedBiusSquadIds,
+  onDeployBiusOperation,
   onClose,
   onSelect,
   onSelectFixtureToPlace,
@@ -110,7 +120,9 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
       data-testid="inspector-panel"
       className={`pointer-events-auto fixed right-2 sm:right-4 top-[66px] z-30 w-80 sm:w-96 max-w-[calc(100vw-1rem)] backdrop-blur-sm border rounded-xl shadow-md flex flex-col overflow-hidden ui-theme-transition ${pal.panelSurface}`}
       style={{
-        bottom: 'calc(4.75rem + env(safe-area-inset-bottom))',
+        bottom: reserveBottomBiusBar
+          ? 'calc(8.75rem + env(safe-area-inset-bottom))'
+          : 'calc(4.75rem + env(safe-area-inset-bottom))',
       }}
     >
       {/* Upgrades Catalogue & Clinic Funding Programs Drawers */}
@@ -130,6 +142,10 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
         <BiusCommandDrawer
           theme={theme}
           state={state}
+          selectedStaffIds={selectedBiusSquadIds}
+          isDeploying={isDeployingBius}
+          onChangeSelectedStaffIds={onChangeSelectedBiusSquadIds}
+          onDeployOperation={onDeployBiusOperation}
           onClose={onClose}
           onOpenStaffDrawer={onOpenStaffDrawer}
           onCommand={onCommand}
