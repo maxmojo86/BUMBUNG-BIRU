@@ -5,6 +5,7 @@ import {
   VISIT_OPERATION_FEE_RM,
 } from './upgrades';
 import { createDefaultBiusState } from '../bius/economy';
+import { ensureDialoguePersistentState } from '../dialogue/dialogueEngine';
 import { getBiusMusicSetForDeploymentOrder } from '../audio/musicRouting';
 import { getDefaultPatientMaladies } from '../render/cosmetics';
 
@@ -127,6 +128,7 @@ function hydrateLegacySaveState(s: SimState): SimState {
       }
     }
   }
+  ensureDialoguePersistentState(s);
   return s;
 }
 

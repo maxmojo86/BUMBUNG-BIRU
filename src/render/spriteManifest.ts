@@ -1,6 +1,15 @@
 import { StaffRole } from '../sim/types';
 
-export type SpriteSheetId = 'staff' | 'patients_a' | 'patients_b' | 'recovered' | 'patient_bench';
+export type SpriteSheetId =
+  | 'staff'
+  | 'patients_a'
+  | 'patients_b'
+  | 'recovered'
+  | 'patient_bench'
+  | 'dialogue_staff_heads'
+  | 'dialogue_patient_heads'
+  | 'dialogue_recovered_heads'
+  | 'dialogue_recovered_bodies';
 
 export type StaffSpriteRowId = 'mo_nadia' | 'clerk' | 'nurse' | 'pharmacist' | 'general';
 
@@ -124,6 +133,10 @@ export const SPRITE_SHEET_URLS: Record<SpriteSheetId, string> = {
   patients_b: '/assets/aistudio/Bumbung_Biru_Modular_Patient_Sprite_Atlas-3_d66b3d2b.png',
   recovered: '/assets/aistudio/Bumbung_Biru_Recovered_Patient_Sprite_Atlas_08f2e97f.png',
   patient_bench: '/assets/aistudio/Bumbung_Biru_modular_patient_sprite_atlas_ec6b32c0.png',
+  dialogue_staff_heads: '/assets/dialogue-heads/staff_heads.png',
+  dialogue_patient_heads: '/assets/dialogue-heads/patient_heads.png',
+  dialogue_recovered_heads: '/assets/dialogue-heads/recovered_heads.png',
+  dialogue_recovered_bodies: '/assets/dialogue-heads/recovered_bodies.png',
 };
 
 export const SPRITE_SHEET_DIMS: Record<SpriteSheetId, { w: number; h: number }> = {
@@ -132,6 +145,10 @@ export const SPRITE_SHEET_DIMS: Record<SpriteSheetId, { w: number; h: number }> 
   patients_b: { w: 2172, h: 724 },
   recovered: { w: 1448, h: 1086 },
   patient_bench: { w: 1536, h: 1024 },
+  dialogue_staff_heads: { w: 864, h: 864 },
+  dialogue_patient_heads: { w: 864, h: 864 },
+  dialogue_recovered_heads: { w: 864, h: 864 },
+  dialogue_recovered_bodies: { w: 1024, h: 1152 },
 };
 
 export const SHEET_NEEDS_WHITE_MATTE_CLEAN: Record<SpriteSheetId, boolean> = {
@@ -140,6 +157,10 @@ export const SHEET_NEEDS_WHITE_MATTE_CLEAN: Record<SpriteSheetId, boolean> = {
   patients_b: true,
   recovered: false,
   patient_bench: false,
+  dialogue_staff_heads: false,
+  dialogue_patient_heads: false,
+  dialogue_recovered_heads: false,
+  dialogue_recovered_bodies: false,
 };
 
 export const STAFF_ROLE_TO_ROW: Record<StaffRole, StaffSpriteRowId> = {

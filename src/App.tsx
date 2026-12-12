@@ -23,6 +23,7 @@ import { TacticalOperationState } from './bius/types';
 import { BiusTacticalView } from './components/BiusTacticalView';
 import { BuildToolbar, DockSheetMode, DrawerMode } from './components/BuildToolbar';
 import { CampaignCertificateModal } from './components/CampaignCertificateModal';
+import { ClinicDialogueOverlay } from './components/ClinicDialogueOverlay';
 import { ClassicTutorialGuide } from './components/ClassicTutorialGuide';
 import { DailyCloseModal } from './components/DailyCloseModal';
 import { DevSpritePreview } from './components/DevSpritePreview';
@@ -37,6 +38,23 @@ import { PatientRecordsPage } from './components/PatientRecordsPage';
 import { ShiftReportModal } from './components/ShiftReportModal';
 import { TitleModeId, TitleScreen } from './components/TitleScreen';
 import { TopHud } from './components/TopHud';
+import {
+  applyPlayerAddressChoice,
+  buildDialogueCanvasVisuals,
+  createInitialDialogueRuntime,
+  dismissPlayerAddress,
+  forceTriggerConversation,
+  loadAmbientBanterPreference,
+  openPlayerAddressDialog,
+  saveAmbientBanterPreference,
+  stepDialogueRuntime,
+} from './dialogue/dialogueEngine';
+import type {
+  ActivePlayerAddressSession,
+  ConversationEncounterType,
+  DialogueCanvasVisuals,
+  DialogueRuntimeState,
+} from './dialogue/types';
 import {
   Camera,
   ClinicTutorialOverlay,
@@ -136,6 +154,39 @@ export default function App() {
     if (typeof window === 'undefined') return false;
     return new URLSearchParams(window.location.search).get('preview') === 'sprites';
   });
+  const [ambientBanterEnabled, setAmbientBanterEnabled] = useState<boolean>(() =>
+    loadAmbientBanterPreference()
+  );
+  const ambientBanterRef = useRef<boolean>(ambientBanterEnabled);
+  ambientBanterRef.current = ambientBanterEnabled;
+  const [showDevDialogueBar, setShowDevDialogueBar] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return new URLSearchParams(window.location.search).get('dev') === 'dialogue';
+  });
+  const dialogueRuntimeRef = useRef<DialogueRuntimeState>(createInitialDialogueRuntime());
+  const lastDialogueVisualsRef = useRef<DialogueCanvasVisuals>({
+    actorOverrides: {},
+    activeBubble: null,
+  });
+  const [dialogueOverlaySession, setDialogueOverlaySession] =
+    useState<ActivePlayerAddressSession | null>(null);
+  const lastOverlaySigRef = useRef<string>('');
+
+  const syncDialogueOverlay = useCallback(() => {
+    const pa = dialogueRuntimeRef.current.activePlayerAddress;
+    const sig = pa ? `${pa.eventId}:${pa.phase}:${pa.selectedChoiceId ?? ''}` : '';
+    if (sig !== lastOverlaySigRef.current) {
+      lastOverlaySigRef.current = sig;
+      setDialogueOverlaySession(pa ? { ...pa } : null);
+    }
+  }, []);
+
+  const resetDialogueRuntime = useCallback(() => {
+    dialogueRuntimeRef.current = createInitialDialogueRuntime();
+    lastDialogueVisualsRef.current = { actorOverrides: {}, activeBubble: null };
+    lastOverlaySigRef.current = '';
+    setDialogueOverlaySession(null);
+  }, []);
 
   const simRef = useRef<SimState>(createInitialClinicState(DEFAULT_SEED, 'kempen_5_hari'));
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -155,6 +206,12 @@ export default function App() {
   toolRef.current = tool;
   const activeSheetRef = useRef<DockSheetMode>(activeSheet);
   activeSheetRef.current = activeSheet;
+  const drawerRef = useRef<DrawerMode>(drawer);
+  drawerRef.current = drawer;
+  const squadPickerRef = useRef<string | null>(squadPickerIncidentId);
+  squadPickerRef.current = squadPickerIncidentId;
+  const showOnboardingRef = useRef<boolean>(showOnboarding);
+  showOnboardingRef.current = showOnboarding;
   const keysHeldRef = useRef<Set<string>>(new Set());
   const soundRef = useRef<ClinicSoundEngine | null>(null);
   const lastProcessedCueIdRef = useRef<string | null>(null);
@@ -166,6 +223,7 @@ export default function App() {
     unlocked: false,
   });
   const tutorialOverlayRef = useRef<ClinicTutorialOverlay | null>(null);
+  const classicEarlyTutorialRef = useRef<boolean>(false);
   const recordedClassicUnlockForTickRef = useRef<string | null>(null);
 
   // Initialize Web Audio sound + music engine, first-tap unlock listeners, and sprite sheets once
@@ -307,6 +365,7 @@ export default function App() {
   const startShiftWithSeed = useCallback((seed: number, scenarioId: ScenarioId = 'kempen_5_hari') => {
     soundRef.current?.unlock();
     resetAnimationTrackers();
+    resetDialogueRuntime();
     simRef.current = createInitialClinicState(seed, scenarioId);
     prevBiusUnlockRef.current = {
       runKey: `${seed}_${scenarioId}`,
@@ -342,6 +401,7 @@ export default function App() {
     const loaded = loadAutosaveFromStorage();
     if (!loaded) return;
     resetAnimationTrackers(loaded.state);
+    resetDialogueRuntime();
     simRef.current = loaded.state;
     prevBiusUnlockRef.current = {
       runKey: `${loaded.state.seed}_${loaded.state.scenarioId}`,
@@ -377,6 +437,7 @@ export default function App() {
   const startClassicTutorial = useCallback(() => {
     soundRef.current?.unlock();
     resetAnimationTrackers();
+    resetDialogueRuntime();
     simRef.current = createInitialClinicState(CLASSIC_TUTORIAL_SEED, 'isnin_pagi', {
       tutorialMode: true,
     });
@@ -413,6 +474,7 @@ export default function App() {
     }
     loaded.state.tutorialMode = true;
     resetAnimationTrackers(loaded.state);
+    resetDialogueRuntime();
     simRef.current = loaded.state;
     prevBiusUnlockRef.current = {
       runKey: `classic_tut_${loaded.state.seed}`,
@@ -464,6 +526,7 @@ export default function App() {
   }, [savedGame]);
 
   const returnFromClinicToTitle = useCallback(() => {
+    resetDialogueRuntime();
     setSquadPickerIncidentId(null);
     setSquadPickerError(null);
     setIsDeployingBius(false);
@@ -475,7 +538,7 @@ export default function App() {
     soundRef.current?.applyMusicDirective(
       createDirectLoopDirective(getTitleLoop(latestSaved), 0.5)
     );
-  }, [persistAutosave]);
+  }, [persistAutosave, resetDialogueRuntime]);
 
   const handleDeployBiusOperation = useCallback(
     (cmd: Extract<SimCommand, { type: 'DEPLOY_BIUS_OPERATION' }>) => {
@@ -580,6 +643,86 @@ export default function App() {
     setMusicVolume(volume);
   }, []);
 
+  const handleToggleAmbientBanter = useCallback(() => {
+    setAmbientBanterEnabled((prev) => {
+      const next = !prev;
+      saveAmbientBanterPreference(next);
+      if (!next) {
+        dialogueRuntimeRef.current.activeAmbient = null;
+      }
+      return next;
+    });
+  }, []);
+
+  const getPrefersReducedMotion = useCallback(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
+    return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  }, []);
+
+  const handleAcceptDialogueInvite = useCallback(() => {
+    if (openPlayerAddressDialog(dialogueRuntimeRef.current)) {
+      syncDialogueOverlay();
+      setSimVersion((v) => v + 1);
+    }
+  }, [syncDialogueOverlay]);
+
+  const handleDismissDialogue = useCallback(() => {
+    if (dismissPlayerAddress(dialogueRuntimeRef.current, getPrefersReducedMotion())) {
+      syncDialogueOverlay();
+      setSimVersion((v) => v + 1);
+    }
+  }, [getPrefersReducedMotion, syncDialogueOverlay]);
+
+  const handleSelectDialogueChoice = useCallback(
+    (choiceId: string) => {
+      const res = applyPlayerAddressChoice(simRef.current, dialogueRuntimeRef.current, choiceId);
+      if (res.applied) {
+        persistAutosave(true);
+      }
+      syncDialogueOverlay();
+      setSimVersion((v) => v + 1);
+    },
+    [persistAutosave, syncDialogueOverlay]
+  );
+
+  const handleForceDevConversation = useCallback(
+    (type: ConversationEncounterType, scriptId?: string) => {
+      const res = forceTriggerConversation(simRef.current, dialogueRuntimeRef.current, type, {
+        scriptId,
+        prefersReducedMotion: getPrefersReducedMotion(),
+      });
+      syncDialogueOverlay();
+      setSimVersion((v) => v + 1);
+      return res;
+    },
+    [getPrefersReducedMotion, syncDialogueOverlay]
+  );
+
+  // Development-only window helper to test all 5 conversation types & reply branches directly
+  useEffect(() => {
+    if (!import.meta.env.DEV || typeof window === 'undefined') return;
+    (window as unknown as Record<string, unknown>).__BUMBUNG_DIALOGUE_DEV__ = {
+      trigger: (type: ConversationEncounterType, scriptId?: string) =>
+        handleForceDevConversation(type, scriptId),
+      accept: handleAcceptDialogueInvite,
+      dismiss: handleDismissDialogue,
+      choose: handleSelectDialogueChoice,
+      getState: () => ({
+        runtime: dialogueRuntimeRef.current,
+        persistent: simRef.current.dialogue,
+        speed: simRef.current.speed,
+      }),
+    };
+    return () => {
+      delete (window as unknown as Record<string, unknown>).__BUMBUNG_DIALOGUE_DEV__;
+    };
+  }, [
+    handleForceDevConversation,
+    handleAcceptDialogueInvite,
+    handleDismissDialogue,
+    handleSelectDialogueChoice,
+  ]);
+
   const handleRotateFixture = useCallback(() => {
     setTool((prev) => {
       if (prev.type !== 'place_fixture') return prev;
@@ -602,7 +745,15 @@ export default function App() {
         setShowSpritePreview((v) => !v);
         return;
       }
+      if (import.meta.env.DEV && e.shiftKey && key === 'c') {
+        e.preventDefault();
+        setShowDevDialogueBar((v) => !v);
+        return;
+      }
       if (key === ' ') {
+        if (dialogueRuntimeRef.current.activePlayerAddress?.phase === 'open') {
+          return;
+        }
         e.preventDefault();
         const cur = simRef.current.speed;
         executeCommand({ type: 'SET_SPEED', speed: cur === 0 ? 1 : 0 }, true);
@@ -615,6 +766,10 @@ export default function App() {
       } else if (key === 'r') {
         handleRotateFixture();
       } else if (key === 'escape') {
+        if (dialogueRuntimeRef.current.activePlayerAddress) {
+          handleDismissDialogue();
+          return;
+        }
         hoverRef.current.dragStart = null;
         setTool({ type: 'select' });
         setActiveSheet('none');
@@ -633,7 +788,7 @@ export default function App() {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
     };
-  }, [screen, executeCommand, handleRotateFixture]);
+  }, [screen, executeCommand, handleRotateFixture, handleDismissDialogue]);
 
   // Fixed-timestep simulation loop + 60fps Canvas 2D render loop
   useEffect(() => {
@@ -663,11 +818,13 @@ export default function App() {
       if (keys.has('a') || keys.has('arrowleft')) cameraRef.current.panX += panSpeed;
       if (keys.has('d') || keys.has('arrowright')) cameraRef.current.panX -= panSpeed;
 
-      // Advance fixed-step simulation strictly according to sim speed (0, 1, 2, 4)
-      // Freeze clinic clock completely while a BIUS tactical operation board is open!
+      // Advance fixed-step simulation strictly according to sim speed (0, 1, 2, 4).
+      // Freeze clinic clock completely while a BIUS tactical board OR player-address reply sheet is open
+      // (transient UI pause gate — never mutates state.speed!).
       const state = simRef.current;
+      const dialoguePaused = dialogueRuntimeRef.current.activePlayerAddress?.phase === 'open';
       let waveStatusChanged = false;
-      if (state.speed > 0 && !state.shiftEnded && !state.bius.activeOperation) {
+      if (state.speed > 0 && !state.shiftEnded && !state.bius.activeOperation && !dialoguePaused) {
         const prevWaveSig = state.campaign?.active
           ? state.campaign.incidents.map((i) => i.status).join(',')
           : '';
@@ -723,6 +880,36 @@ export default function App() {
       // Sync ambient rain audio with simulation weather
       soundRef.current?.setRainIntensity(state.weather.rainIntensity);
 
+      // Step ambient & rare player-address conversation presentation runtime (wall-clock, non-blocking)
+      const canvas = canvasRef.current;
+      const rect = canvas?.getBoundingClientRect();
+      const prefersReducedMotion =
+        typeof window !== 'undefined' &&
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      stepDialogueRuntime(state, dialogueRuntimeRef.current, dtMs, {
+        ambientEnabled: ambientBanterRef.current,
+        viewport: rect
+          ? { camera: cameraRef.current, width: rect.width, height: rect.height }
+          : null,
+        quiet: {
+          toolIsSelect: toolRef.current.type === 'select',
+          isDragging:
+            hoverRef.current.dragStart !== null || gestureRef.current.activePointers.size > 0,
+          drawerOpen: drawerRef.current !== 'none',
+          sheetOpen: activeSheetRef.current !== 'none',
+          modalOpen: showOnboardingRef.current || state.shiftEnded,
+          hasUrgentAlert: state.alerts.some((a) => !a.dismissed && a.severity === 'urgent'),
+          hasFlood: state.tiles.some((t) => t.flooded),
+          isEarlyTutorial: classicEarlyTutorialRef.current,
+          squadPickerOpen: squadPickerRef.current !== null,
+          prefersReducedMotion,
+        },
+      });
+      syncDialogueOverlay();
+      const dialogueVisuals = buildDialogueCanvasVisuals(state, dialogueRuntimeRef.current);
+      lastDialogueVisualsRef.current = dialogueVisuals;
+
       // Sync React HUD ~5 times/sec or immediately when a wave changes status or shift ends
       if (now - lastUiSyncTime >= 200 || state.shiftEnded || waveStatusChanged) {
         lastUiSyncTime = now;
@@ -730,10 +917,8 @@ export default function App() {
       }
 
       // Render Isometric Canvas 2D
-      const canvas = canvasRef.current;
-      if (canvas) {
+      if (canvas && rect) {
         const dpr = window.devicePixelRatio || 1;
-        const rect = canvas.getBoundingClientRect();
         const targetW = Math.floor(rect.width * dpr);
         const targetH = Math.floor(rect.height * dpr);
         if (canvas.width !== targetW || canvas.height !== targetH) {
@@ -753,7 +938,8 @@ export default function App() {
             hoverRef.current,
             selection,
             now / 1000,
-            tutorialOverlayRef.current
+            tutorialOverlayRef.current,
+            dialogueVisuals
           );
         }
       }
@@ -763,7 +949,7 @@ export default function App() {
 
     rafId = window.requestAnimationFrame(frame);
     return () => window.cancelAnimationFrame(rafId);
-  }, [screen, tool, selection]);
+  }, [screen, tool, selection, syncDialogueOverlay]);
 
   const executeCommandRef = useRef(executeCommand);
   executeCommandRef.current = executeCommand;
@@ -852,7 +1038,13 @@ export default function App() {
         }
 
         // Select mode: hit-test patients -> staff -> rooms -> tiles
-        const sel = hitTestEntity(simRef.current, sx, sy, cameraRef.current);
+        const sel = hitTestEntity(
+          simRef.current,
+          sx,
+          sy,
+          cameraRef.current,
+          lastDialogueVisualsRef.current
+        );
         setSelection(sel);
         if (simRef.current.tutorialMode) {
           if (sel.kind === 'room' && sel.id === 'room_1') {
@@ -1203,6 +1395,9 @@ export default function App() {
         highlightFloodedTiles: classicStepView.highlightFloodedTiles,
       }
     : null;
+  classicEarlyTutorialRef.current = Boolean(
+    isClassicTutorial && classicStepView && classicStepView.stepNumber <= 3
+  );
   const classicCompletion = isClassicTutorial ? evaluateClassicCompletion(state) : null;
 
   const isCampaign = Boolean(state.campaign?.active);
@@ -1261,9 +1456,11 @@ export default function App() {
         kerahBiusDerived={kerahBiusDerived}
         muted={muted}
         musicVolume={musicVolume}
+        ambientBanterEnabled={ambientBanterEnabled}
         saveToast={saveToast}
         onSetSpeed={(speed: SimSpeed) => executeCommand({ type: 'SET_SPEED', speed }, true)}
         onToggleMute={handleToggleMute}
+        onToggleAmbientBanter={handleToggleAmbientBanter}
         onChangeMusicVolume={handleChangeMusicVolume}
         onManualSave={() => persistAutosave(false)}
         onOpenTitle={returnFromClinicToTitle}
@@ -1418,6 +1615,58 @@ export default function App() {
         onOpenStaffDrawer={() => setDrawer('staff')}
         onCommand={(cmd) => executeCommand(cmd)}
       />
+
+      {/* Rare Player-Address Conversation Invitation & Reply Sheet */}
+      {!state.bius.activeOperation && !state.shiftEnded && (
+        <ClinicDialogueOverlay
+          session={dialogueOverlaySession}
+          theme={visualTheme}
+          reserveBottomBiusBar={showBottomKerahBiusBar}
+          onAcceptInvite={handleAcceptDialogueInvite}
+          onDismiss={handleDismissDialogue}
+          onSelectChoice={handleSelectDialogueChoice}
+        />
+      )}
+
+      {/* Dev-Only Conversation Trigger Strip (?dev=dialogue or Shift+C in DEV) */}
+      {import.meta.env.DEV && showDevDialogueBar && !state.bius.activeOperation && (
+        <div
+          data-testid="dev-dialogue-bar"
+          className="fixed left-2 top-16 z-50 bg-[#0F1B28]/95 text-[#E2EEF9] border border-[#38BDF8]/50 rounded-xl p-2 shadow-xl text-[11px] space-y-1.5 max-w-[260px]"
+        >
+          <div className="flex items-center justify-between gap-2 font-bold text-[#7DD3FC]">
+            <span>DEV: Uji Perbualan Klinik</span>
+            <button
+              type="button"
+              onClick={() => setShowDevDialogueBar(false)}
+              className="p-0.5 hover:text-white cursor-pointer"
+              aria-label="Tutup panel dev perbualan"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+          <div className="grid grid-cols-2 gap-1">
+            {(
+              [
+                ['staff_staff', 'Staf↔Staf'],
+                ['patient_patient', 'Pesakit↔Pesakit'],
+                ['staff_patient', 'Staf↔Pesakit'],
+                ['player_staff', 'Staf→Pemain'],
+                ['player_patient', 'Pesakit→Pemain'],
+              ] as const
+            ).map(([t, lbl]) => (
+              <button
+                key={t}
+                type="button"
+                onClick={() => handleForceDevConversation(t)}
+                className="px-2 py-1 rounded bg-[#1A334D] hover:bg-[#244A6E] text-left font-semibold cursor-pointer"
+              >
+                {lbl}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Mobile & Tablet Portrait: Fixed Full-Width Kerah BIUS Action Area above Bottom Controls */}
       {showBottomKerahBiusBar && (

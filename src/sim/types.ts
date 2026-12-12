@@ -1,4 +1,5 @@
 import type { BiusCampaignState, BiusOperationId, CampaignState } from '../bius/types';
+import type { ClinicDialoguePersistentState } from '../dialogue/types';
 
 export type Direction = 'N' | 'E' | 'S' | 'W';
 export type Rotation = 0 | 90 | 180 | 270;
@@ -411,6 +412,7 @@ export interface SimState {
   economy: EconomyState;
   bius: BiusCampaignState;
   campaign?: CampaignState | null;
+  dialogue?: ClinicDialoguePersistentState;
   // Events & logs
   weather: WeatherState;
   alerts: ClinicAlert[];

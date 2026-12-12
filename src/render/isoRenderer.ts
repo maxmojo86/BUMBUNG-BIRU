@@ -25,7 +25,13 @@ import {
   syncVisualBenchSeating,
 } from './benchSeating';
 import { getUpgradeEntry } from '../sim/upgrades';
-import { tryDrawPatientSprite, tryDrawStaffSprite } from './characterSprites';
+import type { DialogueCanvasVisuals, SpeechBubbleVisual } from '../dialogue/types';
+import {
+  ActorHitBounds,
+  ActorSpriteOverride,
+  tryDrawPatientSprite,
+  tryDrawStaffSprite,
+} from './characterSprites';
 import { isPatientSuccessfullyRecovered, resolvePatientAppearance } from './cosmetics';
 import {
   tryDrawBenchPartSprite,
@@ -103,21 +109,49 @@ export function screenToTileAndEdge(
   return { tile: { x: tx, y: ty }, edgeDir: dists[0].dir };
 }
 
+// Latest rendered actor hit bounds (incorporating manifest visibleBounds) for accurate tap selection
+const lastRenderedActorBounds = new Map<string, ActorHitBounds>();
+
+function pointInBounds(sx: number, sy: number, b: ActorHitBounds, pad: number): boolean {
+  return sx >= b.x - pad && sx <= b.x + b.w + pad && sy >= b.y - pad && sy <= b.y + b.h + pad;
+}
+
 export function hitTestEntity(
   state: SimState,
   sx: number,
   sy: number,
-  cam: Camera
+  cam: Camera,
+  dialogueVisuals?: DialogueCanvasVisuals | null
 ): SelectionState {
-  // 1. Check patients (front-to-back)
+  const pad = Math.max(4, 4.5 * cam.zoom);
+
+  // 1. Check patients (front-to-back, honouring any staged presentation position & visibleBounds)
   const sortedPatients = [...state.patients]
     .filter((p) => p.state !== 'finished')
-    .sort((a, b) => b.x + b.y - (a.x + a.y));
+    .sort((a, b) => {
+      const ovA = dialogueVisuals?.actorOverrides[a.id];
+      const ovB = dialogueVisuals?.actorOverrides[b.id];
+      const da = (ovA?.stagedX ?? a.x) + (ovA?.stagedY ?? a.y);
+      const db = (ovB?.stagedX ?? b.x) + (ovB?.stagedY ?? b.y);
+      return db - da;
+    });
 
   for (const p of sortedPatients) {
-    const bv = getPatientBenchVisualState(p.id, performance.now() / 1000);
-    const gx = bv ? bv.standGx + (bv.seatGx - bv.standGx) * bv.seatBlend01 : p.x + 0.5;
-    const gy = bv ? bv.standGy + (bv.seatGy - bv.standGy) * bv.seatBlend01 : p.y + 0.5;
+    const b = lastRenderedActorBounds.get(p.id);
+    if (b && pointInBounds(sx, sy, b, pad)) {
+      return { kind: 'patient', id: p.id };
+    }
+    const ov = dialogueVisuals?.actorOverrides[p.id];
+    const bv =
+      ov?.stagedX !== undefined
+        ? null
+        : getPatientBenchVisualState(p.id, performance.now() / 1000);
+    const gx = bv
+      ? bv.standGx + (bv.seatGx - bv.standGx) * bv.seatBlend01
+      : (ov?.stagedX ?? p.x) + 0.5;
+    const gy = bv
+      ? bv.standGy + (bv.seatGy - bv.standGy) * bv.seatBlend01
+      : (ov?.stagedY ?? p.y) + 0.5;
     const pos = gridToScreen(gx, gy, cam);
     const dx = sx - pos.x;
     const dy = sy - (pos.y - (bv ? 20 : 16) * cam.zoom);
@@ -129,9 +163,20 @@ export function hitTestEntity(
   // 2. Check staff (exclude staff currently deployed on BIUS tactical operations)
   const sortedStaff = [...state.staff]
     .filter((s) => s.state !== 'deployed')
-    .sort((a, b) => b.x + b.y - (a.x + a.y));
+    .sort((a, b) => {
+      const ovA = dialogueVisuals?.actorOverrides[a.id];
+      const ovB = dialogueVisuals?.actorOverrides[b.id];
+      const da = (ovA?.stagedX ?? a.x) + (ovA?.stagedY ?? a.y);
+      const db = (ovB?.stagedX ?? b.x) + (ovB?.stagedY ?? b.y);
+      return db - da;
+    });
   for (const s of sortedStaff) {
-    const pos = gridToScreen(s.x + 0.5, s.y + 0.5, cam);
+    const b = lastRenderedActorBounds.get(s.id);
+    if (b && pointInBounds(sx, sy, b, pad)) {
+      return { kind: 'staff', id: s.id };
+    }
+    const ov = dialogueVisuals?.actorOverrides[s.id];
+    const pos = gridToScreen((ov?.stagedX ?? s.x) + 0.5, (ov?.stagedY ?? s.y) + 0.5, cam);
     const dx = sx - pos.x;
     const dy = sy - (pos.y - 18 * cam.zoom);
     if (Math.hypot(dx, dy) <= 18 * cam.zoom) {
@@ -1100,9 +1145,11 @@ export function renderClinicCanvas(
   hover: HoverState,
   selection: SelectionState,
   animTime: number,
-  tutorialOverlay?: ClinicTutorialOverlay | null
+  tutorialOverlay?: ClinicTutorialOverlay | null,
+  dialogueVisuals?: DialogueCanvasVisuals | null
 ): void {
   ctx.clearRect(0, 0, width, height);
+  lastRenderedActorBounds.clear();
 
   // Soft sunlit Perlis ground backdrop
   ctx.fillStyle = state.weather.rainIntensity > 0.2 ? '#C5CECA' : '#DCE2D2';
@@ -1354,13 +1401,30 @@ export function renderClinicCanvas(
     }
   }
 
+  const bubbleAnchors = new Map<string, { x: number; y: number }>();
+
   for (const s of state.staff) {
     if (s.state === 'deployed') continue;
+    const override = dialogueVisuals?.actorOverrides[s.id];
+    const drawX = override?.stagedX ?? s.x;
+    const drawY = override?.stagedY ?? s.y;
     drawables.push({
-      depth: s.x + 0.5 + (s.y + 0.5),
+      depth: drawX + 0.5 + (drawY + 0.5),
       order: 3,
-      draw: () =>
-        drawStaffAgent(ctx, state, s, cam, selection.kind === 'staff' && selection.id === s.id, animTime),
+      draw: () => {
+        const anchor = drawStaffAgent(
+          ctx,
+          state,
+          s,
+          drawX,
+          drawY,
+          cam,
+          selection.kind === 'staff' && selection.id === s.id,
+          animTime,
+          override
+        );
+        if (anchor) bubbleAnchors.set(s.id, anchor);
+      },
     });
   }
 
@@ -1369,13 +1433,16 @@ export function renderClinicCanvas(
   for (const p of state.patients) {
     if (p.state === 'finished') continue;
 
-    const benchVisual = getPatientBenchVisualState(p.id, animTime);
+    const override = dialogueVisuals?.actorOverrides[p.id];
+    const isStaged = override?.stagedX !== undefined || override?.stagedY !== undefined;
+
+    const benchVisual = isStaged ? null : getPatientBenchVisualState(p.id, animTime);
     if (benchVisual?.active) {
       drawables.push({
         depth: benchVisual.depth,
         order: 3,
-        draw: () =>
-          drawPatientAgent(
+        draw: () => {
+          const anchor = drawPatientAgent(
             ctx,
             state,
             p,
@@ -1384,15 +1451,18 @@ export function renderClinicCanvas(
             cam,
             selection.kind === 'patient' && selection.id === p.id,
             animTime,
-            benchVisual
-          ),
+            benchVisual,
+            override
+          );
+          if (anchor) bubbleAnchors.set(p.id, anchor);
+        },
       });
       continue;
     }
 
-    let jx = p.x;
-    let jy = p.y;
-    if (isStationaryPatient(p)) {
+    let jx = override?.stagedX ?? p.x;
+    let jy = override?.stagedY ?? p.y;
+    if (!isStaged && isStationaryPatient(p)) {
       const key = `${p.tileX},${p.tileY}`;
       const idx = tileOccupancy.get(key) ?? 0;
       tileOccupancy.set(key, idx + 1);
@@ -1407,8 +1477,8 @@ export function renderClinicCanvas(
     drawables.push({
       depth: jx + 0.5 + (jy + 0.5),
       order: 3,
-      draw: () =>
-        drawPatientAgent(
+      draw: () => {
+        const anchor = drawPatientAgent(
           ctx,
           state,
           p,
@@ -1417,8 +1487,11 @@ export function renderClinicCanvas(
           cam,
           selection.kind === 'patient' && selection.id === p.id,
           animTime,
-          null
-        ),
+          null,
+          override
+        );
+        if (anchor) bubbleAnchors.set(p.id, anchor);
+      },
     });
   }
 
@@ -1434,6 +1507,14 @@ export function renderClinicCanvas(
   // 6. Room World-Space Labels & Active Service Progress Rings
   for (const room of state.rooms) {
     drawRoomOverlay(ctx, state, room, cam, selection.kind === 'room' && selection.id === room.id);
+  }
+
+  // 6.5. Single Viewport-Clamped Pointer-Transparent Speech Bubble
+  if (dialogueVisuals?.activeBubble) {
+    const anchor = bubbleAnchors.get(dialogueVisuals.activeBubble.actorId);
+    if (anchor) {
+      drawSpeechBubble(ctx, width, height, anchor.x, anchor.y, dialogueVisuals.activeBubble);
+    }
   }
 
   // 7. Build Preview Overlay
@@ -1521,10 +1602,13 @@ function drawStaffAgent(
   ctx: CanvasRenderingContext2D,
   state: SimState,
   s: StaffMember,
+  drawX: number,
+  drawY: number,
   cam: Camera,
   selected: boolean,
-  animTime: number
-): void {
+  animTime: number,
+  override?: ActorSpriteOverride
+): { x: number; y: number } {
   let label: string | undefined;
   let labelBg = '#1A242B';
   if (s.onBreak) {
@@ -1541,7 +1625,7 @@ function drawStaffAgent(
     labelBg = '#1D4E9E';
   }
 
-  const base = gridToScreen(s.x + 0.5, s.y + 0.5, cam);
+  const base = gridToScreen(drawX + 0.5, drawY + 0.5, cam);
   const spriteRes = tryDrawStaffSprite(
     ctx,
     state,
@@ -1550,12 +1634,18 @@ function drawStaffAgent(
     base.y,
     cam.zoom,
     selected,
-    animTime
+    animTime,
+    override
   );
 
   if (spriteRes.drawn) {
-    drawFunctionalIndicators(ctx, base.x, spriteRes.topY, cam.zoom, { label, labelBg });
-    return;
+    if (spriteRes.hitBounds) {
+      lastRenderedActorBounds.set(s.id, spriteRes.hitBounds);
+    }
+    if (!override?.engagedInDialogue) {
+      drawFunctionalIndicators(ctx, base.x, spriteRes.topY, cam.zoom, { label, labelBg });
+    }
+    return spriteRes.bubbleAnchor ?? { x: base.x, y: spriteRes.topY };
   }
 
   // Procedural fallback while sprite sheet loads or if unavailable
@@ -1604,7 +1694,7 @@ function drawStaffAgent(
       break;
   }
 
-  drawCharacter(ctx, s.x, s.y, cam, {
+  drawCharacter(ctx, drawX, drawY, cam, {
     shirtColor,
     pantsColor,
     skinColor: SKIN_TONES[s.avatarVariant % SKIN_TONES.length],
@@ -1614,11 +1704,12 @@ function drawStaffAgent(
     headwearColor,
     bobOffset: bob,
     selected,
-    label,
+    label: override?.engagedInDialogue ? undefined : label,
     labelBg,
     isMopping: s.state === 'mopping',
     animTime,
   });
+  return { x: base.x, y: base.y - 36 * cam.zoom };
 }
 
 function drawPatientAgent(
@@ -1630,8 +1721,9 @@ function drawPatientAgent(
   cam: Camera,
   selected: boolean,
   animTime: number,
-  benchVisual: PatientBenchVisualState | null = null
-): void {
+  benchVisual: PatientBenchVisualState | null = null,
+  override?: ActorSpriteOverride
+): { x: number; y: number } {
   let label: string | undefined;
   let labelBg = '#1A242B';
   if (p.stream === 'urgent' && p.state !== 'exiting') {
@@ -1663,20 +1755,26 @@ function drawPatientAgent(
     selected,
     animTime,
     benchVisual,
-    seatScreenPos
+    seatScreenPos,
+    override
   );
 
   if (spriteRes.drawn) {
+    if (spriteRes.hitBounds) {
+      lastRenderedActorBounds.set(p.id, spriteRes.hitBounds);
+    }
     const indicatorX = seatScreenPos
       ? base.x + (seatScreenPos.x - base.x) * (benchVisual?.seatBlend01 ?? 0)
       : base.x;
-    drawFunctionalIndicators(ctx, indicatorX, spriteRes.topY, cam.zoom, {
-      patiencePct,
-      label,
-      labelBg,
-      combinedTag: appearance.isCombined && !recovered && p.state !== 'exiting',
-    });
-    return;
+    if (!override?.engagedInDialogue) {
+      drawFunctionalIndicators(ctx, indicatorX, spriteRes.topY, cam.zoom, {
+        patiencePct,
+        label,
+        labelBg,
+        combinedTag: appearance.isCombined && !recovered && p.state !== 'exiting',
+      });
+    }
+    return spriteRes.bubbleAnchor ?? { x: indicatorX, y: spriteRes.topY };
   }
 
   // Procedural fallback while sprite sheet loads or if unavailable
@@ -1694,11 +1792,130 @@ function drawPatientAgent(
     headwearColor: '#5B4C69',
     bobOffset: bob,
     selected,
-    label,
+    label: override?.engagedInDialogue ? undefined : label,
     labelBg,
-    patiencePct,
+    patiencePct: override?.engagedInDialogue ? undefined : patiencePct,
     animTime,
   });
+  return { x: base.x, y: base.y - 36 * cam.zoom };
+}
+
+function wrapBubbleLines(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number
+): string[] {
+  const words = text.trim().split(/\s+/);
+  const lines: string[] = [];
+  let current = '';
+  for (const w of words) {
+    const candidate = current ? `${current} ${w}` : w;
+    if (ctx.measureText(candidate).width <= maxWidth || !current) {
+      current = candidate;
+    } else {
+      lines.push(current);
+      current = w;
+    }
+  }
+  if (current) lines.push(current);
+  return lines.slice(0, 3);
+}
+
+function drawSpeechBubble(
+  ctx: CanvasRenderingContext2D,
+  viewportW: number,
+  viewportH: number,
+  anchorX: number,
+  anchorY: number,
+  bubble: SpeechBubbleVisual
+): void {
+  ctx.save();
+  const isCompact = viewportW < 480;
+  const maxContentW = Math.min(isCompact ? 205 : 235, Math.max(140, viewportW - 44));
+  const bodyFont = `600 ${isCompact ? 11.5 : 12}px "Plus Jakarta Sans", sans-serif`;
+  const nameFont = `700 ${isCompact ? 9.5 : 10}px "Plus Jakarta Sans", sans-serif`;
+
+  ctx.font = bodyFont;
+  const lines = wrapBubbleLines(ctx, bubble.text, maxContentW);
+  let maxLineW = 0;
+  for (const ln of lines) {
+    maxLineW = Math.max(maxLineW, ctx.measureText(ln).width);
+  }
+  ctx.font = nameFont;
+  const nameW = ctx.measureText(bubble.speakerName).width;
+
+  const padX = 10;
+  const padY = 7;
+  const lineH = isCompact ? 15 : 16;
+  const headerH = 13;
+  const boxW = Math.min(maxContentW + padX * 2, Math.max(maxLineW, nameW) + padX * 2);
+  const boxH = padY * 2 + headerH + lines.length * lineH;
+
+  const tailH = 7;
+  const idealX = anchorX - boxW * 0.5;
+  const idealY = anchorY - tailH - boxH - 6;
+
+  const minX = 10;
+  const maxX = Math.max(minX, viewportW - boxW - 10);
+  const minY = 66;
+  const maxY = Math.max(minY, viewportH - boxH - 120);
+
+  const bx = Math.max(minX, Math.min(maxX, idealX));
+  const by = Math.max(minY, Math.min(maxY, idealY));
+
+  const isPlayerInvite = bubble.accent === 'player_invite';
+  const isPlayerReact = bubble.accent === 'player_react';
+  const bg = isPlayerInvite ? '#F0F7FF' : '#FFFDF8';
+  const border = isPlayerInvite ? '#1D4E9E' : isPlayerReact ? '#1F7A6B' : '#C8C0AE';
+  const nameColor = isPlayerInvite ? '#1D4E9E' : isPlayerReact ? '#1F6E61' : '#586772';
+
+  // Soft drop shadow for legibility over clinic floor & sprites
+  ctx.shadowColor = 'rgba(20, 32, 44, 0.18)';
+  ctx.shadowBlur = 10;
+  ctx.shadowOffsetY = 3;
+
+  ctx.fillStyle = bg;
+  ctx.strokeStyle = border;
+  ctx.lineWidth = isPlayerInvite ? 1.8 : 1.25;
+  ctx.beginPath();
+  ctx.roundRect(bx, by, boxW, boxH, 9);
+  ctx.fill();
+  ctx.shadowColor = 'transparent';
+  ctx.stroke();
+
+  // Tail pointing toward speaker's head (clamped safely within bubble width)
+  const tailTipX = Math.max(bx + 14, Math.min(bx + boxW - 14, anchorX));
+  const tailBaseY = by + boxH - 0.5;
+  ctx.beginPath();
+  ctx.moveTo(tailTipX - 6, tailBaseY);
+  ctx.lineTo(tailTipX, tailBaseY + tailH);
+  ctx.lineTo(tailTipX + 6, tailBaseY);
+  ctx.closePath();
+  ctx.fillStyle = bg;
+  ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(tailTipX - 6, tailBaseY);
+  ctx.lineTo(tailTipX, tailBaseY + tailH);
+  ctx.lineTo(tailTipX + 6, tailBaseY);
+  ctx.strokeStyle = border;
+  ctx.lineWidth = isPlayerInvite ? 1.8 : 1.25;
+  ctx.stroke();
+
+  // Speaker name header
+  ctx.font = nameFont;
+  ctx.fillStyle = nameColor;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'top';
+  ctx.fillText(bubble.speakerName, bx + padX, by + padY - 1);
+
+  // Dialogue lines
+  ctx.font = bodyFont;
+  ctx.fillStyle = '#18232C';
+  lines.forEach((ln, idx) => {
+    ctx.fillText(ln, bx + padX, by + padY + headerH + idx * lineH);
+  });
+
+  ctx.restore();
 }
 
 function drawCeilingFan(

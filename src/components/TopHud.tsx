@@ -14,6 +14,7 @@ import {
   MoreHorizontal,
   Pause,
   Play,
+  MessageSquare,
 } from 'lucide-react';
 import {
   formatDayClockFromMinuteOfDay,
@@ -39,9 +40,11 @@ interface TopHudProps {
   kerahBiusDerived: KerahBiusDerivedState;
   muted: boolean;
   musicVolume: number;
+  ambientBanterEnabled?: boolean;
   saveToast: string | null;
   onSetSpeed: (speed: SimSpeed) => void;
   onToggleMute: () => void;
+  onToggleAmbientBanter?: () => void;
   onChangeMusicVolume: (volume: number) => void;
   onManualSave: () => void;
   onOpenTitle: () => void;
@@ -64,9 +67,11 @@ export const TopHud: React.FC<TopHudProps> = ({
   kerahBiusDerived,
   muted,
   musicVolume,
+  ambientBanterEnabled = true,
   saveToast,
   onSetSpeed,
   onToggleMute,
+  onToggleAmbientBanter,
   onChangeMusicVolume,
   onManualSave,
   onOpenTitle,
@@ -475,6 +480,27 @@ export const TopHud: React.FC<TopHudProps> = ({
                     {activeAlerts.length}
                   </span>
                 </button>
+
+                {onToggleAmbientBanter && (
+                  <button
+                    type="button"
+                    role="menuitemcheckbox"
+                    aria-checked={ambientBanterEnabled}
+                    data-testid="hud-toggle-ambient-banter"
+                    onClick={onToggleAmbientBanter}
+                    className={`w-full min-h-[44px] px-3 py-2 rounded-lg flex items-center justify-between gap-2 text-xs font-semibold cursor-pointer transition-colors ${
+                      isBius ? 'hover:bg-[#142E49] text-[#E6F4FF]' : 'hover:bg-[#ECE7DA] text-[#1A242B]'
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-2.5">
+                      <MessageSquare className={`w-4 h-4 ${ambientBanterEnabled ? pal.positiveText : pal.mutedText}`} />
+                      <span>Bual Sembang Klinik</span>
+                    </span>
+                    <span className={`text-[11px] font-mono ${ambientBanterEnabled ? pal.positiveText : pal.mutedText}`}>
+                      {ambientBanterEnabled ? 'AKTIF' : 'MATI'}
+                    </span>
+                  </button>
+                )}
 
                 {state.sandboxMode && camp?.frozenResult && onOpenCertificate && (
                   <button

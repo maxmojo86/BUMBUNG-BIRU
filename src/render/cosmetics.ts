@@ -1,4 +1,5 @@
 import { Patient, StaffMember } from '../sim/types';
+import { DIALOGUE_HEAD_MANIFEST, StaffDialogueHeadId } from './dialogueHeadManifest';
 import {
   ALL_MALADIES,
   KES_GABUNGAN_PAIRS,
@@ -33,6 +34,7 @@ export interface ClothingRecolourSpec {
 export interface ResolvedStaffAppearance {
   agentId: string;
   headId: StaffSpriteRowId;
+  dialogueHeadId: StaffDialogueHeadId;
   bodyId: StaffSpriteRowId;
   effectIds: StaffSpriteRowId[];
   accessoryIds: StaffSpriteRowId[];
@@ -159,10 +161,13 @@ export function resolveStaffAppearance(seed: number, staff: StaffMember): Resolv
   let resolved: ResolvedStaffAppearance;
 
   // Preserve Dr. Nadia's signature teal hijab and untouched artwork
+  const overrideHead = DIALOGUE_HEAD_MANIFEST.staffHeadOverrides[staff.id];
+
   if (staff.name.toLowerCase().includes('nadia')) {
     resolved = {
       agentId: staff.id,
       headId: 'mo_nadia',
+      dialogueHeadId: overrideHead ?? 'mo_nadia',
       bodyId: 'mo_nadia',
       effectIds: ['mo_nadia'],
       accessoryIds: ['mo_nadia'],
@@ -171,10 +176,11 @@ export function resolveStaffAppearance(seed: number, staff: StaffMember): Resolv
       actionPhaseOffsetSec,
     };
   } else if (staff.role === 'mo' && !staff.isRelief) {
-    // Starting MO Dr. Faizal: distinct male head on MO white lab-coat body
+    // Starting MO Dr. Faizal (staff_3): distinct mo_faizal expression head on MO white lab-coat body
     resolved = {
       agentId: staff.id,
       headId: 'pharmacist',
+      dialogueHeadId: overrideHead ?? 'mo_faizal',
       bodyId: 'mo_nadia',
       effectIds: ['mo_nadia'],
       accessoryIds: ['mo_nadia'],
@@ -187,6 +193,7 @@ export function resolveStaffAppearance(seed: number, staff: StaffMember): Resolv
       resolved = {
         agentId: staff.id,
         headId: 'nurse',
+        dialogueHeadId: overrideHead ?? 'nurse',
         bodyId: 'nurse',
         effectIds: ['nurse'],
         accessoryIds: ['nurse'],
@@ -198,6 +205,7 @@ export function resolveStaffAppearance(seed: number, staff: StaffMember): Resolv
       resolved = {
         agentId: staff.id,
         headId: 'pharmacist',
+        dialogueHeadId: overrideHead ?? 'pharmacist',
         bodyId: 'clerk',
         effectIds: ['clerk'],
         accessoryIds: ['clerk'],
@@ -209,6 +217,7 @@ export function resolveStaffAppearance(seed: number, staff: StaffMember): Resolv
       resolved = {
         agentId: staff.id,
         headId: 'clerk',
+        dialogueHeadId: overrideHead ?? 'clerk',
         bodyId: 'pharmacist',
         effectIds: ['pharmacist'],
         accessoryIds: ['pharmacist'],
@@ -220,6 +229,7 @@ export function resolveStaffAppearance(seed: number, staff: StaffMember): Resolv
       resolved = {
         agentId: staff.id,
         headId: 'general',
+        dialogueHeadId: overrideHead ?? 'general',
         bodyId: 'general',
         effectIds: ['general'],
         accessoryIds: ['general'],
@@ -231,6 +241,7 @@ export function resolveStaffAppearance(seed: number, staff: StaffMember): Resolv
       resolved = {
         agentId: staff.id,
         headId: baseRow,
+        dialogueHeadId: overrideHead ?? baseRow,
         bodyId: baseRow,
         effectIds: [baseRow],
         accessoryIds: [baseRow],
@@ -243,6 +254,7 @@ export function resolveStaffAppearance(seed: number, staff: StaffMember): Resolv
     resolved = {
       agentId: staff.id,
       headId: baseRow,
+      dialogueHeadId: overrideHead ?? baseRow,
       bodyId: baseRow,
       effectIds: [baseRow],
       accessoryIds: [baseRow],

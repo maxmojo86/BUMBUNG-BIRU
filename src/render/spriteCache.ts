@@ -1,5 +1,14 @@
 import { ClothingRecolourSpec } from './cosmetics';
 import {
+  DIALOGUE_HEAD_MANIFEST,
+  DialogueExpression,
+  DialogueHeadAtlasKind,
+  DialogueHeadFrameSpec,
+  DialogueHeadRowSpec,
+  RecoveredHeadlessFrameSpec,
+  StaffDialogueHeadId,
+} from './dialogueHeadManifest';
+import {
   BodyFrameRect,
   CollarFrameRect,
   EffectFrameRect,
@@ -320,6 +329,10 @@ export class SpriteAtlasCache {
     patients_b: false,
     recovered: false,
     patient_bench: false,
+    dialogue_staff_heads: false,
+    dialogue_patient_heads: false,
+    dialogue_recovered_heads: false,
+    dialogue_recovered_bodies: false,
   };
   private cache = new Map<string, CachedPartCanvas>();
   private listeners = new Set<() => void>();
@@ -532,6 +545,58 @@ export class SpriteAtlasCache {
     );
     if (!part) return null;
     return { ...part, rect };
+  }
+
+  public getDialogueHeadPart(
+    atlasKind: DialogueHeadAtlasKind,
+    rowId: StaffDialogueHeadId | MaladyId,
+    expression: DialogueExpression
+  ): (CachedPartCanvas & { frame: DialogueHeadFrameSpec; row: DialogueHeadRowSpec }) | null {
+    const sheetId: SpriteSheetId =
+      atlasKind === 'staff'
+        ? 'dialogue_staff_heads'
+        : atlasKind === 'patient'
+          ? 'dialogue_patient_heads'
+          : 'dialogue_recovered_heads';
+    if (!this.isSheetReady(sheetId)) return null;
+
+    const row: DialogueHeadRowSpec | undefined =
+      atlasKind === 'staff'
+        ? DIALOGUE_HEAD_MANIFEST.atlases.staff.rows[rowId as StaffDialogueHeadId]
+        : atlasKind === 'patient'
+          ? DIALOGUE_HEAD_MANIFEST.atlases.patient.rows[rowId as MaladyId]
+          : DIALOGUE_HEAD_MANIFEST.atlases.recovered.rows[rowId as MaladyId];
+    if (!row) return null;
+
+    const frame = row.frames[expression];
+    if (!frame) return null;
+
+    const key = `dlgHead:${atlasKind}:${rowId}:${expression}`;
+    // Expression heads are transparent RGBA and NEVER clothing-recoloured so face, hair, and hijab stay authentic.
+    const part = this.extractCleanRect(
+      key,
+      sheetId,
+      frame,
+      row.pixelArt,
+      rowId === 'hujan_peribadi' || rowId === 'sendi_tanah_liat'
+    );
+    if (!part) return null;
+    return { ...part, frame, row };
+  }
+
+  public getRecoveredHeadlessBodyPart(
+    maladyId: MaladyId,
+    frameIdx: number
+  ): (CachedPartCanvas & { frame: RecoveredHeadlessFrameSpec; targetHeightPx: number }) | null {
+    if (!this.isSheetReady('dialogue_recovered_bodies')) return null;
+    const row = DIALOGUE_HEAD_MANIFEST.recoveredBodies.rows[maladyId];
+    if (!row) return null;
+    const idx = Math.max(0, Math.min(row.frames.length - 1, frameIdx));
+    const frame = row.frames[idx];
+    const key = `recHeadlessBody:${maladyId}:${idx}`;
+    const part = this.extractCleanRect(key, 'dialogue_recovered_bodies', frame, false, false);
+    if (!part) return null;
+    return { ...part, frame, targetHeightPx: row.targetHeightPx };
   }
 
   private applyClothingRecolour(

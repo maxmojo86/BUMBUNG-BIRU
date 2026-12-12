@@ -10,6 +10,14 @@ import {
   resolvePatientAppearance,
   resolveStaffAppearance,
 } from './cosmetics';
+import {
+  DIALOGUE_HEAD_MANIFEST,
+  DialogueExpression,
+  DialogueHeadAtlasKind,
+  DialogueHeadFrameSpec,
+  DialogueHeadRowSpec,
+  StaffDialogueHeadId,
+} from './dialogueHeadManifest';
 import { BenchBodyPose, ModularBodyPose, spriteAtlasCache } from './spriteCache';
 import {
   EffectAnchor,
@@ -36,6 +44,36 @@ interface RecoveryTracker {
   seenRecovered: boolean;
   dischargeAnimStartedAt: number | null;
   dischargeAnimDone: boolean;
+}
+
+export interface ActorSpriteOverride {
+  expression?: DialogueExpression;
+  forceFacing?: Direction;
+  forceMoving?: boolean;
+  stagedX?: number;
+  stagedY?: number;
+  engagedInDialogue?: boolean;
+}
+
+export interface ActorHitBounds {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface DialogueHeadPlacementMetrics {
+  headScale: number;
+  headFlipX: boolean;
+  drawX: number;
+  drawY: number;
+  drawW: number;
+  drawH: number;
+  visibleBounds: ActorHitBounds;
+  headCenterX: number;
+  headCenterY: number;
+  mouthAnchor: { x: number; y: number };
+  overheadAnchor: { x: number; y: number };
 }
 
 const motionMap = new Map<string, AgentMotionTracker>();
@@ -66,7 +104,8 @@ function updateMotionTracker(
   y: number,
   simTick: number,
   simSpeed: number,
-  stateMovingHint: boolean
+  stateMovingHint: boolean,
+  forceMoving?: boolean
 ): AgentMotionTracker {
   let tr = motionMap.get(id);
   if (!tr) {
@@ -75,7 +114,7 @@ function updateMotionTracker(
       lastY: y,
       lastTick: simTick,
       distanceWalked: 0,
-      isMoving: false,
+      isMoving: Boolean(forceMoving),
       stopTicks: 0,
     };
     motionMap.set(id, tr);
@@ -97,7 +136,10 @@ function updateMotionTracker(
     tr.lastX = x;
     tr.lastY = y;
     tr.lastTick = simTick;
-    tr.isMoving = false;
+    tr.isMoving = Boolean(forceMoving);
+  } else if (forceMoving !== undefined) {
+    tr.isMoving = forceMoving;
+    tr.lastTick = simTick;
   } else if (simTick !== tr.lastTick) {
     // Simulation advanced with zero displacement -> agent stopped or blocked
     tr.lastTick = simTick;
@@ -139,6 +181,91 @@ export function facingToView(facing: Direction, allowRearWhenIdle = false, isMov
   }
 }
 
+/**
+ * Resolves which expression column to draw for a modular actor while honouring:
+ * - look_at_player is used only for direct player conversations (always unmirrored)
+ * - rear stays rear until the actor visibly turns
+ */
+export function resolveModularHeadExpression(
+  requested: DialogueExpression | undefined,
+  rear: boolean
+): DialogueExpression {
+  if (requested === 'look_at_player') return 'look_at_player';
+  if (rear || requested === 'rear') return 'rear';
+  return requested ?? 'neutral';
+}
+
+/**
+ * Pure geometry computation for placing an expression head cell from dialogue_head_manifest.json
+ * onto a body frame's screen-space neck anchor. Exported for both Canvas 2D rendering and tests.
+ */
+export function computeDialogueHeadPlacement(
+  neckScreenX: number,
+  neckScreenY: number,
+  zoom: number,
+  row: DialogueHeadRowSpec,
+  expression: DialogueExpression,
+  bodyFlipX: boolean,
+  extraSeatOffsetY = 0,
+  pad = 0
+): DialogueHeadPlacementMetrics {
+  const frame: DialogueHeadFrameSpec = row.frames[expression] ?? row.frames.neutral;
+  const headScale = zoom / DIALOGUE_HEAD_MANIFEST.pixelsPerCanvasPixel;
+  // Direct eye-contact frame faces straight toward the viewer and is NEVER mirrored.
+  const headFlipX = expression === 'look_at_player' ? false : bodyFlipX;
+  const headDir = headFlipX ? -1 : 1;
+  const bodyDir = bodyFlipX ? -1 : 1;
+  const seatY = neckScreenY + (row.headSeatOffsetY + extraSeatOffsetY) * zoom;
+
+  const drawX = -(frame.attachX + pad) * headScale;
+  const drawY = -(frame.attachY + pad) * headScale;
+  const drawW = (frame.w + pad * 2) * headScale;
+  const drawH = (frame.h + pad * 2) * headScale;
+
+  const vb = frame.visibleBounds;
+  const x1 = neckScreenX + headDir * (vb.x - frame.attachX) * headScale;
+  const x2 = neckScreenX + headDir * (vb.x + vb.w - frame.attachX) * headScale;
+  const visLeft = Math.min(x1, x2);
+  const visRight = Math.max(x1, x2);
+  const visTop = seatY + (vb.y - frame.attachY) * headScale;
+  const visBottom = seatY + (vb.y + vb.h - frame.attachY) * headScale;
+  const visW = visRight - visLeft;
+  const visH = visBottom - visTop;
+
+  const headCenterX = (visLeft + visRight) * 0.5;
+  const headCenterY = (visTop + visBottom) * 0.5;
+
+  const mouthAnchor = frame.mouthAnchor
+    ? {
+        x: neckScreenX + headDir * (frame.mouthAnchor.x - frame.attachX) * headScale,
+        y: seatY + (frame.mouthAnchor.y - frame.attachY) * headScale,
+      }
+    : {
+        // Fallback when mouthAnchor is null (rear view)
+        x: headCenterX + bodyDir * (visW * 0.28),
+        y: headCenterY + visH * 0.16,
+      };
+
+  const overheadAnchor = {
+    x: neckScreenX + headDir * (frame.overheadAnchor.x - frame.attachX) * headScale,
+    y: seatY + (frame.overheadAnchor.y - frame.attachY) * headScale,
+  };
+
+  return {
+    headScale,
+    headFlipX,
+    drawX,
+    drawY,
+    drawW,
+    drawH,
+    visibleBounds: { x: visLeft, y: visTop, w: visW, h: visH },
+    headCenterX,
+    headCenterY,
+    mouthAnchor,
+    overheadAnchor,
+  };
+}
+
 interface ModularLayoutMetrics {
   topY: number;
   neckX: number;
@@ -155,6 +282,8 @@ interface ModularLayoutMetrics {
   mouthAnchor: { x: number; y: number };
   overheadAnchor: { x: number; y: number };
   groundAnchor: { x: number; y: number };
+  hitBounds: ActorHitBounds;
+  bubbleAnchor: { x: number; y: number };
 }
 
 function getAnchorFromMetrics(anchor: EffectAnchor, m: ModularLayoutMetrics): { x: number; y: number } {
@@ -181,8 +310,8 @@ function isMaladyRow(id: ModularRowId): id is MaladyId {
 }
 
 // Draws exactly ONE modular body layer, optional bodyId collar/yoke aligned over the neck peg (so neck is drawn once),
-// and ONE modular head layer centered on the current body frame's neck anchor.
-// Supports standing, stride, half-lowered, and seated bench poses; mirrors both artwork and anchors cleanly when flipX = true.
+// and ONE modular head layer (expression atlas when loaded, otherwise legacy modular head) centered on the neck anchor.
+// Supports standing, stride, half-lowered, and seated bench poses; mirrors artwork and anchors cleanly when flipX = true.
 export function drawModularCharacterAssembly(
   ctx: CanvasRenderingContext2D,
   screenX: number,
@@ -190,6 +319,9 @@ export function drawModularCharacterAssembly(
   zoom: number,
   options: {
     headId: ModularRowId;
+    dialogueHeadAtlas?: DialogueHeadAtlasKind;
+    dialogueHeadRowId?: StaffDialogueHeadId | MaladyId;
+    expression?: DialogueExpression;
     bodyId: ModularRowId;
     rear: boolean;
     stride: boolean;
@@ -209,8 +341,21 @@ export function drawModularCharacterAssembly(
   const headRow = MODULAR_ROWS[options.headId];
   const bodyRow = MODULAR_ROWS[options.bodyId];
 
-  const headPart = spriteAtlasCache.getHeadPart(options.headId, options.rear);
-  if (!headPart) return null;
+  const effectiveExpr = resolveModularHeadExpression(options.expression, options.rear);
+  const atlasKind: DialogueHeadAtlasKind =
+    options.dialogueHeadAtlas ?? (isMaladyRow(options.headId) ? 'patient' : 'staff');
+  const dialogueRowId: StaffDialogueHeadId | MaladyId =
+    options.dialogueHeadRowId ?? options.headId;
+
+  // Prefer the new expression head atlas; fall back cleanly to the original modular head while loading/on error.
+  const dialogueHeadPart = spriteAtlasCache.getDialogueHeadPart(atlasKind, dialogueRowId, effectiveExpr);
+  const legacyHeadPart = dialogueHeadPart
+    ? null
+    : spriteAtlasCache.getHeadPart(options.headId, effectiveExpr === 'rear');
+  if (!dialogueHeadPart && !legacyHeadPart) return null;
+
+  // When looking straight at the player, keep body facing front too (never rear body + eye-contact face)
+  const bodyRear = effectiveExpr === 'look_at_player' ? false : options.rear;
 
   const useBenchPose =
     (options.benchStage === 'seated' || options.benchStage === 'half') &&
@@ -236,12 +381,12 @@ export function drawModularCharacterAssembly(
     const benchRow = PATIENT_BENCH_ROWS[options.bodyId];
     const benchPose: BenchBodyPose =
       options.benchStage === 'seated'
-        ? options.rear
+        ? bodyRear
           ? 'seat_rear'
           : 'seat_front'
-        : options.rear
-        ? 'half_rear'
-        : 'half_front';
+        : bodyRear
+          ? 'half_rear'
+          : 'half_front';
     const benchPart = spriteAtlasCache.getBenchBodyPart(options.bodyId, benchPose, options.recolour);
     if (!benchPart) return null;
 
@@ -261,9 +406,7 @@ export function drawModularCharacterAssembly(
     const bNeckY = benchPart.rect.neckY + benchPart.pad;
 
     if (options.seatScreenPos) {
-      // Align pelvis directly onto bench seat anchor when seated; interpolate smoothly during half-lowered transition
       const blend = options.benchStage === 'seated' ? 1 : options.seatBlend01 ?? 0.65;
-      // Floor-anchored equivalent of pelvis position if standing at (screenX, screenY)
       const floorSeatScreenX = screenX + dir * (bSeatX - bFootX) * bodyScale;
       const floorSeatScreenY = screenY + (bSeatY - bFootY) * bodyScale;
       originScreenX = floorSeatScreenX + (options.seatScreenPos.x - floorSeatScreenX) * blend;
@@ -275,7 +418,6 @@ export function drawModularCharacterAssembly(
       neckLocalY = (bNeckY - bSeatY) * bodyScale;
       footLocalY = (bFootY - bSeatY) * bodyScale;
     } else {
-      // Fallback: ground foot anchor
       bodyDrawLocalX = -bFootX * bodyScale;
       bodyDrawLocalY = -bFootY * bodyScale;
       neckLocalX = (bNeckX - bFootX) * bodyScale;
@@ -284,12 +426,12 @@ export function drawModularCharacterAssembly(
     }
   } else {
     const pose: ModularBodyPose = options.stride
-      ? options.rear
+      ? bodyRear
         ? 'stride_rear'
         : 'stride_front'
-      : options.rear
-      ? 'stand_rear'
-      : 'stand_front';
+      : bodyRear
+        ? 'stand_rear'
+        : 'stand_front';
 
     const bodyPart = spriteAtlasCache.getBodyPart(options.bodyId, pose, options.recolour);
     if (!bodyPart) return null;
@@ -320,31 +462,34 @@ export function drawModularCharacterAssembly(
     spriteAtlasCache.isSheetReady('patient_bench');
   const collarPart =
     showCollar && isMaladyRow(options.bodyId)
-      ? spriteAtlasCache.getCollarPart(options.bodyId, options.rear, options.recolour)
+      ? spriteAtlasCache.getCollarPart(options.bodyId, bodyRear, options.recolour)
       : null;
 
-  // Head scale normalised against its own manifest targetHeadHeightPx
-  const headScale = (headRow.targetHeadHeightPx * zoom) / headPart.rect.h;
-  const hAttachX = headPart.rect.attachX + headPart.pad;
-  const hAttachY = headPart.rect.attachY + headPart.pad;
-  const headDrawW = headPart.w * headScale;
-  const headDrawH = headPart.h * headScale;
-
-  // Head draw top-left in local space, centred directly on the current body frame's neck anchor
+  // Apply existing collar pair headSeatDeltaY ONCE for Kes Gabungan
   const headSeatDelta = showCollar && collarPart ? collarAdj.headSeatDeltaY ?? 0 : 0;
-  const hLocalX = neckLocalX - hAttachX * headScale;
-  const hLocalY = neckLocalY - hAttachY * headScale + (headRow.headSeatOffsetY + headSeatDelta) * zoom;
 
+  const neckScreenX = originScreenX + dir * neckLocalX;
+  const neckScreenY = originScreenY + neckLocalY;
+  const bodyTopY = originScreenY + bodyDrawLocalY;
+  const groundScreenY = originScreenY + footLocalY;
+
+  const bodyLeftX = Math.min(
+    originScreenX + dir * bodyDrawLocalX,
+    originScreenX + dir * (bodyDrawLocalX + bodyDrawW)
+  );
+  const bodyRightX = Math.max(
+    originScreenX + dir * bodyDrawLocalX,
+    originScreenX + dir * (bodyDrawLocalX + bodyDrawW)
+  );
+
+  // 1 & 2. Body layer + optional collar layer
   ctx.save();
   ctx.translate(originScreenX, originScreenY);
   if (options.flipX) ctx.scale(-1, 1);
 
-  // 1. Body layer (nearest-neighbour when Demam Piksel provides the body!)
   ctx.imageSmoothingEnabled = !bodyPixelArt;
   ctx.drawImage(bodyCanvas, bodyDrawLocalX, bodyDrawLocalY, bodyDrawW, bodyDrawH);
 
-  // 2. Collar / garment yoke layer (belongs to bodyId; sits over torso with neck opening aligned 1:1 over body neck peg
-  //    so the full neck is drawn only once, and foreground hijab/scarf/hair on the head naturally drapes over its top edge!)
   if (collarPart && isMaladyRow(options.bodyId)) {
     const benchRow = PATIENT_BENCH_ROWS[options.bodyId];
     const cScale =
@@ -364,10 +509,85 @@ export function drawModularCharacterAssembly(
       cH
     );
   }
+  ctx.restore();
 
-  // 3. Head layer (nearest-neighbour when Demam Piksel provides the head!)
-  ctx.imageSmoothingEnabled = !headRow.pixelArt;
-  ctx.drawImage(headPart.canvas, hLocalX, hLocalY, headDrawW, headDrawH);
+  // 3. Head layer (drawn in screen space around neck anchor so look_at_player stays strictly unmirrored)
+  let headTopY: number;
+  let headCenterX: number;
+  let headCenterY: number;
+  let mouthAnchor: { x: number; y: number };
+  let overheadAnchor: { x: number; y: number };
+  let headVisBounds: ActorHitBounds;
+
+  if (dialogueHeadPart) {
+    const placement = computeDialogueHeadPlacement(
+      neckScreenX,
+      neckScreenY,
+      zoom,
+      dialogueHeadPart.row,
+      effectiveExpr,
+      options.flipX,
+      headSeatDelta,
+      dialogueHeadPart.pad
+    );
+
+    ctx.save();
+    ctx.translate(neckScreenX, neckScreenY + (dialogueHeadPart.row.headSeatOffsetY + headSeatDelta) * zoom);
+    if (placement.headFlipX) ctx.scale(-1, 1);
+    ctx.imageSmoothingEnabled = !dialogueHeadPart.row.pixelArt;
+    ctx.drawImage(
+      dialogueHeadPart.canvas,
+      placement.drawX,
+      placement.drawY,
+      placement.drawW,
+      placement.drawH
+    );
+    ctx.restore();
+
+    headVisBounds = placement.visibleBounds;
+    headTopY = placement.visibleBounds.y;
+    headCenterX = placement.headCenterX;
+    headCenterY = placement.headCenterY;
+    mouthAnchor = placement.mouthAnchor;
+    overheadAnchor = placement.overheadAnchor;
+  } else if (legacyHeadPart) {
+    const headScale = (headRow.targetHeadHeightPx * zoom) / legacyHeadPart.rect.h;
+    const hAttachX = legacyHeadPart.rect.attachX + legacyHeadPart.pad;
+    const hAttachY = legacyHeadPart.rect.attachY + legacyHeadPart.pad;
+    const headDrawW = legacyHeadPart.w * headScale;
+    const headDrawH = legacyHeadPart.h * headScale;
+    const seatY = neckScreenY + (headRow.headSeatOffsetY + headSeatDelta) * zoom;
+
+    ctx.save();
+    ctx.translate(neckScreenX, seatY);
+    if (options.flipX) ctx.scale(-1, 1);
+    ctx.imageSmoothingEnabled = !headRow.pixelArt;
+    ctx.drawImage(legacyHeadPart.canvas, -hAttachX * headScale, -hAttachY * headScale, headDrawW, headDrawH);
+    ctx.restore();
+
+    const hLeft = Math.min(
+      neckScreenX - dir * hAttachX * headScale,
+      neckScreenX + dir * (headDrawW - hAttachX * headScale)
+    );
+    const hRight = Math.max(
+      neckScreenX - dir * hAttachX * headScale,
+      neckScreenX + dir * (headDrawW - hAttachX * headScale)
+    );
+    headTopY = seatY - hAttachY * headScale;
+    headCenterX = (hLeft + hRight) * 0.5;
+    headCenterY = headTopY + headDrawH * 0.5;
+    headVisBounds = { x: hLeft, y: headTopY, w: hRight - hLeft, h: headDrawH };
+    mouthAnchor = {
+      x: headCenterX + dir * (headDrawW * 0.28),
+      y: headCenterY + headDrawH * 0.16,
+    };
+    overheadAnchor = {
+      x: headCenterX,
+      y: headTopY,
+    };
+  } else {
+    return null;
+  }
 
   // 4. Optional held accessory (only if explicitly active and not baked into body)
   if (options.accessoryRowId) {
@@ -381,6 +601,8 @@ export function drawModularCharacterAssembly(
         const ax = bodyRow.anchors.hand.rx * bodyDrawW + accRow.accessory.offsetX * zoom;
         const ay = footLocalY - bodyRow.anchors.hand.ry * bodyDrawH + accRow.accessory.offsetY * zoom;
         ctx.save();
+        ctx.translate(originScreenX, originScreenY);
+        if (options.flipX) ctx.scale(-1, 1);
         ctx.translate(ax, ay);
         if (options.accessorySwingRad) ctx.rotate(options.accessorySwingRad);
         ctx.imageSmoothingEnabled = !accRow.pixelArt;
@@ -390,24 +612,18 @@ export function drawModularCharacterAssembly(
     }
   }
 
-  ctx.restore();
-
-  // Compute mirrored world-space anchors so effects align cleanly in all 4 directions (standing & seated)!
-  const neckScreenX = originScreenX + dir * neckLocalX;
-  const neckScreenY = originScreenY + neckLocalY;
-  const headTopY = originScreenY + hLocalY;
-  const headCenterX = originScreenX + dir * (hLocalX + headDrawW * 0.5);
-  const headCenterY = headTopY + headDrawH * 0.5;
-  const bodyTopY = originScreenY + bodyDrawLocalY;
-  const groundScreenY = originScreenY + footLocalY;
-
   const mkBodyAnchor = (a: { rx: number; ry: number }) => ({
     x: originScreenX + dir * (a.rx * bodyDrawW),
     y: groundScreenY - a.ry * bodyDrawH,
   });
 
+  const boundsLeft = Math.min(bodyLeftX, headVisBounds.x);
+  const boundsRight = Math.max(bodyRightX, headVisBounds.x + headVisBounds.w);
+  const boundsTop = Math.min(bodyTopY, headVisBounds.y);
+  const boundsBottom = Math.max(groundScreenY, headVisBounds.y + headVisBounds.h);
+
   return {
-    topY: Math.min(bodyTopY, headTopY),
+    topY: boundsTop,
     neckX: neckScreenX,
     neckY: neckScreenY,
     headCenterX,
@@ -419,17 +635,21 @@ export function drawModularCharacterAssembly(
     elbowAnchor: mkBodyAnchor(bodyRow.anchors.elbow),
     shoulderAnchor: mkBodyAnchor(bodyRow.anchors.shoulder),
     torsoAnchor: mkBodyAnchor(bodyRow.anchors.torso),
-    mouthAnchor: {
-      x: headCenterX + dir * (headDrawW * 0.28),
-      y: headCenterY + headDrawH * 0.16,
-    },
-    overheadAnchor: {
-      x: headCenterX,
-      y: headTopY,
-    },
+    mouthAnchor,
+    overheadAnchor,
     groundAnchor: {
       x: originScreenX,
       y: groundScreenY,
+    },
+    hitBounds: {
+      x: boundsLeft,
+      y: boundsTop,
+      w: boundsRight - boundsLeft,
+      h: boundsBottom - boundsTop,
+    },
+    bubbleAnchor: {
+      x: overheadAnchor.x,
+      y: Math.min(headTopY, overheadAnchor.y),
     },
   };
 }
@@ -459,16 +679,13 @@ function drawAtlasEffectSprite(
   let extraDy = 0;
 
   if (rowId === 'bayang_tertinggal') {
-    // Ground ink shadow streak behind feet: always softly visible, expands on active burst
     alpha = isAmbient ? 0.68 : 0.72 + Math.sin(phase01 * Math.PI) * 0.28;
     scaleMult = isAmbient ? 0.92 : 1.0 + Math.sin(phase01 * Math.PI) * 0.24;
   } else if (rowId === 'hujan_peribadi') {
-    // Overhead watercolour raincloud: gently bobs above head, brightens & drifts slightly during drizzle turn
     alpha = isAmbient ? 0.92 : 1.0;
     scaleMult = isAmbient ? 0.96 : 1.04 + Math.sin(phase01 * Math.PI) * 0.08;
     extraDy = Math.sin(animTime * 2.8) * 2.2 * zoom;
   } else {
-    // Active burst effects (comic burst, pink puff, clay pops, pixel sneeze/torso particles, staff work cues)
     if (isAmbient) return null;
     const env = Math.sin(phase01 * Math.PI);
     alpha = Math.min(1, env * 1.35);
@@ -488,7 +705,6 @@ function drawAtlasEffectSprite(
   const drawW = effPart.w * sc;
   const drawH = effPart.h * sc;
 
-  // Offset in world space, mirrored cleanly with facing!
   const cx = anchorPos.x + dir * (spec.offsetX * zoom) + extraDx;
   const cy = anchorPos.y + spec.offsetY * zoom + extraDy;
 
@@ -506,6 +722,8 @@ function drawAtlasEffectSprite(
 export interface SpriteRenderResult {
   drawn: boolean;
   topY: number;
+  bubbleAnchor?: { x: number; y: number };
+  hitBounds?: ActorHitBounds;
 }
 
 export function tryDrawStaffSprite(
@@ -516,38 +734,50 @@ export function tryDrawStaffSprite(
   screenY: number,
   zoom: number,
   selected: boolean,
-  animTime: number
+  animTime: number,
+  override?: ActorSpriteOverride
 ): SpriteRenderResult {
   if (!spriteAtlasCache.isSheetReady('staff')) {
     return { drawn: false, topY: screenY - 34 * zoom };
   }
 
   const appearance = resolveStaffAppearance(state.seed, staff);
-  const stateMovingHint = staff.state === 'walking' || staff.state === 'break_walking';
+  const trackX = override?.stagedX ?? staff.x;
+  const trackY = override?.stagedY ?? staff.y;
+  const stateMovingHint =
+    override?.forceMoving ?? (staff.state === 'walking' || staff.state === 'break_walking');
   const motion = updateMotionTracker(
     staff.id,
-    staff.x,
-    staff.y,
+    trackX,
+    trackY,
     state.tick,
     state.speed,
-    stateMovingHint
+    stateMovingHint,
+    override?.forceMoving
   );
 
-  const { rear, flipX } = facingToView(staff.facing, false, motion.isMoving);
+  const activeFacing = override?.forceFacing ?? staff.facing;
+  const allowRearWhenIdle = override?.forceFacing !== undefined;
+  const { rear, flipX } = facingToView(activeFacing, allowRearWhenIdle, motion.isMoving);
 
-  // Basic 2-pose step cycle (stand <-> stride) driven strictly by actual movement!
   const stride = motion.isMoving && Math.floor(motion.distanceWalked * 3.4) % 2 === 1;
   const bobPx = motion.isMoving ? Math.abs(Math.sin(motion.distanceWalked * Math.PI * 3.4)) * 1.3 : 0;
 
-  const isWorking = !motion.isMoving && (staff.state === 'serving' || staff.state === 'mopping');
+  const isStaged = override?.stagedX !== undefined || override?.stagedY !== undefined;
+  const isWorking =
+    !isStaged && !motion.isMoving && (staff.state === 'serving' || staff.state === 'mopping');
   const workCycle = ((animTime + appearance.actionPhaseOffsetSec) % 2.1) / 2.1;
-  const workEffectPhase = isWorking && workCycle >= 0.24 && workCycle <= 0.78 ? (workCycle - 0.24) / 0.54 : -1;
+  const workEffectPhase =
+    isWorking && workCycle >= 0.24 && workCycle <= 0.78 ? (workCycle - 0.24) / 0.54 : -1;
   const accSwing = isWorking ? Math.sin(animTime * 9.5 + appearance.actionPhaseOffsetSec) * 0.24 : 0;
 
   drawGroundShadowAndSelection(ctx, screenX, screenY, zoom, selected);
 
   const metrics = drawModularCharacterAssembly(ctx, screenX, screenY, zoom, {
     headId: appearance.headId,
+    dialogueHeadAtlas: 'staff',
+    dialogueHeadRowId: appearance.dialogueHeadId,
+    expression: override?.expression,
     bodyId: appearance.bodyId,
     rear,
     stride,
@@ -560,7 +790,6 @@ export function tryDrawStaffSprite(
 
   if (!metrics) return { drawn: false, topY: screenY - 34 * zoom };
 
-  // Staff work signature effect (pen swoosh, stamp check, clipboard check, med cross, mop splash)
   if (workEffectPhase >= 0 && appearance.effectIds[0]) {
     const effRowId = appearance.effectIds[0];
     const effSpec = MODULAR_ROWS[effRowId].effect;
@@ -568,7 +797,209 @@ export function tryDrawStaffSprite(
     drawAtlasEffectSprite(ctx, effRowId, effSpec.anchor, pt, zoom, flipX, workEffectPhase, animTime);
   }
 
-  return { drawn: true, topY: metrics.topY };
+  return {
+    drawn: true,
+    topY: metrics.topY,
+    bubbleAnchor: metrics.bubbleAnchor,
+    hitBounds: metrics.hitBounds,
+  };
+}
+
+/**
+ * Resolves the head expression & intact-blink decision for a recovered patient frame.
+ * Exported as a pure function so automated tests can verify blink/mood/rear/fallback rules.
+ */
+export function resolveRecoveredFramePresentation(options: {
+  maladyId: MaladyId;
+  frameIdx: number;
+  requestedExpression?: DialogueExpression;
+  engagedInDialogue?: boolean;
+  headlessBodyReady: boolean;
+  recoveredHeadReady: boolean;
+  intactRecoveredReady: boolean;
+}): {
+  mode: 'headless_composed' | 'intact_fallback' | 'none';
+  expression: DialogueExpression;
+  bodyFrameIdx: number;
+} {
+  const row = RECOVERED_ROWS[options.maladyId];
+  const requested = options.requestedExpression ?? 'neutral';
+  const isRearWalk = row.walkRearIndices.includes(options.frameIdx);
+  const isCelebration =
+    options.frameIdx === row.dischargeSlipIndex || options.frameIdx === row.waveIndex;
+  const isBlinkFrame = options.frameIdx === row.blinkIndex;
+
+  // Determine active expression for this frame
+  let expr: DialogueExpression;
+  if (requested === 'look_at_player') {
+    expr = 'look_at_player';
+  } else if (isRearWalk) {
+    expr = 'rear';
+  } else if (requested !== 'neutral') {
+    expr = requested;
+  } else if (isCelebration) {
+    // Discharge slip (6) and wave (7) default to amused unless overridden
+    expr = 'amused';
+  } else {
+    expr = 'neutral';
+  }
+
+  // Reuse original intact blink frame (5) ONLY for neutral, unengaged idle blink
+  if (isBlinkFrame && expr === 'neutral' && !options.engagedInDialogue && options.intactRecoveredReady) {
+    return {
+      mode: 'intact_fallback',
+      expression: 'neutral',
+      bodyFrameIdx: row.blinkIndex,
+    };
+  }
+
+  // If both headless body and recovered head atlases are loaded, compose them cleanly!
+  if (options.headlessBodyReady && options.recoveredHeadReady) {
+    // On eye-contact, ensure we use a front-facing body pose (never rear walk body)
+    const bodyFrameIdx =
+      expr === 'look_at_player' && isRearWalk ? row.idleIndex : options.frameIdx;
+    return {
+      mode: 'headless_composed',
+      expression: expr,
+      bodyFrameIdx,
+    };
+  }
+
+  // Never draw a replacement head over an intact baked head: fall back to intact frame once.
+  if (options.intactRecoveredReady) {
+    return {
+      mode: 'intact_fallback',
+      expression: expr,
+      bodyFrameIdx: options.frameIdx,
+    };
+  }
+
+  return { mode: 'none', expression: expr, bodyFrameIdx: options.frameIdx };
+}
+
+function drawRecoveredFrameCore(
+  ctx: CanvasRenderingContext2D,
+  screenX: number,
+  footScreenY: number,
+  zoom: number,
+  maladyId: MaladyId,
+  frameIdx: number,
+  flipX: boolean,
+  requestedExpression?: DialogueExpression,
+  engagedInDialogue?: boolean
+): SpriteRenderResult {
+  const row = RECOVERED_ROWS[maladyId];
+  const idx = Math.max(0, Math.min(row.frames.length - 1, frameIdx));
+
+  const decision = resolveRecoveredFramePresentation({
+    maladyId,
+    frameIdx: idx,
+    requestedExpression,
+    engagedInDialogue,
+    headlessBodyReady: spriteAtlasCache.isSheetReady('dialogue_recovered_bodies'),
+    recoveredHeadReady: spriteAtlasCache.isSheetReady('dialogue_recovered_heads'),
+    intactRecoveredReady: spriteAtlasCache.isSheetReady('recovered'),
+  });
+
+  if (decision.mode === 'headless_composed') {
+    const bodyPart = spriteAtlasCache.getRecoveredHeadlessBodyPart(maladyId, decision.bodyFrameIdx);
+    const headPart = spriteAtlasCache.getDialogueHeadPart('recovered', maladyId, decision.expression);
+    if (bodyPart && headPart) {
+      const bodyScale = (bodyPart.targetHeightPx * zoom) / bodyPart.frame.h;
+      const drawW = bodyPart.w * bodyScale;
+      const drawH = bodyPart.h * bodyScale;
+      const footX = bodyPart.frame.footX + bodyPart.pad;
+      const footY = bodyPart.frame.footY + bodyPart.pad;
+      const neckLocalX = (bodyPart.frame.neckX - bodyPart.frame.footX) * bodyScale;
+      const neckLocalY = (bodyPart.frame.neckY - bodyPart.frame.footY) * bodyScale;
+      const dir = flipX ? -1 : 1;
+
+      // 1. Headless recovered body (always smooth — recovered demam_piksel is non-pixel-art)
+      ctx.save();
+      ctx.translate(screenX, footScreenY);
+      if (flipX) ctx.scale(-1, 1);
+      ctx.imageSmoothingEnabled = true;
+      ctx.drawImage(bodyPart.canvas, -footX * bodyScale, -footY * bodyScale, drawW, drawH);
+      ctx.restore();
+
+      // 2. Separate recovered head placed on (neckX, neckY) + headSeatOffsetY * zoom
+      const neckScreenX = screenX + dir * neckLocalX;
+      const neckScreenY = footScreenY + neckLocalY;
+      const placement = computeDialogueHeadPlacement(
+        neckScreenX,
+        neckScreenY,
+        zoom,
+        headPart.row,
+        decision.expression,
+        flipX,
+        0,
+        headPart.pad
+      );
+
+      ctx.save();
+      ctx.translate(neckScreenX, neckScreenY + headPart.row.headSeatOffsetY * zoom);
+      if (placement.headFlipX) ctx.scale(-1, 1);
+      ctx.imageSmoothingEnabled = !headPart.row.pixelArt;
+      ctx.drawImage(headPart.canvas, placement.drawX, placement.drawY, placement.drawW, placement.drawH);
+      ctx.restore();
+
+      const bodyLeft = Math.min(screenX - dir * footX * bodyScale, screenX + dir * (drawW - footX * bodyScale));
+      const bodyRight = Math.max(screenX - dir * footX * bodyScale, screenX + dir * (drawW - footX * bodyScale));
+      const bodyTop = footScreenY - footY * bodyScale;
+      const topY = Math.min(bodyTop, placement.visibleBounds.y);
+      const hitLeft = Math.min(bodyLeft, placement.visibleBounds.x);
+      const hitRight = Math.max(bodyRight, placement.visibleBounds.x + placement.visibleBounds.w);
+
+      return {
+        drawn: true,
+        topY,
+        bubbleAnchor: {
+          x: placement.overheadAnchor.x,
+          y: Math.min(placement.visibleBounds.y, placement.overheadAnchor.y),
+        },
+        hitBounds: {
+          x: hitLeft,
+          y: topY,
+          w: hitRight - hitLeft,
+          h: Math.max(footScreenY, placement.visibleBounds.y + placement.visibleBounds.h) - topY,
+        },
+      };
+    }
+  }
+
+  // Fallback: draw intact recovered frame ONCE (also used for neutral unengaged idle blink frame 5)
+  if (!spriteAtlasCache.isSheetReady('recovered')) {
+    return { drawn: false, topY: footScreenY - 34 * zoom };
+  }
+  const part = spriteAtlasCache.getRecoveredFrame(maladyId, decision.bodyFrameIdx);
+  if (!part) return { drawn: false, topY: footScreenY - 34 * zoom };
+
+  const rect = row.frames[decision.bodyFrameIdx];
+  const scale = (row.targetHeightPx * zoom) / rect.h;
+  const drawW = part.w * scale;
+  const drawH = part.h * scale;
+  const footX = rect.footX + part.pad;
+  const footY = rect.footY + part.pad;
+
+  ctx.save();
+  ctx.translate(screenX, footScreenY);
+  if (flipX) ctx.scale(-1, 1);
+  ctx.imageSmoothingEnabled = !row.pixelArt;
+  ctx.drawImage(part.canvas, -footX * scale, -footY * scale, drawW, drawH);
+  ctx.restore();
+
+  const topY = footScreenY - footY * scale;
+  return {
+    drawn: true,
+    topY,
+    bubbleAnchor: { x: screenX, y: topY },
+    hitBounds: {
+      x: screenX - drawW * 0.5,
+      y: topY,
+      w: drawW,
+      h: drawH,
+    },
+  };
 }
 
 function drawRecoveredPatientSprite(
@@ -582,29 +1013,35 @@ function drawRecoveredPatientSprite(
   screenY: number,
   zoom: number,
   selected: boolean,
-  animTime: number
+  animTime: number,
+  override?: ActorSpriteOverride
 ): SpriteRenderResult {
-  if (!spriteAtlasCache.isSheetReady('recovered')) {
+  const hasAnyRecoveredAsset =
+    spriteAtlasCache.isSheetReady('recovered') ||
+    (spriteAtlasCache.isSheetReady('dialogue_recovered_bodies') &&
+      spriteAtlasCache.isSheetReady('dialogue_recovered_heads'));
+  if (!hasAnyRecoveredAsset) {
     return { drawn: false, topY: screenY - 34 * zoom };
   }
 
   const row = RECOVERED_ROWS[recoveredId];
-  const stateMovingHint = patient.state === 'exiting';
+  const trackX = override?.stagedX ?? patient.x;
+  const trackY = override?.stagedY ?? patient.y;
+  const stateMovingHint = override?.forceMoving ?? patient.state === 'exiting';
   const motion = updateMotionTracker(
     patient.id,
-    patient.x,
-    patient.y,
+    trackX,
+    trackY,
     state.tick,
     state.speed,
-    stateMovingHint
+    stateMovingHint,
+    override?.forceMoving
   );
 
   let rec = recoveryMap.get(patient.id);
   if (!rec) {
-    // First frame seen in recovered state:
-    // If patient is already moving (e.g. loaded from save mid-exit or already walking out),
-    // skip the stationary discharge celebration so we never replay a completed discharge action!
-    const alreadyWalkingOut = motion.isMoving || patient.path.length > 0 && state.tick > 0 && motion.distanceWalked > 0.05;
+    const alreadyWalkingOut =
+      motion.isMoving || (patient.path.length > 0 && state.tick > 0 && motion.distanceWalked > 0.05);
     rec = {
       seenRecovered: true,
       dischargeAnimStartedAt: alreadyWalkingOut ? null : animTime,
@@ -613,23 +1050,22 @@ function drawRecoveredPatientSprite(
     recoveryMap.set(patient.id, rec);
   }
 
-  // As soon as the patient starts moving, immediately finish celebration & switch to directional walking!
   if (motion.isMoving && !rec.dischargeAnimDone) {
     rec.dischargeAnimDone = true;
   }
 
-  const { rear, flipX } = facingToView(patient.facing, false, motion.isMoving);
+  const activeFacing = override?.forceFacing ?? patient.facing;
+  const allowRearWhenIdle = override?.forceFacing !== undefined;
+  const { rear, flipX } = facingToView(activeFacing, allowRearWhenIdle, motion.isMoving);
 
   let frameIdx: number;
   let bobPx = 0;
 
   if (motion.isMoving) {
-    // Recovered atlas supplies 2 walking poses per view (cols 0-1 front, cols 2-3 rear)
     const walkPair = rear ? row.walkRearIndices : row.walkFrontIndices;
     frameIdx = walkPair[Math.floor(motion.distanceWalked * 3.4) % 2];
     bobPx = Math.abs(Math.sin(motion.distanceWalked * Math.PI * 3.4)) * 1.2;
-  } else if (!rec.dischargeAnimDone && rec.dischargeAnimStartedAt !== null) {
-    // Play discharge slip (col 6) then wave goodbye (col 7) ONCE while stationary
+  } else if (!rec.dischargeAnimDone && rec.dischargeAnimStartedAt !== null && !override?.engagedInDialogue) {
     const elapsed = animTime - rec.dischargeAnimStartedAt;
     if (elapsed < 0.75) {
       frameIdx = row.dischargeSlipIndex;
@@ -644,30 +1080,20 @@ function drawRecoveredPatientSprite(
     frameIdx = cyclePos < 0.22 ? row.blinkIndex : row.idleIndex;
   }
 
-  const part = spriteAtlasCache.getRecoveredFrame(recoveredId, frameIdx);
-  if (!part) return { drawn: false, topY: screenY - 34 * zoom };
-
-  const rect = row.frames[frameIdx];
-  const scale = (row.targetHeightPx * zoom) / rect.h;
   const footScreenY = screenY - bobPx * zoom;
-  const drawW = part.w * scale;
-  const drawH = part.h * scale;
-  const footX = rect.footX + part.pad;
-  const footY = rect.footY + part.pad;
-
   drawGroundShadowAndSelection(ctx, screenX, screenY, zoom, selected);
 
-  ctx.save();
-  ctx.translate(screenX, footScreenY);
-  if (flipX) ctx.scale(-1, 1);
-  ctx.imageSmoothingEnabled = !row.pixelArt;
-  ctx.drawImage(part.canvas, -footX * scale, -footY * scale, drawW, drawH);
-  ctx.restore();
-
-  return {
-    drawn: true,
-    topY: footScreenY - footY * scale,
-  };
+  return drawRecoveredFrameCore(
+    ctx,
+    screenX,
+    footScreenY,
+    zoom,
+    recoveredId,
+    frameIdx,
+    flipX,
+    override?.expression,
+    override?.engagedInDialogue
+  );
 }
 
 export function tryDrawPatientSprite(
@@ -680,12 +1106,11 @@ export function tryDrawPatientSprite(
   selected: boolean,
   animTime: number,
   benchVisual?: PatientBenchVisualState | null,
-  seatScreenPos?: { x: number; y: number }
+  seatScreenPos?: { x: number; y: number },
+  override?: ActorSpriteOverride
 ): SpriteRenderResult {
   const appearance = resolvePatientAppearance(state.seed, patient.id, patient.maladies);
 
-  // Switch to the NEW recovered atlas ONLY when existing logic confirms successful treatment/discharge!
-  // Unsuccessful departures (referred, left, unresolved) retain symptomatic modular art + effects.
   if (isPatientSuccessfullyRecovered(patient)) {
     return drawRecoveredPatientSprite(
       ctx,
@@ -698,7 +1123,8 @@ export function tryDrawPatientSprite(
       screenY,
       zoom,
       selected,
-      animTime
+      animTime,
+      override
     );
   }
 
@@ -708,32 +1134,37 @@ export function tryDrawPatientSprite(
     return { drawn: false, topY: screenY - 34 * zoom };
   }
 
-  const stateMovingHint = patient.state === 'walking' || patient.state === 'exiting';
+  const trackX = override?.stagedX ?? patient.x;
+  const trackY = override?.stagedY ?? patient.y;
+  const stateMovingHint =
+    override?.forceMoving ?? (patient.state === 'walking' || patient.state === 'exiting');
   const motion = updateMotionTracker(
     patient.id,
-    patient.x,
-    patient.y,
+    trackX,
+    trackY,
     state.tick,
     state.speed,
-    stateMovingHint
+    stateMovingHint,
+    override?.forceMoving
   );
 
-  // If the patient is visually assigned to a bench slot and not walking, drive stand -> half -> seated choreography!
-  // If movement is active, yield immediately to directional walking.
-  const useBenchVisual = Boolean(benchVisual?.active && !motion.isMoving);
-  const activeFacing = useBenchVisual && benchVisual ? benchVisual.facing : patient.facing;
-  const { rear, flipX } = facingToView(activeFacing, useBenchVisual, useBenchVisual || motion.isMoving);
+  const isStaged = override?.stagedX !== undefined || override?.stagedY !== undefined;
+  const useBenchVisual = Boolean(!isStaged && benchVisual?.active && !motion.isMoving);
+  const activeFacing =
+    override?.forceFacing ?? (useBenchVisual && benchVisual ? benchVisual.facing : patient.facing);
+  const { rear, flipX } = facingToView(
+    activeFacing,
+    useBenchVisual || override?.forceFacing !== undefined,
+    useBenchVisual || motion.isMoving
+  );
 
-  // Basic 2-pose step cycle (stand <-> stride) driven strictly by movement; halts cleanly when stopped/blocked!
   const stride = !useBenchVisual && motion.isMoving && Math.floor(motion.distanceWalked * 3.4) % 2 === 1;
   const bobPx =
     !useBenchVisual && motion.isMoving ? Math.abs(Math.sin(motion.distanceWalked * Math.PI * 3.4)) * 1.25 : 0;
 
-  // Staggered timing windows for signature effect(s) with a clean gap between the two Kes Gabungan effects
   let effect1Phase = -1;
   let effect2Phase = -1;
   if (appearance.isCombined) {
-    // 5.8s cycle: Effect 1 in [0.08..0.38], gap [0.38..0.54], Effect 2 in [0.54..0.84]
     const cycle = ((animTime + appearance.actionOffsetSec) % 5.8) / 5.8;
     if (cycle >= 0.08 && cycle <= 0.38) effect1Phase = (cycle - 0.08) / 0.30;
     else if (cycle >= 0.54 && cycle <= 0.84) effect2Phase = (cycle - 0.54) / 0.30;
@@ -742,7 +1173,6 @@ export function tryDrawPatientSprite(
     if (cycle >= 0.45 && cycle <= 0.82) effect1Phase = (cycle - 0.45) / 0.37;
   }
 
-  // 1. Ground shadow & selection ring (when seated on bench, subtle ring around seat/floor)
   if (!useBenchVisual || benchVisual?.bodyStage === 'stand') {
     drawGroundShadowAndSelection(ctx, screenX, screenY, zoom, selected);
   } else if (selected && seatScreenPos) {
@@ -753,7 +1183,6 @@ export function tryDrawPatientSprite(
     ctx.stroke();
   }
 
-  // 2. Ground-anchored effects (Bayang Tertinggal ink shadow) render BEHIND the character!
   const groundEffectPos =
     useBenchVisual && seatScreenPos
       ? { x: seatScreenPos.x, y: seatScreenPos.y + 8 * zoom }
@@ -764,9 +1193,11 @@ export function tryDrawPatientSprite(
     drawAtlasEffectSprite(ctx, eff.malady, 'ground', groundEffectPos, zoom, flipX, p01, animTime);
   });
 
-  // 3. Draw modular character (exactly ONE body + optional bodyId collar + ONE head centered on body's neck anchor!)
   const metrics = drawModularCharacterAssembly(ctx, screenX, screenY, zoom, {
     headId: appearance.headId,
+    dialogueHeadAtlas: 'patient',
+    dialogueHeadRowId: appearance.headId,
+    expression: override?.expression,
     bodyId: appearance.bodyId,
     rear,
     stride,
@@ -784,7 +1215,6 @@ export function tryDrawPatientSprite(
 
   let highestY = metrics.topY;
 
-  // 4. Draw non-ground signature effects at their resolved body anchors!
   appearance.effects.forEach((eff: MaladyEffectSpec, idx: number) => {
     if (eff.anchor === 'ground') return;
     const p01 = idx === 0 ? effect1Phase : effect2Phase;
@@ -795,10 +1225,18 @@ export function tryDrawPatientSprite(
     }
   });
 
-  return { drawn: true, topY: highestY };
+  return {
+    drawn: true,
+    topY: highestY,
+    bubbleAnchor: {
+      x: metrics.bubbleAnchor.x,
+      y: Math.min(metrics.bubbleAnchor.y, highestY),
+    },
+    hitBounds: metrics.hitBounds,
+  };
 }
 
-// Reusable preview helper using the EXACT same modular assembly, collar & bench anchor math for the dev preview!
+// Reusable preview helper using the EXACT same modular assembly, expression heads, collar & bench anchor math!
 export function drawModularPreviewCharacter(
   ctx: CanvasRenderingContext2D,
   screenX: number,
@@ -806,9 +1244,13 @@ export function drawModularPreviewCharacter(
   zoom: number,
   options: {
     headId: ModularRowId;
+    dialogueHeadAtlas?: DialogueHeadAtlasKind;
+    dialogueHeadRowId?: StaffDialogueHeadId | MaladyId;
+    expression?: DialogueExpression;
     bodyId: ModularRowId;
     facing: Direction;
     stride: boolean;
+    recolour?: ClothingRecolourSpec;
     benchStage?: BenchVisualBodyStage;
     seatScreenPos?: { x: number; y: number };
     seatBlend01?: number;
@@ -829,21 +1271,18 @@ export function drawModularPreviewCharacter(
   const t = options.animTime ?? 0;
   const isSeatedPose = options.benchStage === 'seated' || options.benchStage === 'half';
 
-  // Ground shadow (skip over bench cushion when seated)
   if (!isSeatedPose) {
     drawGroundShadowAndSelection(ctx, screenX, screenY, zoom, false);
   }
 
-  // Ground effects behind character
   if (options.showEffects && options.effects) {
     const groundPt =
       isSeatedPose && options.seatScreenPos
         ? { x: options.seatScreenPos.x, y: options.seatScreenPos.y + 8 * zoom }
         : { x: screenX, y: screenY };
-    options.effects.forEach((eff, idx) => {
+    options.effects.forEach((eff) => {
       if (eff.anchor !== 'ground') return;
-      const p01 = idx === 0 ? 0.5 : 0.5;
-      drawAtlasEffectSprite(ctx, eff.malady, 'ground', groundPt, zoom, flipX, p01, t);
+      drawAtlasEffectSprite(ctx, eff.malady, 'ground', groundPt, zoom, flipX, 0.5, t);
     });
   }
 
@@ -858,11 +1297,14 @@ export function drawModularPreviewCharacter(
 
   const metrics = drawModularCharacterAssembly(ctx, screenX, screenY, zoom, {
     headId: options.headId,
+    dialogueHeadAtlas: options.dialogueHeadAtlas,
+    dialogueHeadRowId: options.dialogueHeadRowId,
+    expression: options.expression,
     bodyId: options.bodyId,
     rear,
     stride: !isSeatedPose && options.stride,
     flipX,
-    recolour: { id: 'base', mode: 'none', hueDelta: 0, satScale: 1, lightDelta: 0 },
+    recolour: options.recolour ?? { id: 'base', mode: 'none', hueDelta: 0, satScale: 1, lightDelta: 0 },
     bobPx: 0,
     accessoryRowId: accId,
     benchStage: options.benchStage,
@@ -882,12 +1324,12 @@ export function drawModularPreviewCharacter(
         eff.anchor === 'overhead'
           ? 0.5
           : idx === 0
-          ? cycle < 0.45
-            ? cycle / 0.45
-            : 0.45
-          : cycle >= 0.5
-          ? (cycle - 0.5) / 0.45
-          : 0.45;
+            ? cycle < 0.45
+              ? cycle / 0.45
+              : 0.45
+            : cycle >= 0.5
+              ? (cycle - 0.5) / 0.45
+              : 0.45;
       drawAtlasEffectSprite(ctx, eff.malady, eff.anchor, pt, zoom, flipX, p01, t);
     });
   }
@@ -902,28 +1344,82 @@ export function drawRecoveredPreviewCharacter(
   zoom: number,
   maladyId: MaladyId,
   frameIdx: number,
-  flipX = false
+  flipX = false,
+  expression?: DialogueExpression,
+  engagedInDialogue = false
 ): boolean {
-  if (!spriteAtlasCache.isSheetReady('recovered')) return false;
-  const row = RECOVERED_ROWS[maladyId];
-  const idx = Math.max(0, Math.min(row.frames.length - 1, frameIdx));
-  const part = spriteAtlasCache.getRecoveredFrame(maladyId, idx);
-  if (!part) return false;
-  const rect = row.frames[idx];
-  const scale = (row.targetHeightPx * zoom) / rect.h;
-  const drawW = part.w * scale;
-  const drawH = part.h * scale;
-  const footX = rect.footX + part.pad;
-  const footY = rect.footY + part.pad;
-
   drawGroundShadowAndSelection(ctx, screenX, screenY, zoom, false);
-  ctx.save();
-  ctx.translate(screenX, screenY);
-  if (flipX) ctx.scale(-1, 1);
-  ctx.imageSmoothingEnabled = !row.pixelArt;
-  ctx.drawImage(part.canvas, -footX * scale, -footY * scale, drawW, drawH);
-  ctx.restore();
-  return true;
+  const res = drawRecoveredFrameCore(
+    ctx,
+    screenX,
+    screenY,
+    zoom,
+    maladyId,
+    frameIdx,
+    flipX,
+    expression,
+    engagedInDialogue
+  );
+  return res.drawn;
+}
+
+/**
+ * Draws a crisp head expression portrait for InspectorPanel and ClinicDialogueOverlay
+ * using the exact same expression head atlas (with graceful fallback to legacy modular head).
+ */
+export function drawDialogueHeadPortrait(
+  ctx: CanvasRenderingContext2D,
+  size: number,
+  atlasKind: DialogueHeadAtlasKind,
+  rowId: StaffDialogueHeadId | MaladyId,
+  expression: DialogueExpression,
+  fallbackModularRowId?: ModularRowId
+): boolean {
+  ctx.clearRect(0, 0, size, size);
+  const part = spriteAtlasCache.getDialogueHeadPart(atlasKind, rowId, expression);
+  if (part) {
+    const vb = part.frame.visibleBounds;
+    const pad = 6;
+    const avail = size - pad * 2;
+    const scale = Math.min(avail / Math.max(1, vb.w), avail / Math.max(1, vb.h));
+    const dw = vb.w * scale;
+    const dh = vb.h * scale;
+    const dx = (size - dw) * 0.5;
+    const dy = (size - dh) * 0.5;
+    ctx.save();
+    ctx.imageSmoothingEnabled = !part.row.pixelArt;
+    ctx.drawImage(
+      part.canvas,
+      vb.x + part.pad,
+      vb.y + part.pad,
+      vb.w,
+      vb.h,
+      dx,
+      dy,
+      dw,
+      dh
+    );
+    ctx.restore();
+    return true;
+  }
+
+  if (fallbackModularRowId) {
+    const legacy = spriteAtlasCache.getHeadPart(fallbackModularRowId, expression === 'rear');
+    if (legacy) {
+      const row = MODULAR_ROWS[fallbackModularRowId];
+      const pad = 6;
+      const avail = size - pad * 2;
+      const scale = Math.min(avail / Math.max(1, legacy.w), avail / Math.max(1, legacy.h));
+      const dw = legacy.w * scale;
+      const dh = legacy.h * scale;
+      ctx.save();
+      ctx.imageSmoothingEnabled = !row.pixelArt;
+      ctx.drawImage(legacy.canvas, (size - dw) * 0.5, (size - dh) * 0.5, dw, dh);
+      ctx.restore();
+      return true;
+    }
+  }
+  return false;
 }
 
 function drawGroundShadowAndSelection(

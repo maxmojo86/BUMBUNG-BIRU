@@ -23,12 +23,22 @@ import {
 import { normalizeMalayDisplayText } from '../sim/locale';
 import { getPatientWaitingReasonBm } from '../sim/classicTutorial';
 import { getTile } from '../sim/pathfinding';
-import { isPatientSuccessfullyRecovered, resolvePatientAppearance } from '../render/cosmetics';
+import {
+  isPatientSuccessfullyRecovered,
+  resolvePatientAppearance,
+  resolveStaffAppearance,
+} from '../render/cosmetics';
 import { MALADY_META } from '../render/spriteManifest';
 import { SelectionState } from '../render/isoRenderer';
 import { FixtureKind, LedgerCategory, SimCommand, SimState } from '../sim/types';
 import { EFFECT_TYPE_LABELS, getUpgradeEntry, MALADY_SHORT_NAMES } from '../sim/upgrades';
+import {
+  getActorMoodExpression,
+  getActorMoodLabelBm,
+  getActorMoodValue,
+} from '../dialogue/dialogueEngine';
 import { THEME_PALETTE, VisualTheme } from '../ui/theme';
+import { ActorHeadPortrait } from './ActorHeadPortrait';
 import { DrawerMode } from './BuildToolbar';
 import { BiusCommandDrawer } from './BiusCommandDrawer';
 import { AtlasButton, AtlasProgressBar } from './SkinnedUi';
@@ -876,30 +886,60 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
         const appearance = resolvePatientAppearance(state.seed, p.id, p.maladies);
         const recovered = isPatientSuccessfullyRecovered(p);
         const patienceRatio = p.patience / Math.max(1, p.maxPatience);
+        const moodScore = getActorMoodValue(state, p.id);
+        const moodExpr = getActorMoodExpression(state, p.id);
+        const moodInfo = getActorMoodLabelBm(state, p.id);
         return (
           <>
-            <div className={`px-4 py-3 border-b flex items-center justify-between ${pal.borderSubtle}`}>
-              <div>
-                <h2 className={`font-display font-bold text-sm ${pal.titleText}`}>
-                  #{p.queueNumber} · {p.name}
-                </h2>
-                <div className={`text-[11px] flex items-center gap-1.5 ${pal.mutedText}`}>
-                  <span>Aliran {STREAM_LABELS[p.stream]}</span>
-                  <span aria-hidden="true">·</span>
-                  <span>{recovered ? 'Pulih & Discaj' : PATIENT_STATE_LABELS[p.state]}</span>
-                  {p.stream === 'urgent' && (
-                    <>
-                      <span aria-hidden="true">·</span>
-                      <span className={`font-bold ${pal.dangerText}`}>SEGERA</span>
-                    </>
-                  )}
+            <div className={`px-4 py-3 border-b flex items-center justify-between gap-2.5 ${pal.borderSubtle}`}>
+              <div className="flex items-center gap-2.5 min-w-0">
+                <ActorHeadPortrait
+                  atlasKind={recovered ? 'recovered' : 'patient'}
+                  rowId={recovered ? appearance.recoveredId : appearance.headId}
+                  expression={moodExpr}
+                  fallbackModularRowId={appearance.headId}
+                  size={44}
+                  alt={`Potret ${p.name}`}
+                  className={`rounded-lg border ${
+                    isBius
+                      ? 'bg-[#10273F] border-[#296394]'
+                      : 'bg-[#F5F2EA] border-[#D8D3C6]'
+                  }`}
+                />
+                <div className="min-w-0">
+                  <h2 className={`font-display font-bold text-sm truncate ${pal.titleText}`}>
+                    #{p.queueNumber} · {p.name}
+                  </h2>
+                  <div className={`text-[11px] flex flex-wrap items-center gap-1.5 ${pal.mutedText}`}>
+                    <span>Aliran {STREAM_LABELS[p.stream]}</span>
+                    <span aria-hidden="true">·</span>
+                    <span>{recovered ? 'Pulih & Discaj' : PATIENT_STATE_LABELS[p.state]}</span>
+                    {moodScore !== 0 && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span
+                          className={`font-semibold ${
+                            moodScore > 0 ? pal.positiveText : pal.dangerText
+                          }`}
+                        >
+                          Mood: {moodInfo.label} ({moodInfo.minutesRemaining}m)
+                        </span>
+                      </>
+                    )}
+                    {p.stream === 'urgent' && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span className={`font-bold ${pal.dangerText}`}>SEGERA</span>
+                      </>
+                    )}
+                  </div>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={onClose}
                 aria-label="Tutup pemeriksa pesakit"
-                className={`p-1 rounded cursor-pointer ${pal.mutedText} hover:opacity-100`}
+                className={`p-1 rounded cursor-pointer shrink-0 ${pal.mutedText} hover:opacity-100`}
               >
                 <X className="w-4 h-4" />
               </button>
@@ -1067,20 +1107,39 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
           ROOM_DEFS[r.kind].eligibleRoles.includes(st.role)
         );
         const hasFlood = state.tiles.some((t) => t.flooded);
+        const staffAppearance = resolveStaffAppearance(state.seed, st);
+        const staffMoodScore = getActorMoodValue(state, st.id);
+        const staffMoodExpr = getActorMoodExpression(state, st.id);
+        const staffMoodInfo = getActorMoodLabelBm(state, st.id);
         return (
           <>
-            <div className={`px-4 py-3 border-b flex items-center justify-between ${pal.borderSubtle}`}>
-              <div>
-                <h2 className={`font-display font-bold text-sm ${pal.titleText}`}>{st.name}</h2>
-                <div className={`text-[11px] ${pal.mutedText}`}>
-                  {ROLE_LABELS[st.role]} {st.isRelief ? '· Gantian' : '· Tetap'}
+            <div className={`px-4 py-3 border-b flex items-center justify-between gap-2.5 ${pal.borderSubtle}`}>
+              <div className="flex items-center gap-2.5 min-w-0">
+                <ActorHeadPortrait
+                  atlasKind="staff"
+                  rowId={staffAppearance.dialogueHeadId}
+                  expression={staffMoodExpr}
+                  fallbackModularRowId={staffAppearance.headId}
+                  size={44}
+                  alt={`Potret ${st.name}`}
+                  className={`rounded-lg border ${
+                    isBius
+                      ? 'bg-[#10273F] border-[#296394]'
+                      : 'bg-[#F5F2EA] border-[#D8D3C6]'
+                  }`}
+                />
+                <div className="min-w-0">
+                  <h2 className={`font-display font-bold text-sm truncate ${pal.titleText}`}>{st.name}</h2>
+                  <div className={`text-[11px] ${pal.mutedText}`}>
+                    {ROLE_LABELS[st.role]} {st.isRelief ? '· Gantian' : '· Tetap'}
+                  </div>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={onClose}
                 aria-label="Tutup pemeriksa staf"
-                className={`p-1 rounded cursor-pointer ${pal.mutedText} hover:opacity-100`}
+                className={`p-1 rounded cursor-pointer shrink-0 ${pal.mutedText} hover:opacity-100`}
               >
                 <X className="w-4 h-4" />
               </button>
@@ -1093,6 +1152,21 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 <div className="flex justify-between">
                   <span className={pal.mutedText}>Aktiviti</span>
                   <span className="font-semibold">{STAFF_STATE_LABELS[st.state]}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className={pal.mutedText}>Mood Semasa</span>
+                  <span
+                    className={`font-semibold ${
+                      staffMoodScore > 0
+                        ? pal.positiveText
+                        : staffMoodScore < 0
+                          ? pal.dangerText
+                          : pal.bodyText
+                    }`}
+                  >
+                    {staffMoodInfo.label}
+                    {staffMoodInfo.minutesRemaining > 0 ? ` (${staffMoodInfo.minutesRemaining}m)` : ''}
+                  </span>
                 </div>
                 <div className="flex justify-between">
                   <span className={pal.mutedText}>Ketersediaan</span>

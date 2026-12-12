@@ -26,6 +26,7 @@ import {
   performTacticalAction,
   undoTacticalUnitMove,
 } from '../bius/tacticsEngine';
+import { resetDialogueForNextDay } from '../dialogue/dialogueEngine';
 import {
   AMBIENT_PA_LINES,
   DOOR_COST_RM,
@@ -3310,6 +3311,7 @@ export function applyCommand(state: SimState, cmd: SimCommand): CommandResult {
         room.queue = [];
         room.reservations = [];
       }
+      resetDialogueForNextDay(state);
 
       // Refresh screening contract if previous day's was completed or expired
       if (state.economy.contract.status !== 'available') {
