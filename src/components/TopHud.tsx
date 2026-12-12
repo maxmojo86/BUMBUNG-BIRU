@@ -625,7 +625,7 @@ export const TopHud: React.FC<TopHudProps> = ({
                   <button
                     type="button"
                     onClick={() => onFocusAlertTarget(alert.actionType, alert.actionTargetId)}
-                    className={`min-h-[36px] px-2.5 border border-current/25 font-semibold rounded-md text-[11px] whitespace-nowrap cursor-pointer ${
+                    className={`min-h-[44px] px-3 border border-current/25 font-semibold rounded-md text-[11px] whitespace-nowrap cursor-pointer ${
                       isBius ? 'bg-white/10 hover:bg-white/20' : 'bg-white/80 hover:bg-white'
                     }`}
                   >
@@ -636,7 +636,7 @@ export const TopHud: React.FC<TopHudProps> = ({
                   type="button"
                   onClick={() => onDismissAlert(alert.id)}
                   aria-label="Tutup amaran"
-                  className="min-w-[36px] min-h-[36px] flex items-center justify-center opacity-70 hover:opacity-100 rounded cursor-pointer shrink-0"
+                  className="min-w-[44px] min-h-[44px] flex items-center justify-center opacity-70 hover:opacity-100 rounded cursor-pointer shrink-0"
                 >
                   <X className="w-4 h-4" />
                 </button>

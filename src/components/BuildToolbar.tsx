@@ -341,7 +341,7 @@ export const BuildToolbar: React.FC<BuildToolbarProps> = ({
               </button>
             </div>
 
-            <div className="flex-1 overflow-y-auto p-3 space-y-4">
+            <div className="flex-1 overflow-y-auto game-scroll p-3 space-y-4">
               {/* Bilik */}
               <div className="space-y-2">
                 <div className={`flex items-center gap-1.5 text-xs font-bold ${pal.titleText}`}>
@@ -494,7 +494,7 @@ export const BuildToolbar: React.FC<BuildToolbarProps> = ({
               </button>
             </div>
 
-            <div className="flex-1 overflow-y-auto p-3 space-y-2">
+            <div className="flex-1 overflow-y-auto game-scroll p-3 space-y-2">
               <button
                 type="button"
                 data-manage-item="staff"

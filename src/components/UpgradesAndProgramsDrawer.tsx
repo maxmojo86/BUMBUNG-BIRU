@@ -63,7 +63,7 @@ export const UpgradesAndProgramsDrawer: React.FC<UpgradesAndProgramsDrawerProps>
             type="button"
             onClick={onClose}
             aria-label="Tutup katalog naik taraf"
-            className={`p-1 rounded cursor-pointer ${pal.mutedText} hover:opacity-100`}
+            className={`min-w-[44px] min-h-[44px] -mr-2 flex items-center justify-center rounded cursor-pointer shrink-0 ${pal.mutedText} hover:opacity-100`}
           >
             <X className="w-4 h-4" />
           </button>
@@ -71,7 +71,7 @@ export const UpgradesAndProgramsDrawer: React.FC<UpgradesAndProgramsDrawerProps>
 
         {/* Category Tabs */}
         <div
-          className={`px-3 pt-2.5 pb-2 border-b grid grid-cols-4 gap-1 ${pal.borderSubtle} ${
+          className={`px-3 pt-2 pb-2 border-b grid grid-cols-4 gap-1 ${pal.borderSubtle} ${
             isBius ? 'bg-[#091523]' : 'bg-[#F2EFE7]'
           }`}
         >
@@ -82,7 +82,7 @@ export const UpgradesAndProgramsDrawer: React.FC<UpgradesAndProgramsDrawerProps>
                 key={t.id}
                 type="button"
                 onClick={() => setTab(t.id)}
-                className={`py-1.5 px-1 text-[11px] font-semibold rounded-md border transition-colors cursor-pointer whitespace-nowrap ${
+                className={`min-h-[44px] py-2 px-1 text-[11px] font-semibold rounded-md border transition-colors cursor-pointer whitespace-nowrap ${
                   active ? pal.tabActive : pal.tabInactive
                 }`}
               >
@@ -92,7 +92,7 @@ export const UpgradesAndProgramsDrawer: React.FC<UpgradesAndProgramsDrawerProps>
           })}
         </div>
 
-        <div className="flex-1 overflow-y-auto p-3.5 space-y-3 text-xs">
+        <div className="flex-1 overflow-y-auto game-scroll p-3.5 space-y-3 text-xs">
           {items.map((item) => {
             const owned = state.fixtures.filter((f) => f.kind === item.kind);
             const afterPurchaseCash = state.cash - item.priceRm;
@@ -175,7 +175,7 @@ export const UpgradesAndProgramsDrawer: React.FC<UpgradesAndProgramsDrawerProps>
                     skin="primary"
                     disabled={!canAfford}
                     onClick={() => onSelectFixtureToPlace(item.kind)}
-                    className="!min-h-[32px] !py-1"
+                    className="!min-h-[44px] !py-1.5"
                   >
                     Pasang di Peta
                   </AtlasButton>
@@ -222,13 +222,13 @@ export const UpgradesAndProgramsDrawer: React.FC<UpgradesAndProgramsDrawerProps>
           type="button"
           onClick={onClose}
           aria-label="Tutup panel program dan hasil"
-          className={`p-1 rounded cursor-pointer ${pal.mutedText} hover:opacity-100`}
+          className={`min-w-[44px] min-h-[44px] -mr-2 flex items-center justify-center rounded cursor-pointer shrink-0 ${pal.mutedText} hover:opacity-100`}
         >
           <X className="w-4 h-4" />
         </button>
       </div>
 
-      <div className="flex-1 overflow-y-auto p-3.5 space-y-4 text-xs">
+      <div className="flex-1 overflow-y-auto game-scroll p-3.5 space-y-4 text-xs">
         {/* Baki Tunai vs Lebihan Operasi (60m) vs Anggaran Bonus Tutup */}
         <div className={`p-3 border rounded-lg space-y-2.5 ${pal.cardSurface}`}>
           <div className="grid grid-cols-3 gap-2">

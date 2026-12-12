@@ -72,6 +72,20 @@ import {
 import { loadAutosaveFromStorage, saveAutosaveToStorage } from './sim/saveLoad';
 import { Rotation, SavePayload, ScenarioId, SimCommand, SimSpeed, SimState } from './sim/types';
 import { deriveVisualTheme } from './ui/theme';
+import {
+  ClassicGestureCallbacks,
+  createClassicGestureState,
+  handleClassicPointerCancel,
+  handleClassicPointerDown,
+  handleClassicPointerMove,
+  handleClassicPointerUp,
+  normalizePointerKind,
+  resetClassicGestureState,
+  safeReleasePointerCapture,
+  safeSetPointerCapture,
+  supportsPointerEvents,
+  zoomCameraAtPoint,
+} from './ui/canvasGestures';
 
 type AppScreen = 'TITLE' | 'RECORDS' | 'PLAYING' | 'BIUS_TUTORIAL';
 const DEFAULT_SEED = 202604;
@@ -132,11 +146,15 @@ export default function App() {
     )
   );
   const hoverRef = useRef<HoverState>({ tile: null, edgeDir: 'S', dragStart: null });
-  const panDragRef = useRef<{ active: boolean; lastX: number; lastY: number }>({
-    active: false,
-    lastX: 0,
-    lastY: 0,
+  const gestureRef = useRef(createClassicGestureState());
+  const viewportSizeRef = useRef<{ w: number; h: number }>({
+    w: typeof window !== 'undefined' ? window.innerWidth : 1440,
+    h: typeof window !== 'undefined' ? window.innerHeight : 900,
   });
+  const toolRef = useRef<ToolMode>(tool);
+  toolRef.current = tool;
+  const activeSheetRef = useRef<DockSheetMode>(activeSheet);
+  activeSheetRef.current = activeSheet;
   const keysHeldRef = useRef<Set<string>>(new Set());
   const soundRef = useRef<ClinicSoundEngine | null>(null);
   const lastProcessedCueIdRef = useRef<string | null>(null);
@@ -747,159 +765,348 @@ export default function App() {
     return () => window.cancelAnimationFrame(rafId);
   }, [screen, tool, selection]);
 
-  // Canvas pointer handlers
+  const executeCommandRef = useRef(executeCommand);
+  executeCommandRef.current = executeCommand;
+
+  // Build stable callbacks for the shared Classic canvas gesture state machine
+  const getGestureCallbacks = useCallback((): ClassicGestureCallbacks => {
+    const updateHoverAt = (sx: number, sy: number) => {
+      const hit = screenToTileAndEdge(
+        sx,
+        sy,
+        cameraRef.current,
+        simRef.current.width,
+        simRef.current.height
+      );
+      hoverRef.current.tile = hit.tile;
+      hoverRef.current.edgeDir = hit.edgeDir;
+      return hit;
+    };
+
+    return {
+      getToolType: () => toolRef.current.type,
+      onUpdateHover: (sx, sy) => {
+        updateHoverAt(sx, sy);
+      },
+      onStartRoomDrag: (sx, sy) => {
+        const hit = updateHoverAt(sx, sy);
+        hoverRef.current.dragStart = hit.tile ? { ...hit.tile } : null;
+      },
+      onCancelRoomDrag: () => {
+        hoverRef.current.dragStart = null;
+      },
+      onCommitRoomDrag: (sx, sy) => {
+        const curTool = toolRef.current;
+        const hit = updateHoverAt(sx, sy);
+        const start = hoverRef.current.dragStart;
+        const end = hit.tile ?? hoverRef.current.tile;
+        hoverRef.current.dragStart = null;
+
+        if (curTool.type === 'build_room' && start && end) {
+          const x = Math.min(start.x, end.x);
+          const y = Math.min(start.y, end.y);
+          const w = Math.abs(end.x - start.x) + 1;
+          const h = Math.abs(end.y - start.y) + 1;
+
+          const res = executeCommandRef.current({
+            type: 'BUILD_ROOM',
+            kind: curTool.kind,
+            x,
+            y,
+            w,
+            h,
+          });
+          if (res.ok && res.createdId) {
+            setSelection({ kind: 'room', id: res.createdId });
+            setTool({ type: 'place_door' }); // Helpful flow: straight to placing door on new room!
+          }
+        }
+      },
+      onCommitTapAction: (sx, sy) => {
+        const curTool = toolRef.current;
+        const hit = updateHoverAt(sx, sy);
+
+        if (curTool.type === 'place_door') {
+          if (hit.tile) {
+            executeCommandRef.current({
+              type: 'PLACE_DOOR',
+              x: hit.tile.x,
+              y: hit.tile.y,
+              dir: hit.edgeDir,
+            });
+          }
+          return;
+        }
+
+        if (curTool.type === 'place_fixture') {
+          if (hit.tile) {
+            executeCommandRef.current({
+              type: 'PLACE_FIXTURE',
+              kind: curTool.kind,
+              x: hit.tile.x,
+              y: hit.tile.y,
+              rotation: curTool.rotation,
+            });
+          }
+          return;
+        }
+
+        // Select mode: hit-test patients -> staff -> rooms -> tiles
+        const sel = hitTestEntity(simRef.current, sx, sy, cameraRef.current);
+        setSelection(sel);
+        if (simRef.current.tutorialMode) {
+          if (sel.kind === 'room' && sel.id === 'room_1') {
+            setClassicTracker((prev) =>
+              prev.inspectedDaftar ? prev : { ...prev, inspectedDaftar: true }
+            );
+          } else if (sel.kind === 'patient') {
+            setClassicTracker((prev) =>
+              prev.inspectedPatient ? prev : { ...prev, inspectedPatient: true }
+            );
+          }
+        }
+        if (sel.kind !== 'none') {
+          setDrawer('none');
+          setActiveSheet('none');
+        } else if (activeSheetRef.current !== 'none') {
+          setActiveSheet('none');
+        }
+      },
+      onPanBy: (dx, dy) => {
+        cameraRef.current.panX += dx;
+        cameraRef.current.panY += dy;
+      },
+      onPinchZoom: (factor, midX, midY, panDx, panDy) => {
+        const panned = {
+          panX: cameraRef.current.panX + panDx,
+          panY: cameraRef.current.panY + panDy,
+          zoom: cameraRef.current.zoom,
+        };
+        const nextCam = zoomCameraAtPoint(panned, panned.zoom * factor, midX, midY, 0.58, 1.8);
+        cameraRef.current = nextCam;
+        setCameraZoomDisplay(nextCam.zoom);
+      },
+    };
+  }, []);
+
+  // Reset unfinished gesture / room-drag state when changing tool, leaving PLAYING, or unmounting
+  useEffect(() => {
+    hoverRef.current.dragStart = null;
+    resetClassicGestureState(gestureRef.current);
+    return () => {
+      hoverRef.current.dragStart = null;
+      resetClassicGestureState(gestureRef.current);
+    };
+  }, [screen, tool.type]);
+
+  // Keep clinic camera smoothly centered across mobile portrait <-> landscape rotations
+  useEffect(() => {
+    if (screen !== 'PLAYING') return;
+    viewportSizeRef.current = { w: window.innerWidth, h: window.innerHeight };
+
+    const handleViewportResize = () => {
+      const nextW = window.innerWidth;
+      const nextH = window.innerHeight;
+      const prev = viewportSizeRef.current;
+      if (nextW !== prev.w || nextH !== prev.h) {
+        cameraRef.current.panX += (nextW - prev.w) * 0.5;
+        cameraRef.current.panY += (nextH - prev.h) * 0.5;
+        viewportSizeRef.current = { w: nextW, h: nextH };
+      }
+      hoverRef.current.dragStart = null;
+      resetClassicGestureState(gestureRef.current);
+    };
+
+    window.addEventListener('resize', handleViewportResize);
+    window.addEventListener('orientationchange', handleViewportResize);
+    return () => {
+      window.removeEventListener('resize', handleViewportResize);
+      window.removeEventListener('orientationchange', handleViewportResize);
+    };
+  }, [screen]);
+
+  // Legacy Touch Events fallback ONLY for older/in-app browsers without PointerEvent
+  useEffect(() => {
+    if (screen !== 'PLAYING' || supportsPointerEvents()) return;
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const cb = getGestureCallbacks();
+
+    const getLocal = (t: Touch) => {
+      const rect = canvas.getBoundingClientRect();
+      return { sx: t.clientX - rect.left, sy: t.clientY - rect.top };
+    };
+
+    const onTouchStart = (e: TouchEvent) => {
+      if (e.cancelable) e.preventDefault();
+      soundRef.current?.unlock();
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        const t = e.changedTouches[i];
+        const { sx, sy } = getLocal(t);
+        handleClassicPointerDown(
+          gestureRef.current,
+          { pointerId: t.identifier, pointerType: 'touch', button: 0, sx, sy },
+          cb
+        );
+      }
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      if (e.cancelable) e.preventDefault();
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        const t = e.changedTouches[i];
+        const { sx, sy } = getLocal(t);
+        handleClassicPointerMove(
+          gestureRef.current,
+          { pointerId: t.identifier, pointerType: 'touch', sx, sy },
+          cb
+        );
+      }
+    };
+
+    const onTouchEnd = (e: TouchEvent) => {
+      if (e.cancelable) e.preventDefault();
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        const t = e.changedTouches[i];
+        const { sx, sy } = getLocal(t);
+        handleClassicPointerUp(
+          gestureRef.current,
+          { pointerId: t.identifier, sx, sy },
+          cb
+        );
+      }
+    };
+
+    const onTouchCancel = (e: TouchEvent) => {
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        const t = e.changedTouches[i];
+        handleClassicPointerCancel(gestureRef.current, t.identifier, cb);
+      }
+    };
+
+    canvas.addEventListener('touchstart', onTouchStart, { passive: false });
+    canvas.addEventListener('touchmove', onTouchMove, { passive: false });
+    canvas.addEventListener('touchend', onTouchEnd, { passive: false });
+    canvas.addEventListener('touchcancel', onTouchCancel, { passive: false });
+    return () => {
+      canvas.removeEventListener('touchstart', onTouchStart);
+      canvas.removeEventListener('touchmove', onTouchMove);
+      canvas.removeEventListener('touchend', onTouchEnd);
+      canvas.removeEventListener('touchcancel', onTouchCancel);
+      hoverRef.current.dragStart = null;
+      resetClassicGestureState(gestureRef.current);
+    };
+  }, [screen, getGestureCallbacks]);
+
+  // Standard Pointer Events handlers for Classic canvas (mouse, touch, pen)
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (!supportsPointerEvents()) return;
     soundRef.current?.unlock();
     const rect = e.currentTarget.getBoundingClientRect();
     const sx = e.clientX - rect.left;
     const sy = e.clientY - rect.top;
+    const pointerType = normalizePointerKind(e.pointerType);
 
-    // Right-click or middle-click pans camera
-    if (e.button === 1 || e.button === 2) {
-      panDragRef.current = { active: true, lastX: e.clientX, lastY: e.clientY };
-      e.currentTarget.setPointerCapture(e.pointerId);
-      return;
+    if (pointerType !== 'mouse') {
+      e.preventDefault();
     }
 
-    if (e.button !== 0) return;
-
-    const hit = screenToTileAndEdge(
-      sx,
-      sy,
-      cameraRef.current,
-      simRef.current.width,
-      simRef.current.height
+    const cb = getGestureCallbacks();
+    const { shouldCapture } = handleClassicPointerDown(
+      gestureRef.current,
+      {
+        pointerId: e.pointerId,
+        pointerType,
+        button: e.button,
+        sx,
+        sy,
+      },
+      cb
     );
-    hoverRef.current.tile = hit.tile;
-    hoverRef.current.edgeDir = hit.edgeDir;
-
-    if (tool.type === 'build_room') {
-      if (hit.tile) {
-        hoverRef.current.dragStart = { ...hit.tile };
-      }
-      return;
-    }
-
-    if (tool.type === 'place_door') {
-      if (hit.tile) {
-        executeCommand({
-          type: 'PLACE_DOOR',
-          x: hit.tile.x,
-          y: hit.tile.y,
-          dir: hit.edgeDir,
-        });
-      }
-      return;
-    }
-
-    if (tool.type === 'place_fixture') {
-      if (hit.tile) {
-        executeCommand({
-          type: 'PLACE_FIXTURE',
-          kind: tool.kind,
-          x: hit.tile.x,
-          y: hit.tile.y,
-          rotation: tool.rotation,
-        });
-      }
-      return;
-    }
-
-    // Select mode: hit-test patients -> staff -> rooms -> tiles
-    const sel = hitTestEntity(simRef.current, sx, sy, cameraRef.current);
-    setSelection(sel);
-    if (simRef.current.tutorialMode) {
-      if (sel.kind === 'room' && sel.id === 'room_1') {
-        setClassicTracker((prev) =>
-          prev.inspectedDaftar ? prev : { ...prev, inspectedDaftar: true }
-        );
-      } else if (sel.kind === 'patient') {
-        setClassicTracker((prev) =>
-          prev.inspectedPatient ? prev : { ...prev, inspectedPatient: true }
-        );
-      }
-    }
-    if (sel.kind !== 'none') {
-      setDrawer('none');
-      setActiveSheet('none');
-    } else if (activeSheet !== 'none') {
-      setActiveSheet('none');
+    if (shouldCapture) {
+      safeSetPointerCapture(e.currentTarget, e.pointerId);
     }
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (panDragRef.current.active) {
-      const dx = e.clientX - panDragRef.current.lastX;
-      const dy = e.clientY - panDragRef.current.lastY;
-      cameraRef.current.panX += dx;
-      cameraRef.current.panY += dy;
-      panDragRef.current.lastX = e.clientX;
-      panDragRef.current.lastY = e.clientY;
-      return;
-    }
-
+    if (!supportsPointerEvents()) return;
     const rect = e.currentTarget.getBoundingClientRect();
     const sx = e.clientX - rect.left;
     const sy = e.clientY - rect.top;
-    const hit = screenToTileAndEdge(
-      sx,
-      sy,
-      cameraRef.current,
-      simRef.current.width,
-      simRef.current.height
+    const pointerType = normalizePointerKind(e.pointerType);
+
+    handleClassicPointerMove(
+      gestureRef.current,
+      {
+        pointerId: e.pointerId,
+        pointerType,
+        sx,
+        sy,
+      },
+      getGestureCallbacks()
     );
-    hoverRef.current.tile = hit.tile;
-    hoverRef.current.edgeDir = hit.edgeDir;
   };
 
   const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (panDragRef.current.active) {
-      panDragRef.current.active = false;
-      return;
-    }
+    if (!supportsPointerEvents()) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const sx = e.clientX - rect.left;
+    const sy = e.clientY - rect.top;
 
-    if (tool.type === 'build_room' && hoverRef.current.dragStart && hoverRef.current.tile) {
-      const s = hoverRef.current.dragStart;
-      const t = hoverRef.current.tile;
-      const x = Math.min(s.x, t.x);
-      const y = Math.min(s.y, t.y);
-      const w = Math.abs(t.x - s.x) + 1;
-      const h = Math.abs(t.y - s.y) + 1;
-      hoverRef.current.dragStart = null;
+    handleClassicPointerUp(
+      gestureRef.current,
+      {
+        pointerId: e.pointerId,
+        sx,
+        sy,
+      },
+      getGestureCallbacks()
+    );
+    safeReleasePointerCapture(e.currentTarget, e.pointerId);
+  };
 
-      const res = executeCommand({ type: 'BUILD_ROOM', kind: tool.kind, x, y, w, h });
-      if (res.ok && res.createdId) {
-        setSelection({ kind: 'room', id: res.createdId });
-        setTool({ type: 'place_door' }); // Helpful flow: straight to placing door on new room!
-      }
-      return;
-    }
-    hoverRef.current.dragStart = null;
+  const handlePointerCancel = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (!supportsPointerEvents()) return;
+    handleClassicPointerCancel(gestureRef.current, e.pointerId, getGestureCallbacks());
+    safeReleasePointerCapture(e.currentTarget, e.pointerId);
+  };
+
+  const handleLostPointerCapture = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (!supportsPointerEvents()) return;
+    // Only triggers cleanup if capture was lost unexpectedly before pointerup removed pointerId
+    handleClassicPointerCancel(gestureRef.current, e.pointerId, getGestureCallbacks());
   };
 
   const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
     const mx = e.clientX - rect.left;
     const my = e.clientY - rect.top;
-    const oldZoom = cameraRef.current.zoom;
     const factor = e.deltaY < 0 ? 1.1 : 0.91;
-    const newZoom = Math.max(0.58, Math.min(1.8, oldZoom * factor));
-    // Zoom toward cursor
-    cameraRef.current.panX = mx - ((mx - cameraRef.current.panX) * newZoom) / oldZoom;
-    cameraRef.current.panY = my - ((my - cameraRef.current.panY) * newZoom) / oldZoom;
-    cameraRef.current.zoom = newZoom;
-    setCameraZoomDisplay(newZoom);
+    const nextCam = zoomCameraAtPoint(
+      cameraRef.current,
+      cameraRef.current.zoom * factor,
+      mx,
+      my,
+      0.58,
+      1.8
+    );
+    cameraRef.current = nextCam;
+    setCameraZoomDisplay(nextCam.zoom);
   };
 
   const adjustZoom = (factor: number) => {
     const cx = window.innerWidth * 0.5;
     const cy = window.innerHeight * 0.5;
-    const oldZoom = cameraRef.current.zoom;
-    const newZoom = Math.max(0.58, Math.min(1.8, oldZoom * factor));
-    cameraRef.current.panX = cx - ((cx - cameraRef.current.panX) * newZoom) / oldZoom;
-    cameraRef.current.panY = cy - ((cy - cameraRef.current.panY) * newZoom) / oldZoom;
-    cameraRef.current.zoom = newZoom;
-    setCameraZoomDisplay(newZoom);
+    const nextCam = zoomCameraAtPoint(
+      cameraRef.current,
+      cameraRef.current.zoom * factor,
+      cx,
+      cy,
+      0.58,
+      1.8
+    );
+    cameraRef.current = nextCam;
+    setCameraZoomDisplay(nextCam.zoom);
   };
 
   const resetCamera = () => {
@@ -1026,17 +1233,20 @@ export default function App() {
   return (
     <div
       data-ui-theme={visualTheme}
-      className="relative w-screen h-screen overflow-hidden bg-[#DCE2D2]"
+      className="relative w-screen game-shell overflow-hidden overscroll-none bg-[#DCE2D2]"
     >
       {/* Full-viewport Isometric Canvas 2D */}
       <canvas
         ref={canvasRef}
+        data-testid="classic-clinic-canvas"
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerCancel}
+        onLostPointerCapture={handleLostPointerCapture}
         onWheel={handleWheel}
         onContextMenu={(e) => e.preventDefault()}
-        className={`block w-full h-full ${
+        className={`block w-full h-full touch-none select-none game-surface ${
           tool.type === 'select' ? 'cursor-default' : 'cursor-crosshair'
         }`}
       />
@@ -1128,9 +1338,10 @@ export default function App() {
                 </div>
               </div>
               <button
+                type="button"
                 onClick={() => executeCommand({ type: 'DISMISS_BIUS_DEBRIEF' }, true)}
                 aria-label="Tutup taklimat kepulangan BIUS"
-                className="p-1 text-[#5E6E78] hover:text-[#1A242B] rounded cursor-pointer"
+                className="min-w-[44px] min-h-[44px] -mr-2 -mt-2 flex items-center justify-center text-[#5E6E78] hover:text-[#1A242B] rounded cursor-pointer shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>

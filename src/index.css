@@ -7,12 +7,16 @@
     --font-mono: 'IBM Plex Mono', ui-monospace, monospace;
   }
 
+  html,
+  body {
+    overscroll-behavior: none;
+  }
+
   body {
     font-family: var(--font-sans);
     background-color: #F5F2EA;
     color: #1A242B;
     overflow: hidden;
-    user-select: none;
   }
 
   h1, h2, h3, .font-display {
@@ -23,6 +27,29 @@
     font-family: var(--font-mono);
     font-variant-numeric: tabular-nums;
   }
+}
+
+/* Mobile-safe viewport height (100dvh with 100vh fallback) & gesture containment */
+.game-shell {
+  height: 100vh;
+  height: 100dvh;
+  overscroll-behavior: none;
+}
+
+/* Scoped strictly to playable canvas / interactive game surfaces (never disables drawer scrolling) */
+.game-surface {
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Scrollable drawers, sheets, and forecast panels keep native vertical touch scrolling */
+.game-scroll {
+  touch-action: pan-y;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
 }
 
 /* Smooth Classic <-> BIUS HUD crossfade */

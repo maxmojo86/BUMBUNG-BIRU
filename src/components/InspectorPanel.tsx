@@ -166,7 +166,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
               <X className="w-4 h-4" />
             </button>
           </div>
-          <div className="flex-1 overflow-y-auto p-4 space-y-5">
+          <div className="flex-1 overflow-y-auto game-scroll p-4 space-y-5">
             <section className="space-y-2.5">
               <div className={`text-xs font-semibold ${pal.mutedText}`}>
                 Pasukan Bertugas ({state.staff.length})
@@ -326,7 +326,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
               <X className="w-4 h-4" />
             </button>
           </div>
-          <div className="flex-1 overflow-y-auto p-4 space-y-4">
+          <div className="flex-1 overflow-y-auto game-scroll p-4 space-y-4">
             {(() => {
               const grant = computeProjectedPkdGrant(state);
               const pendingRm =
@@ -447,7 +447,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
               <X className="w-4 h-4" />
             </button>
           </div>
-          <div className="flex-1 overflow-y-auto p-4 space-y-4">
+          <div className="flex-1 overflow-y-auto game-scroll p-4 space-y-4">
             <div className="space-y-2">
               <div className={`text-xs font-semibold ${pal.mutedText}`}>Amaran Operasi</div>
               {state.alerts.length === 0 ? (
@@ -541,7 +541,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
               </button>
             </div>
 
-            <div className="flex-1 overflow-y-auto p-4 space-y-4 text-xs">
+            <div className="flex-1 overflow-y-auto game-scroll p-4 space-y-4 text-xs">
               {/* Status & Bottleneck Classification */}
               <div className={`p-3 border rounded-lg space-y-1.5 ${pal.cardSurface}`}>
                 <div className="flex items-center justify-between">
@@ -905,7 +905,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
               </button>
             </div>
 
-            <div className="flex-1 overflow-y-auto p-4 space-y-4 text-xs">
+            <div className="flex-1 overflow-y-auto game-scroll p-4 space-y-4 text-xs">
               {/* Clear Patient Waiting & Current Station Readout */}
               {(() => {
                 const waitInfo = getPatientWaitingReasonBm(state, p.id);
@@ -1086,7 +1086,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
               </button>
             </div>
 
-            <div className="flex-1 overflow-y-auto p-4 space-y-4 text-xs">
+            <div className="flex-1 overflow-y-auto game-scroll p-4 space-y-4 text-xs">
               <p className={`text-[11px] ${pal.bodyText}`}>{st.trait}</p>
 
               <div className={`p-3 border rounded-lg space-y-2 ${pal.cardSurface}`}>

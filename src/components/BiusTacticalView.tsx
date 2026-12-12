@@ -61,6 +61,14 @@ import {
   tileKey,
 } from '../bius/tacticsEngine';
 import { TacticalOperationState } from '../bius/types';
+import {
+  computePinchMetrics,
+  MIN_PINCH_DISTANCE_PX,
+  safeReleasePointerCapture,
+  safeSetPointerCapture,
+  supportsPointerEvents,
+  TAP_MOVEMENT_THRESHOLD_PX,
+} from '../ui/canvasGestures';
 import { MusicVolumeControl } from './MusicVolumeControl';
 
 function findStaffMovePath(
@@ -626,24 +634,17 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
     }
   };
 
-  const handleCanvasPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (e.pointerType === 'mouse' && e.button !== 0) return;
-    const rect = e.currentTarget.getBoundingClientRect();
-    const sx = e.clientX - rect.left;
-    const sy = e.clientY - rect.top;
-
-    try {
-      e.currentTarget.setPointerCapture(e.pointerId);
-    } catch {
-      // Ignore synthetic events without active pointer capture support
-    }
-
-    activePointersRef.current.set(e.pointerId, { x: sx, y: sy });
+  const processBoardPointerDown = (
+    pointerId: number,
+    sx: number,
+    sy: number
+  ) => {
+    activePointersRef.current.set(pointerId, { x: sx, y: sy });
 
     if (activePointersRef.current.size === 1) {
       gestureRef.current = {
         mode: 'tap',
-        pointerId: e.pointerId,
+        pointerId,
         startX: sx,
         startY: sy,
         lastX: sx,
@@ -655,69 +656,66 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
       };
     } else if (activePointersRef.current.size >= 2) {
       const pts = Array.from(activePointersRef.current.values());
-      const p0 = pts[0];
-      const p1 = pts[1];
+      const pinch = computePinchMetrics(pts[0], pts[1]);
       gestureRef.current = {
         mode: 'pinch',
         pointerId: null,
-        startX: (p0.x + p1.x) * 0.5,
-        startY: (p0.y + p1.y) * 0.5,
-        lastX: (p0.x + p1.x) * 0.5,
-        lastY: (p0.y + p1.y) * 0.5,
+        startX: pinch.midX,
+        startY: pinch.midY,
+        lastX: pinch.midX,
+        lastY: pinch.midY,
         moved: true,
-        pinchDist: Math.max(10, Math.hypot(p1.x - p0.x, p1.y - p0.y)),
-        pinchMidX: (p0.x + p1.x) * 0.5,
-        pinchMidY: (p0.y + p1.y) * 0.5,
+        pinchDist: pinch.distance,
+        pinchMidX: pinch.midX,
+        pinchMidY: pinch.midY,
       };
       setIsDraggingCamera(true);
     }
   };
 
-  const handleCanvasPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    const sx = e.clientX - rect.left;
-    const sy = e.clientY - rect.top;
-
-    if (activePointersRef.current.has(e.pointerId)) {
-      activePointersRef.current.set(e.pointerId, { x: sx, y: sy });
+  const processBoardPointerMove = (
+    pointerId: number,
+    sx: number,
+    sy: number,
+    rectWidth: number,
+    rectHeight: number
+  ) => {
+    if (activePointersRef.current.has(pointerId)) {
+      activePointersRef.current.set(pointerId, { x: sx, y: sy });
     }
 
     const g = gestureRef.current;
 
-    // Two-finger pinch zoom around live midpoint
+    // Two-finger pinch zoom & pan around live midpoint
     if (g.mode === 'pinch' && activePointersRef.current.size >= 2) {
       const pts = Array.from(activePointersRef.current.values());
-      const p0 = pts[0];
-      const p1 = pts[1];
-      const nextDist = Math.max(10, Math.hypot(p1.x - p0.x, p1.y - p0.y));
-      const nextMidX = (p0.x + p1.x) * 0.5;
-      const nextMidY = (p0.y + p1.y) * 0.5;
-      const ratio = nextDist / Math.max(10, g.pinchDist);
+      const next = computePinchMetrics(pts[0], pts[1]);
+      const ratio = next.distance / Math.max(MIN_PINCH_DISTANCE_PX, g.pinchDist);
 
       const panned = clampTacticalCamera(
         {
           ...cameraRef.current,
-          panX: cameraRef.current.panX + (nextMidX - g.pinchMidX),
-          panY: cameraRef.current.panY + (nextMidY - g.pinchMidY),
+          panX: cameraRef.current.panX + (next.midX - g.pinchMidX),
+          panY: cameraRef.current.panY + (next.midY - g.pinchMidY),
         },
-        rect.width,
-        rect.height,
+        rectWidth,
+        rectHeight,
         operation.width,
         operation.height
       );
       const nextCam = zoomTacticalCameraAtPoint(
         panned,
         panned.zoom * ratio,
-        nextMidX,
-        nextMidY,
-        rect.width,
-        rect.height,
+        next.midX,
+        next.midY,
+        rectWidth,
+        rectHeight,
         operation.width,
         operation.height
       );
-      g.pinchDist = nextDist;
-      g.pinchMidX = nextMidX;
-      g.pinchMidY = nextMidY;
+      g.pinchDist = next.distance;
+      g.pinchMidX = next.midX;
+      g.pinchMidY = next.midY;
       g.moved = true;
       applyCamera(nextCam);
       return;
@@ -726,7 +724,7 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
     // Single-pointer drag-to-pan while zoomed
     if (
       (g.mode === 'tap' || g.mode === 'pan') &&
-      g.pointerId === e.pointerId &&
+      g.pointerId === pointerId &&
       activePointersRef.current.size === 1
     ) {
       const totalMove = Math.hypot(sx - g.startX, sy - g.startY);
@@ -735,7 +733,7 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
       g.lastX = sx;
       g.lastY = sy;
 
-      if (totalMove > 7) {
+      if (totalMove >= TAP_MOVEMENT_THRESHOLD_PX) {
         g.moved = true;
         if (cameraRef.current.zoom > 1.001) {
           g.mode = 'pan';
@@ -750,8 +748,8 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
             panX: cameraRef.current.panX + dx,
             panY: cameraRef.current.panY + dy,
           },
-          rect.width,
-          rect.height,
+          rectWidth,
+          rectHeight,
           operation.width,
           operation.height
         );
@@ -762,31 +760,27 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
 
     // Desktop hover readout when not actively dragging/pinching
     if (activePointersRef.current.size === 0) {
-      const hit = resolveBoardPointerTarget(sx, sy, rect.width, rect.height);
+      const hit = resolveBoardPointerTarget(sx, sy, rectWidth, rectHeight);
       setHoveredTile(hit);
     }
   };
 
-  const handleCanvasPointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    const sx = e.clientX - rect.left;
-    const sy = e.clientY - rect.top;
-
-    try {
-      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-        e.currentTarget.releasePointerCapture(e.pointerId);
-      }
-    } catch {
-      // Ignore
-    }
-
-    activePointersRef.current.delete(e.pointerId);
+  const processBoardPointerUp = (
+    pointerId: number,
+    sx: number,
+    sy: number,
+    rectWidth: number,
+    rectHeight: number
+  ) => {
+    const wasTracked = activePointersRef.current.has(pointerId);
+    activePointersRef.current.delete(pointerId);
     const g = gestureRef.current;
 
     const shouldCommitTap =
+      wasTracked &&
       g.mode === 'tap' &&
       !g.moved &&
-      g.pointerId === e.pointerId &&
+      g.pointerId === pointerId &&
       activePointersRef.current.size === 0;
 
     if (activePointersRef.current.size === 0) {
@@ -800,18 +794,151 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
     }
 
     if (shouldCommitTap) {
-      commitBoardTap(sx, sy, rect.width, rect.height);
+      commitBoardTap(sx, sy, rectWidth, rectHeight);
     }
   };
 
-  const handleCanvasPointerCancel = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    activePointersRef.current.delete(e.pointerId);
+  const processBoardPointerCancel = (pointerId: number) => {
+    if (!activePointersRef.current.has(pointerId)) return;
+    activePointersRef.current.delete(pointerId);
     if (activePointersRef.current.size === 0) {
       gestureRef.current.mode = 'idle';
       gestureRef.current.pointerId = null;
       gestureRef.current.moved = false;
       setIsDraggingCamera(false);
+    } else {
+      gestureRef.current.moved = true;
     }
+  };
+
+  const boardHandlersRef = useRef({
+    down: processBoardPointerDown,
+    move: processBoardPointerMove,
+    up: processBoardPointerUp,
+    cancel: processBoardPointerCancel,
+  });
+  boardHandlersRef.current = {
+    down: processBoardPointerDown,
+    move: processBoardPointerMove,
+    up: processBoardPointerUp,
+    cancel: processBoardPointerCancel,
+  };
+
+  // Clear active pointer state on unmount and provide Touch Events fallback ONLY when PointerEvent is absent
+  useEffect(() => {
+    const resetAllPointers = () => {
+      activePointersRef.current.clear();
+      gestureRef.current.mode = 'idle';
+      gestureRef.current.pointerId = null;
+      gestureRef.current.moved = false;
+      setIsDraggingCamera(false);
+    };
+
+    if (supportsPointerEvents()) {
+      return resetAllPointers;
+    }
+
+    const canvas = canvasRef.current;
+    if (!canvas) return resetAllPointers;
+
+    const onTouchStart = (e: TouchEvent) => {
+      if (e.cancelable) e.preventDefault();
+      const rect = canvas.getBoundingClientRect();
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        const t = e.changedTouches[i];
+        boardHandlersRef.current.down(t.identifier, t.clientX - rect.left, t.clientY - rect.top);
+      }
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      if (e.cancelable) e.preventDefault();
+      const rect = canvas.getBoundingClientRect();
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        const t = e.changedTouches[i];
+        boardHandlersRef.current.move(
+          t.identifier,
+          t.clientX - rect.left,
+          t.clientY - rect.top,
+          rect.width,
+          rect.height
+        );
+      }
+    };
+
+    const onTouchEnd = (e: TouchEvent) => {
+      if (e.cancelable) e.preventDefault();
+      const rect = canvas.getBoundingClientRect();
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        const t = e.changedTouches[i];
+        boardHandlersRef.current.up(
+          t.identifier,
+          t.clientX - rect.left,
+          t.clientY - rect.top,
+          rect.width,
+          rect.height
+        );
+      }
+    };
+
+    const onTouchCancel = (e: TouchEvent) => {
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        boardHandlersRef.current.cancel(e.changedTouches[i].identifier);
+      }
+    };
+
+    canvas.addEventListener('touchstart', onTouchStart, { passive: false });
+    canvas.addEventListener('touchmove', onTouchMove, { passive: false });
+    canvas.addEventListener('touchend', onTouchEnd, { passive: false });
+    canvas.addEventListener('touchcancel', onTouchCancel, { passive: false });
+    return () => {
+      canvas.removeEventListener('touchstart', onTouchStart);
+      canvas.removeEventListener('touchmove', onTouchMove);
+      canvas.removeEventListener('touchend', onTouchEnd);
+      canvas.removeEventListener('touchcancel', onTouchCancel);
+      resetAllPointers();
+    };
+  }, []);
+
+  const handleCanvasPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (!supportsPointerEvents()) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if (e.pointerType !== 'mouse') {
+      e.preventDefault();
+    }
+    const rect = e.currentTarget.getBoundingClientRect();
+    const sx = e.clientX - rect.left;
+    const sy = e.clientY - rect.top;
+
+    safeSetPointerCapture(e.currentTarget, e.pointerId);
+    processBoardPointerDown(e.pointerId, sx, sy);
+  };
+
+  const handleCanvasPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (!supportsPointerEvents()) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const sx = e.clientX - rect.left;
+    const sy = e.clientY - rect.top;
+    processBoardPointerMove(e.pointerId, sx, sy, rect.width, rect.height);
+  };
+
+  const handleCanvasPointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (!supportsPointerEvents()) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const sx = e.clientX - rect.left;
+    const sy = e.clientY - rect.top;
+    processBoardPointerUp(e.pointerId, sx, sy, rect.width, rect.height);
+    safeReleasePointerCapture(e.currentTarget, e.pointerId);
+  };
+
+  const handleCanvasPointerCancel = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (!supportsPointerEvents()) return;
+    processBoardPointerCancel(e.pointerId);
+    safeReleasePointerCapture(e.currentTarget, e.pointerId);
+  };
+
+  const handleCanvasLostPointerCapture = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (!supportsPointerEvents()) return;
+    processBoardPointerCancel(e.pointerId);
   };
 
   const hoveredTileObj = hoveredTile
@@ -1071,7 +1198,7 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
   return (
     <div
       data-ui-theme="bius"
-      className="fixed inset-0 z-40 bg-[#0F1B29] text-[#F1F5F9] flex flex-col overflow-hidden"
+      className="fixed inset-0 z-40 game-shell overscroll-none bg-[#0F1B29] text-[#F1F5F9] flex flex-col overflow-hidden"
     >
       {/* Brief BIUS Suit-Up Deployment Transition Cue */}
       {showSuitUp && (
@@ -1096,7 +1223,14 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
       )}
 
       {/* Top Tactical Header */}
-      <header className="min-h-11 md:h-13 px-2.5 md:px-4 py-1 md:py-0 bg-[#122234] border-b border-[#253B54] flex items-center justify-between gap-2 md:gap-3 shrink-0">
+      <header
+        className="min-h-12 md:h-13 px-2.5 md:px-4 py-1 md:py-0 bg-[#122234] border-b border-[#253B54] flex items-center justify-between gap-2 md:gap-3 shrink-0"
+        style={{
+          paddingTop: 'max(0.25rem, env(safe-area-inset-top))',
+          paddingLeft: 'max(0.625rem, env(safe-area-inset-left))',
+          paddingRight: 'max(0.625rem, env(safe-area-inset-right))',
+        }}
+      >
         <div className="flex items-center gap-1.5 md:gap-2 min-w-0">
           <Shield className="w-4 h-4 text-[#38BDF8] shrink-0" />
           <span className="font-display font-extrabold text-xs md:text-sm tracking-tight text-white truncate">
@@ -1224,9 +1358,10 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
               type="button"
               onClick={onReturnTitle}
               title="Menu Utama"
-              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold rounded border bg-[#16283D] border-[#2C4766] text-[#E2E8F0] hover:bg-[#1E3552] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              aria-label="Menu Utama"
+              className="min-w-[44px] min-h-[44px] inline-flex items-center justify-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold rounded border bg-[#16283D] border-[#2C4766] text-[#E2E8F0] hover:bg-[#1E3552] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <Home className="w-3 h-3" />
+              <Home className="w-4 h-4" />
               <span className="hidden sm:inline">Menu</span>
             </button>
           ) : (
@@ -1259,7 +1394,7 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
                 data-testid="bius-focus-rubble"
                 onClick={handleFocusTutorialRubble}
                 title="Zum ke kawasan runtuhan (7,6)"
-                className="shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1.5 min-h-[34px] rounded-md bg-[#92400E] hover:bg-[#B45309] border border-[#FACC15] text-[#FEF9C3] text-[11px] font-bold shadow-sm transition-colors cursor-pointer"
+                className="shrink-0 inline-flex items-center gap-1.5 px-3 py-2 min-h-[44px] rounded-md bg-[#92400E] hover:bg-[#B45309] border border-[#FACC15] text-[#FEF9C3] text-[11px] font-bold shadow-sm transition-colors cursor-pointer"
               >
                 <LocateFixed className="w-3.5 h-3.5 text-[#FDE047]" />
                 <span>Lihat runtuhan</span>
@@ -1329,12 +1464,14 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
               onPointerMove={handleCanvasPointerMove}
               onPointerUp={handleCanvasPointerUp}
               onPointerCancel={handleCanvasPointerCancel}
+              onLostPointerCapture={handleCanvasLostPointerCapture}
+              onContextMenu={(e) => e.preventDefault()}
               onPointerLeave={() => {
                 if (activePointersRef.current.size === 0) {
                   setHoveredTile(null);
                 }
               }}
-              className={`block w-full h-full touch-none select-none ${
+              className={`block w-full h-full touch-none select-none game-surface ${
                 isDraggingCamera
                   ? 'cursor-grabbing'
                   : camera.zoom > 1.001
@@ -1463,7 +1600,14 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
           </div>
 
           {/* Bottom Squad Action Control Dock */}
-          <div className="bg-[#122234] border-t border-[#253B54] p-2 md:p-3 shrink-0">
+          <div
+            className="bg-[#122234] border-t border-[#253B54] p-2 md:p-3 shrink-0"
+            style={{
+              paddingBottom: 'max(0.5rem, env(safe-area-inset-bottom))',
+              paddingLeft: 'max(0.5rem, env(safe-area-inset-left))',
+              paddingRight: 'max(0.5rem, env(safe-area-inset-right))',
+            }}
+          >
             {/* Desktop 3-Column Full Squad Cards */}
             <div className="hidden md:grid md:grid-cols-3 gap-2.5">
               {operation.units.map((u) => {
@@ -1586,12 +1730,12 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
                         if (u.movedThisRound && !u.actedThisRound) setActionMode('action');
                         else setActionMode('move');
                       }}
-                      className={`px-2 py-1.5 rounded-lg border text-left transition-colors cursor-pointer ${
+                      className={`min-h-[44px] px-2 py-1.5 rounded-lg border text-left transition-colors ${
                         isDown
-                          ? 'bg-[#17212D] border-[#2B3746] opacity-55'
+                          ? 'bg-[#17212D] border-[#2B3746] opacity-55 cursor-not-allowed'
                           : isSelected
-                            ? 'bg-[#1A3352] border-[#38BDF8]'
-                            : 'bg-[#16283D] border-[#29405B]'
+                            ? 'bg-[#1A3352] border-[#38BDF8] cursor-pointer'
+                            : 'bg-[#16283D] border-[#29405B] cursor-pointer'
                       }`}
                     >
                       <div className="text-[11px] font-bold text-white truncate">{u.name}</div>
@@ -1614,34 +1758,38 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
                     type="button"
                     disabled={selectedUnit.movedThisRound || operation.status !== 'active'}
                     onClick={() => setActionMode('move')}
-                    className={`flex-1 inline-flex items-center justify-center gap-1 px-2 py-1.5 text-[11px] font-semibold rounded transition-colors cursor-pointer ${
+                    className={`flex-1 min-h-[44px] inline-flex items-center justify-center gap-1 px-2.5 py-2 text-[11px] font-semibold rounded-lg transition-colors disabled:opacity-60 disabled:cursor-not-allowed ${
                       selectedUnit.movedThisRound
                         ? 'bg-[#1E2E42] text-[#64748B] cursor-not-allowed'
                         : actionMode === 'move'
-                          ? 'bg-[#0284C7] text-white'
-                          : 'bg-[#213B5C] text-[#E0F2FE]'
+                          ? 'bg-[#0284C7] text-white cursor-pointer'
+                          : 'bg-[#213B5C] text-[#E0F2FE] cursor-pointer'
                     }`}
                   >
-                    <Footprints className="w-3.5 h-3.5" />
-                    {selectedUnit.movedThisRound ? 'Sudah Gerak' : `Gerak (${selectedUnit.moveRange})`}
+                    <Footprints className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">
+                      {selectedUnit.movedThisRound ? 'Sudah Gerak' : `Gerak (${selectedUnit.moveRange})`}
+                    </span>
                   </button>
 
                   <button
                     type="button"
                     disabled={selectedUnit.actedThisRound || operation.status !== 'active'}
                     onClick={() => setActionMode('action')}
-                    className={`flex-1 inline-flex items-center justify-center gap-1 px-2 py-1.5 text-[11px] font-semibold rounded transition-colors cursor-pointer ${
+                    className={`flex-1 min-h-[44px] inline-flex items-center justify-center gap-1 px-2.5 py-2 text-[11px] font-semibold rounded-lg transition-colors disabled:opacity-60 disabled:cursor-not-allowed ${
                       selectedUnit.actedThisRound
                         ? 'bg-[#1E2E42] text-[#64748B] cursor-not-allowed'
                         : actionMode === 'action'
-                          ? 'bg-[#CA8A04] text-[#0F172A]'
-                          : 'bg-[#213B5C] text-[#FEF08A]'
+                          ? 'bg-[#CA8A04] text-[#0F172A] cursor-pointer'
+                          : 'bg-[#213B5C] text-[#FEF08A] cursor-pointer'
                     }`}
                   >
-                    <Crosshair className="w-3.5 h-3.5" />
-                    {selectedUnit.actedThisRound
-                      ? 'Selesai'
-                      : ROLE_TACTICAL_ACTIONS[selectedUnit.role].nameBm}
+                    <Crosshair className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">
+                      {selectedUnit.actedThisRound
+                        ? 'Selesai'
+                        : ROLE_TACTICAL_ACTIONS[selectedUnit.role].nameBm}
+                    </span>
                   </button>
 
                   {selectedUnit.movedThisRound &&
@@ -1650,6 +1798,7 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
                       <button
                         type="button"
                         title="Batal Pergerakan"
+                        aria-label="Batal Pergerakan"
                         onClick={() => {
                           const from = { x: selectedUnit.x, y: selectedUnit.y };
                           const to = selectedUnit.moveStartPos ? { ...selectedUnit.moveStartPos } : null;
@@ -1662,9 +1811,9 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
                           }
                           showNotice(res.message, res.ok);
                         }}
-                        className="p-1.5 bg-[#263C56] text-[#E2E8F0] rounded cursor-pointer"
+                        className="min-w-[44px] min-h-[44px] inline-flex items-center justify-center bg-[#263C56] text-[#E2E8F0] rounded-lg cursor-pointer shrink-0"
                       >
-                        <Undo2 className="w-3.5 h-3.5" />
+                        <Undo2 className="w-4 h-4" />
                       </button>
                     )}
                 </div>
@@ -1676,7 +1825,7 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
                   data-testid="bius-mobile-forecast-toggle"
                   aria-expanded={mobileForecastOpen}
                   onClick={() => setMobileForecastOpen((v) => !v)}
-                  className="inline-flex items-center justify-center gap-1.5 px-3 py-2 bg-[#16283D] border border-[#2C4766] text-[#E2E8F0] text-xs font-semibold rounded-lg cursor-pointer shrink-0"
+                  className="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3 py-2 bg-[#16283D] border border-[#2C4766] text-[#E2E8F0] text-xs font-semibold rounded-lg cursor-pointer shrink-0"
                 >
                   <ListChecks className="w-3.5 h-3.5 text-[#38BDF8]" />
                   <span>Ramalan ({forecast.steps.length})</span>
@@ -1686,7 +1835,7 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
                   data-testid="bius-mobile-end-round-btn"
                   disabled={operation.status !== 'active'}
                   onClick={handleEndRound}
-                  className="flex-1 py-2 px-3 bg-[#1D4E9E] hover:bg-[#2563EB] disabled:bg-[#334155] text-white font-semibold text-xs rounded-lg transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+                  className="flex-1 min-h-[44px] py-2 px-3 bg-[#1D4E9E] hover:bg-[#2563EB] disabled:bg-[#334155] disabled:cursor-not-allowed disabled:opacity-60 text-white font-semibold text-xs rounded-lg transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
                 >
                   <Play className="w-3.5 h-3.5" />
                   Tamat Giliran
@@ -1704,7 +1853,7 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
             </h2>
           </div>
 
-          <div className="flex-1 overflow-y-auto p-4 space-y-4 text-xs">
+          <div className="flex-1 overflow-y-auto game-scroll p-4 space-y-4 text-xs">
             {renderForecastContent()}
           </div>
 
@@ -1715,7 +1864,7 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
               data-testid="bius-end-round-btn"
               disabled={operation.status !== 'active'}
               onClick={handleEndRound}
-              className="w-full py-2.5 px-4 bg-[#1D4E9E] hover:bg-[#2563EB] disabled:bg-[#334155] text-white font-semibold text-sm rounded-lg transition-colors flex items-center justify-center gap-2 cursor-pointer"
+              className="w-full min-h-[44px] py-2.5 px-4 bg-[#1D4E9E] hover:bg-[#2563EB] disabled:bg-[#334155] disabled:cursor-not-allowed disabled:opacity-60 text-white font-semibold text-sm rounded-lg transition-colors flex items-center justify-center gap-2 cursor-pointer"
             >
               <Play className="w-4 h-4" />
               Tamat Giliran (Laksana Ramalan)
@@ -1733,9 +1882,9 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
           <div
             data-testid="bius-mobile-forecast-panel"
             onClick={(e) => e.stopPropagation()}
-            className="bg-[#122234] border-t-2 border-[#38BDF8] rounded-t-xl max-h-[72vh] flex flex-col shadow-2xl"
+            className="bg-[#122234] border-t-2 border-[#38BDF8] rounded-t-xl max-h-[72dvh] flex flex-col shadow-2xl"
           >
-            <div className="px-4 py-2.5 border-b border-[#253B54] flex items-center justify-between">
+            <div className="px-4 py-2 border-b border-[#253B54] flex items-center justify-between">
               <h2 className="font-display font-bold text-sm text-white">
                 Ramalan Giliran
               </h2>
@@ -1743,20 +1892,23 @@ export const BiusTacticalView: React.FC<BiusTacticalViewProps> = ({
                 type="button"
                 aria-label="Tutup Ramalan Giliran"
                 onClick={() => setMobileForecastOpen(false)}
-                className="p-1 text-[#94A3B8] hover:text-white rounded cursor-pointer"
+                className="min-w-[44px] min-h-[44px] -mr-2 flex items-center justify-center text-[#94A3B8] hover:text-white rounded cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="flex-1 overflow-y-auto p-3.5 space-y-3 text-xs">
+            <div className="flex-1 overflow-y-auto game-scroll p-3.5 space-y-3 text-xs">
               {renderForecastContent()}
             </div>
-            <div className="p-3 border-t border-[#253B54] bg-[#0F1B29]">
+            <div
+              className="p-3 border-t border-[#253B54] bg-[#0F1B29]"
+              style={{ paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom))' }}
+            >
               <button
                 type="button"
                 disabled={operation.status !== 'active'}
                 onClick={handleEndRound}
-                className="w-full py-2.5 px-4 bg-[#1D4E9E] hover:bg-[#2563EB] disabled:bg-[#334155] text-white font-semibold text-sm rounded-lg transition-colors flex items-center justify-center gap-2 cursor-pointer"
+                className="w-full min-h-[44px] py-2.5 px-4 bg-[#1D4E9E] hover:bg-[#2563EB] disabled:bg-[#334155] disabled:cursor-not-allowed disabled:opacity-60 text-white font-semibold text-sm rounded-lg transition-colors flex items-center justify-center gap-2 cursor-pointer"
               >
                 <Play className="w-4 h-4" />
                 Tamat Giliran (Laksana Ramalan)

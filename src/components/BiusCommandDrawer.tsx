@@ -177,13 +177,13 @@ export const BiusCommandDrawer: React.FC<BiusCommandDrawerProps> = ({
           type="button"
           onClick={onClose}
           aria-label="Tutup panel Unit BIUS"
-          className={`p-1 rounded cursor-pointer ${pal.mutedText} hover:opacity-100`}
+          className={`min-w-[44px] min-h-[44px] -mr-2 flex items-center justify-center rounded cursor-pointer shrink-0 ${pal.mutedText} hover:opacity-100`}
         >
           <X className="w-4 h-4" />
         </button>
       </div>
 
-      <div className="flex-1 overflow-y-auto p-3.5 space-y-4 text-xs">
+      <div className="flex-1 overflow-y-auto game-scroll p-3.5 space-y-4 text-xs">
         {/* Campaign Header Summary (Kempen Lima Hari) */}
         {camp && campaignScore && (
           <section
