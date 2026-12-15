@@ -32,10 +32,10 @@ export const PLAYER_ADDRESS_MAX_PER_SYIF = 1;
 export const PLAYER_ADDRESS_MAX_PER_CAMPAIGN = 2;
 export const PLAYER_ADDRESS_ACTOR_COOLDOWN_TICKS = 90 * TICKS_PER_GAME_MINUTE;
 
-export const AMBIENT_LINE_DURATION_MS = 2200;
-export const AMBIENT_COOLDOWN_MS = 30_000;
-export const AMBIENT_INITIAL_DELAY_MS = 9_500;
-export const AMBIENT_PER_SPEAKER_COOLDOWN_MS = 65_000;
+export const AMBIENT_LINE_DURATION_MS = 2400;
+export const AMBIENT_COOLDOWN_MS = 18_000;
+export const AMBIENT_INITIAL_DELAY_MS = 4_000;
+export const AMBIENT_PER_SPEAKER_COOLDOWN_MS = 45_000;
 export const PLAYER_ADDRESS_INVITE_TIMEOUT_MS = 12_000;
 export const PLAYER_ADDRESS_REACTION_DURATION_MS = 2_300;
 export const PLAYER_ADDRESS_WALK_TILES_PER_SEC = 2.35;
@@ -232,11 +232,19 @@ export function areTilesConnectedWithinSteps(
   state: SimState,
   a: GridPos,
   b: GridPos,
-  maxSteps = 4
+  maxSteps = 5
 ): boolean {
-  if (Math.abs(a.x - b.x) + Math.abs(a.y - b.y) > maxSteps) return false;
+  const manhattan = Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
+  if (manhattan > maxSteps) return false;
   if (isActorInClosedRoom(state, a.x, a.y) || isActorInClosedRoom(state, b.x, b.y)) return false;
   if (a.x === b.x && a.y === b.y) return true;
+
+  // Two actors inside the same open room can talk across a desk or examination table
+  const tA = getTile(state, a.x, a.y);
+  const tB = getTile(state, b.x, b.y);
+  if (tA?.roomId && tB?.roomId && tA.roomId === tB.roomId && manhattan <= maxSteps) {
+    return true;
+  }
 
   const visited = new Set<string>([`${a.x},${a.y}`]);
   const queue: Array<{ x: number; y: number; dist: number }> = [{ x: a.x, y: a.y, dist: 0 }];
@@ -276,9 +284,9 @@ function isTileVisibleInViewport(
   gx: number,
   gy: number,
   viewport: ViewportContext | null,
-  marginX = 48,
-  marginTop = 86,
-  marginBottom = 110
+  marginX = 16,
+  marginTop = 44,
+  marginBottom = 48
 ): boolean {
   if (!viewport) return true;
   const pt = gridToScreen(gx + 0.5, gy + 0.5, viewport.camera);
@@ -449,7 +457,12 @@ function matchesSpeakerRequirement(
 function isStaffAmbientEligible(staff: StaffMember, forType: AmbientEncounterType): boolean {
   if (staff.state === 'deployed' || staff.state === 'mopping') return false;
   if (forType === 'staff_staff') {
-    return staff.state === 'idle' || staff.state === 'resting';
+    return (
+      staff.state === 'idle' ||
+      staff.state === 'resting' ||
+      staff.state === 'walking' ||
+      staff.state === 'break_walking'
+    );
   }
   // staff_patient: idle, resting, or safe greeting/service hand-off
   return staff.state === 'idle' || staff.state === 'serving';
@@ -582,7 +595,11 @@ export function startAmbientExchange(
         const usedKey = `${script.id}::${pairKey}`;
         if (!options?.ignoreCooldowns && persistent.usedAmbientPairs.includes(usedKey)) continue;
 
-        const maxSteps = options?.ignoreCooldowns ? 18 : 4;
+        const maxSteps = options?.ignoreCooldowns
+          ? 18
+          : script.type === 'staff_staff'
+            ? 9
+            : 5;
         if (
           !options?.ignoreCooldowns &&
           !areTilesConnectedWithinSteps(
@@ -1231,7 +1248,7 @@ export function stepDialogueRuntime(
   runtime.ambientCooldownRemainingMs = Math.max(0, runtime.ambientCooldownRemainingMs - dtMs);
   if (runtime.ambientCooldownRemainingMs <= 0) {
     const started = startAmbientExchange(state, runtime, options.viewport);
-    runtime.ambientCooldownRemainingMs = started ? AMBIENT_COOLDOWN_MS : 4_500;
+    runtime.ambientCooldownRemainingMs = started ? AMBIENT_COOLDOWN_MS : 2_500;
   }
 }
 

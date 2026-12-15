@@ -898,7 +898,7 @@ export default function App() {
             hoverRef.current.dragStart !== null || gestureRef.current.activePointers.size > 0,
           drawerOpen: drawerRef.current !== 'none',
           sheetOpen: activeSheetRef.current !== 'none',
-          modalOpen: showOnboardingRef.current || state.shiftEnded,
+          modalOpen: state.shiftEnded,
           hasUrgentAlert: state.alerts.some((a) => !a.dismissed && a.severity === 'urgent'),
           hasFlood: state.tiles.some((t) => t.flooded),
           isEarlyTutorial: classicEarlyTutorialRef.current,
